@@ -1,0 +1,5 @@
+build/
+.cache/
+out/
+assets/scenes/
+__pycache__/

@@ -1,0 +1,242 @@
+cmake_minimum_required(VERSION 3.28)
+project(blutmond VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+find_program(CCACHE_PROGRAM ccache)
+if(CCACHE_PROGRAM)
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+endif()
+
+find_program(MOLD_PROGRAM mold)
+if(MOLD_PROGRAM)
+    include(CheckLinkerFlag)
+    check_linker_flag(CXX "-fuse-ld=mold" HAS_MOLD)
+    if(HAS_MOLD)
+        add_link_options("-fuse-ld=mold")
+    endif()
+endif()
+
+find_program(SLANGC slangc REQUIRED)
+
+foreach(check LINT FORMAT IWYU CPPCHECK ASAN TSAN MSAN)
+    set(BLUTMOND_${check} OFF CACHE BOOL "")
+endforeach()
+
+if(BLUTMOND_LINT)
+    find_program(T clang-tidy)
+    if(T)
+        set(CMAKE_CXX_CLANG_TIDY "${T}" "--config-file=${CMAKE_SOURCE_DIR}/.clang-tidy")
+    endif()
+endif()
+
+if(BLUTMOND_FORMAT)
+    find_program(T clang-format)
+    if(T)
+        set(CMAKE_CXX_CLANG_FORMAT "${T}")
+    endif()
+endif()
+
+if(BLUTMOND_IWYU)
+    find_program(T include-what-you-use)
+    if(T)
+        set(CMAKE_CXX_INCLUDE_WHAT_YOU_USE "${T}")
+    endif()
+endif()
+
+if(BLUTMOND_CPPCHECK)
+    find_program(T cppcheck)
+    if(T)
+        set(CMAKE_CXX_CPPCHECK "${T}" "--enable=warning,performance,portability" "--inline-suppr")
+    endif()
+endif()
+
+set(_sans "")
+if(BLUTMOND_ASAN)
+    list(APPEND _sans address)
+endif()
+if(BLUTMOND_TSAN)
+    list(APPEND _sans thread)
+endif()
+if(BLUTMOND_MSAN)
+    list(APPEND _sans memory)
+endif()
+if(BLUTMOND_ASAN)
+    list(APPEND _sans undefined)
+endif()
+if(_sans)
+    string(REPLACE ";" "," _san_list "${_sans}")
+    add_compile_options(-fsanitize=${_san_list} -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=${_san_list})
+endif()
+
+function(blutmond_warnings target)
+    target_compile_options(${target} PRIVATE
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wall>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wextra>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wpedantic>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wshadow>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wconversion>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wsign-conversion>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wnull-dereference>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Woverloaded-virtual>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wformat=2>
+        # Vulkan create-infos are designated-initialised with only the interesting fields.
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wno-missing-designated-field-initializers>
+    )
+endfunction()
+
+include(cmake/CPM.cmake)
+set(CPM_SOURCE_CACHE "$ENV{HOME}/.cache/CPM" CACHE PATH "")
+set(VOLK_PULL_IN_VULKAN OFF CACHE BOOL "" FORCE)
+
+CPMAddPackage("gh:glfw/glfw#3.4")
+CPMAddPackage("gh:KhronosGroup/Vulkan-Headers#v1.4.313")
+CPMAddPackage("gh:zeux/volk#vulkan-sdk-1.4.313.0")
+target_link_libraries(volk PUBLIC Vulkan::Headers)
+CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#v3.4.0")
+CPMAddPackage("gh:jkuhlmann/cgltf#v1.13")
+CPMAddPackage("gh:nothings/stb#master")
+CPMAddPackage("gh:g-truc/glm#1.0.1")
+CPMAddPackage("gh:zeux/meshoptimizer#v0.22")
+CPMAddPackage("gh:spnda/fastgltf#main")
+CPMAddPackage("gh:ocornut/imgui#docking")
+
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+)
+target_include_directories(imgui SYSTEM PUBLIC
+    ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_compile_definitions(imgui PUBLIC
+    VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
+target_link_libraries(imgui PUBLIC glfw volk::volk)
+
+function(blutmond_pch target)
+    target_precompile_headers(${target} PRIVATE
+        <volk.h> <vk_mem_alloc.h> <glm/glm.hpp>
+        <vector> <string_view> <string> <memory>)
+endfunction()
+
+# core: shader-shared data layouts and CPU scene data, no Vulkan.
+file(GLOB_RECURSE BLUTMOND_CORE_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/src/shared/*.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/*.cpp)
+add_library(blutmond_core STATIC ${BLUTMOND_CORE_SOURCES})
+blutmond_warnings(blutmond_core)
+target_include_directories(blutmond_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(blutmond_core PUBLIC glm::glm)
+target_precompile_headers(blutmond_core PRIVATE
+    <glm/glm.hpp> <vector> <string_view> <string> <memory>)
+target_compile_definitions(blutmond_core PUBLIC
+    $<$<CONFIG:Debug>:BLUTMOND_VALIDATION=1>
+    VMA_STATIC_VULKAN_FUNCTIONS=0
+    VMA_DYNAMIC_VULKAN_FUNCTIONS=0
+    SLANGC_EXE="${SLANGC}"
+    SHADER_SRC_DIR="${CMAKE_SOURCE_DIR}/shaders")
+
+# gfx: Vulkan device context, resources, swapchain, bindless and pipelines.
+file(GLOB BLUTMOND_GFX_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/gfx/*.cpp)
+list(FILTER BLUTMOND_GFX_SOURCES EXCLUDE REGEX "/src/gfx/(graph|graph_exec)\\.cpp$")
+add_library(blutmond_gfx STATIC ${BLUTMOND_GFX_SOURCES})
+blutmond_warnings(blutmond_gfx)
+blutmond_pch(blutmond_gfx)
+target_include_directories(blutmond_gfx SYSTEM PUBLIC ${stb_SOURCE_DIR})
+target_link_libraries(blutmond_gfx PUBLIC
+    blutmond_core glfw volk::volk GPUOpen::VulkanMemoryAllocator)
+
+add_library(blutmond_rendergraph STATIC
+    ${CMAKE_SOURCE_DIR}/src/gfx/graph.cpp
+    ${CMAKE_SOURCE_DIR}/src/gfx/graph_exec.cpp)
+blutmond_warnings(blutmond_rendergraph)
+blutmond_pch(blutmond_rendergraph)
+target_link_libraries(blutmond_rendergraph PUBLIC blutmond_gfx)
+
+# renderer: all render passes. It knows the graphs and GPU resources, not the scene loader.
+file(GLOB BLUTMOND_RENDERER_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/render/*.cpp)
+add_library(blutmond_renderer STATIC ${BLUTMOND_RENDERER_SOURCES})
+blutmond_warnings(blutmond_renderer)
+blutmond_pch(blutmond_renderer)
+target_link_libraries(blutmond_renderer PUBLIC blutmond_rendergraph blutmond_core)
+
+add_library(blutmond_runtime INTERFACE)
+target_link_libraries(blutmond_runtime INTERFACE blutmond_scene blutmond_renderer)
+
+file(GLOB BLUTMOND_FRAME_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/src/frame/*.cpp
+    ${CMAKE_SOURCE_DIR}/src/frame/passes/*.cpp)
+add_library(blutmond_frames STATIC ${BLUTMOND_FRAME_SOURCES})
+blutmond_warnings(blutmond_frames)
+target_link_libraries(blutmond_frames PUBLIC blutmond_rendergraph blutmond_runtime)
+
+# scene: CPU/GPU scene loading, the scene collection and its ray tracing / lights data.
+file(GLOB BLUTMOND_SCENE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/scene/*.cpp)
+add_library(blutmond_scene STATIC ${BLUTMOND_SCENE_SOURCES})
+blutmond_warnings(blutmond_scene)
+blutmond_pch(blutmond_scene)
+target_include_directories(blutmond_scene SYSTEM PUBLIC
+    ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR})
+target_link_libraries(blutmond_scene PUBLIC
+    blutmond_renderer meshoptimizer fastgltf)
+
+# app: window / device orchestration, views, the renderer driver and the CLI.
+add_executable(blutmond
+    src/main.cpp
+    src/app.cpp
+    src/app_flicker.cpp
+    src/device.cpp
+    src/renderer.cpp
+    src/settings.cpp
+    src/view.cpp)
+blutmond_pch(blutmond)
+target_include_directories(blutmond SYSTEM PRIVATE ${stb_SOURCE_DIR})
+target_link_libraries(blutmond PRIVATE blutmond_scene blutmond_frames imgui)
+
+file(GLOB BLUTMOND_SHADER_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/*.slang)
+file(GLOB_RECURSE BLUTMOND_SHADER_INCLUDES CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/shaders/common/*.slang ${CMAKE_SOURCE_DIR}/src/shared/*.inl
+    ${CMAKE_SOURCE_DIR}/scripts/check_layout.py)
+foreach(tool spirv-val spirv-dis)
+    string(TOUPPER ${tool} var)
+    string(REPLACE "-" "_" var ${var})
+    find_program(${var} ${tool})
+    if(NOT ${var})
+        message(FATAL_ERROR "${tool} not found: it is required to validate shaders and verify the C++/Slang "
+                            "layout (scripts/check_layout.py). Install SPIR-V Tools (Arch: spirv-tools, "
+                            "Debian/Ubuntu: spirv-tools, Fedora: spirv-tools).")
+    endif()
+endforeach()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(BLUTMOND_SHADER_SPVS "")
+foreach(src ${BLUTMOND_SHADER_SOURCES})
+    get_filename_component(name ${src} NAME_WE)
+    set(spv ${CMAKE_BINARY_DIR}/shaders/${name}.spv)
+    set(spirv_val_cmd COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${spv})
+    set(layout_check_cmd "")
+    if(name STREQUAL "layout_check")
+        set(layout_check_cmd COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_layout.py ${SPIRV_DIS} ${spv} ${CMAKE_SOURCE_DIR}/src/shared)
+    endif()
+    add_custom_command(
+        OUTPUT ${spv}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
+        COMMAND ${SLANGC} ${src} -target spirv -profile spirv_1_6
+                -capability spvMeshShadingEXT -capability spvRayQueryKHR -capability spvInt64Atomics
+                -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders -o ${spv}
+        ${spirv_val_cmd}
+        ${layout_check_cmd}
+        DEPENDS ${src} ${BLUTMOND_SHADER_INCLUDES}
+        COMMENT "slangc ${name}.slang"
+        VERBATIM)
+    list(APPEND BLUTMOND_SHADER_SPVS ${spv})
+endforeach()
+add_custom_target(blutmond_shaders DEPENDS ${BLUTMOND_SHADER_SPVS})
+add_dependencies(blutmond blutmond_shaders)
+
+

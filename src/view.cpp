@@ -1,0 +1,257 @@
+#include "view.hpp"
+
+#include "frame/passes/passes.hpp"
+
+#include <cassert>
+#include <cstring>
+
+#include "frame/view_keys.hpp"
+#include "settings.hpp"
+#include "shared/cull.inl"
+
+#include <algorithm>
+#include <glm/glm.hpp>
+#include <print>
+
+View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const RenderSettings& settings,
+           const VkExtent2D extent)
+    : ldr_(std::in_place, ctx,
+           ImageDesc{.format = kLdrFormat,
+                     .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT},
+           extent),
+      extent_(extent),
+      visbuffer_(ctx, bindless, extent),
+      hiz_(ctx, bindless, extent),
+      cull_(ctx, bindless),
+      debugPass_(ctx, bindless, kLdrFormat),
+      gbuffer_(ctx, bindless, extent),
+      shading_(ctx, bindless, extent, settings.transparentShadows),
+      taa_(ctx, bindless, extent),
+      exposure_(ctx, bindless, upload),
+      bloom_(ctx, bindless, extent),
+      tonemap_(ctx, bindless, *ldr_),
+      globals_(ctx),
+      fallbacks_(frame::CreateMode::Device, &ctx, &bindless, &upload),
+      emptyInstances_(
+          createBuffer(ctx, sizeof(MeshInstancesHead), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential)) {
+    std::memset(emptyInstances_.mapped, 0, sizeof(MeshInstancesHead));
+    flushBuffer(ctx, emptyInstances_);
+
+    drawCapacity_ = meshDrawCapacity(queryMeshDrawLimits(ctx));
+    if (drawCapacity_ < MESHLET_INSTANCE_CAPACITY) {
+        std::println(stderr, "mesh shader limits cap the meshlet instance list at {} (of {})", drawCapacity_,
+                     MESHLET_INSTANCE_CAPACITY);
+    }
+    if (!settings.noAo) {
+        gtao_.emplace(ctx, bindless, extent, settings.aoScale);
+    }
+    if (settings.tier != QualityTier::Raster) {
+        reflection_.emplace(ctx, bindless, extent, settings.reflectionScale);
+    }
+    transparent_.emplace(ctx, bindless, shading_.hdrDesc().format);
+    if (settings.transparentShadows) {
+        transmittance_.emplace(ctx, bindless);
+    }
+    registerPersistentResources();
+    debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
+    debugView_.hizMip = settings.hizMip;
+    frozenExposure_ = settings.fixedExposure;
+}
+
+View::View(frame::CreateMode mode, const RenderSettings& settings, const VkExtent2D extent)
+    : ldr_(std::in_place,
+           ImageDesc{.format = kLdrFormat,
+                     .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT},
+           extent),
+      extent_(extent),
+      visbuffer_(mode, extent),
+      hiz_(mode, extent),
+      cull_(mode),
+      debugPass_(mode),
+      gbuffer_(mode, extent),
+      shading_(mode, extent),
+      taa_(mode, extent),
+      exposure_(mode),
+      bloom_(mode, extent),
+      tonemap_(mode, extent),
+      globals_(mode),
+      fallbacks_(mode, nullptr, nullptr, nullptr) {
+    assert(mode == frame::CreateMode::Declare);
+    drawCapacity_ = MESHLET_INSTANCE_CAPACITY;
+    if (!settings.noAo) {
+        gtao_.emplace(mode, extent, settings.aoScale);
+    }
+    if (settings.tier != QualityTier::Raster) {
+        reflection_.emplace(mode, extent, settings.reflectionScale);
+    }
+    transparent_.emplace(mode);
+    if (settings.transparentShadows) {
+        transmittance_.emplace(mode);
+    }
+    debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
+    debugView_.hizMip = settings.hizMip;
+    frozenExposure_ = settings.fixedExposure;
+    registerPersistentResources();
+}
+
+View::~View() = default;
+
+void View::afterResize() {
+    ldrState_ = {};
+    resetHistory();
+    registerPersistentResources();
+    for (auto& [name, target] : histories_) {
+        (void)name;
+        target.resize(extent());
+    }
+}
+
+void View::resetHistory() {
+    prevCameraInfo = {};
+    prevViewProjUnjittered = glm::mat4{1.0F};
+    prevJitter = glm::vec2{0.0F};
+    havePrevCamera = false;
+    history_.clear();
+    for (auto& [name, target] : histories_) {
+        (void)name;
+        target.invalidate();
+    }
+}
+
+void View::registerPersistentResources() {
+    if (resources_.contains(frame::view_keys::kTaaHistory)) {
+        for (const std::string_view key : {frame::view_keys::kTaaHistory.name,
+                                           frame::view_keys::kDepthParity.name, frame::view_keys::kHiz.name,
+                                           frame::view_keys::kHizCounter.name, frame::view_keys::kCullWork.name,
+                                           frame::view_keys::kCullMeshlets.name, frame::view_keys::kCullBits.name,
+                                           frame::view_keys::kCullCommands.name,
+                                           frame::view_keys::kCullStats.name}) {
+            if (resources_.contains(key)) {
+                resources_.remove(key);
+            }
+        }
+    }
+    resources_.addHistory(frame::view_keys::kTaaHistory, taa_.historyDesc(), taa_.resourceSlot(0),
+                          taa_.resourceSlot(1));
+    if (resources_.contains(frame::view_keys::kReflectionHistory)) {
+        resources_.remove(frame::view_keys::kReflectionHistory);
+    }
+    if (reflection_) {
+        resources_.addHistory(frame::view_keys::kReflectionHistory, reflection_->historyDesc(),
+                              reflection_->resourceSlot(0), reflection_->resourceSlot(1));
+    }
+    if (resources_.contains(frame::view_keys::kTransparentDraws)) {
+        resources_.remove(frame::view_keys::kTransparentDraws);
+    }
+    if (transparent_) {
+        resources_.addBuffer(frame::view_keys::kTransparentDraws, transparent_->drawDesc(),
+                             transparent_->drawSlot(0), {}, kFramesInFlight);
+        for (uint32_t i = 1; i < kFramesInFlight; ++i) {
+            resources_.setSlot(frame::view_keys::kTransparentDraws, i, transparent_->drawSlot(i));
+        }
+    }
+
+    if (resources_.contains(frame::view_keys::kExposureHistogram)) {
+        resources_.remove(frame::view_keys::kExposureHistogram);
+        resources_.remove(frame::view_keys::kExposureState);
+    }
+    constexpr VkBufferUsageFlags kExposureUsage =
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    const Buffer& histogram = exposure_.histogramBuffer();
+    resources_.addBuffer(frame::view_keys::kExposureHistogram,
+                         {.size = Exposure::histogramSize(), .usage = kExposureUsage},
+                         {.buffer = histogram.handle(), .address = histogram.addr});
+    const Buffer& state0 = exposure_.stateBuffer(0);
+    const Buffer& state1 = exposure_.stateBuffer(1);
+    resources_.addBufferParity(frame::view_keys::kExposureState,
+                               {.size = Exposure::stateSize(), .usage = kExposureUsage},
+                               {.buffer = state0.handle(), .address = state0.addr},
+                               {.buffer = state1.handle(), .address = state1.addr});
+
+    const auto imageSlot = [](const Image& image, const uint32_t sampled) {
+        return frame::ResourceSlot{
+            .image = image.handle(), .view = image.view.get(), .sampledSlot = sampled};
+    };
+    const auto addImage = [this](const auto key, const Image& image, const uint32_t sampled) {
+        resources_.addTexture(key, frame::passes::rgTextureDesc(image.desc),
+                              {.image = image.handle(), .view = image.view.get(), .sampledSlot = sampled});
+    };
+    (void)imageSlot;
+    resources_.addParity(frame::view_keys::kDepthParity, frame::passes::rgTextureDesc(visbuffer_.depth[0].desc),
+                         {.image = visbuffer_.depth[0].handle(),
+                          .view = visbuffer_.depth[0].view.get(),
+                          .sampledSlot = visbuffer_.depthSlot(0)},
+                         {.image = visbuffer_.depth[1].handle(),
+                          .view = visbuffer_.depth[1].view.get(),
+                          .sampledSlot = visbuffer_.depthSlot(1)});
+
+    addImage(frame::view_keys::kHiz, hiz_.hiz, hiz_.sampledSlot());
+    const Buffer& counter = hiz_.counterBuffer();
+    resources_.addBuffer(frame::view_keys::kHizCounter,
+                         {.size = Hiz::counterBufferSize(), .usage = kExposureUsage},
+                         {.buffer = counter.handle(), .address = counter.addr});
+    const auto addCullBuffer = [this](const auto key, const Buffer& buffer, VkDeviceSize size, const bool address) {
+        resources_.addBuffer(key, {.size = size, .usage = address ? kExposureUsage : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+                             {.buffer = buffer.handle(), .address = address ? buffer.addr : 0});
+    };
+    addCullBuffer(frame::view_keys::kCullWork, cull_.workBuffer(),
+                  CullPasses::workBufferSize(cull_.maxMeshInstances()), false);
+    addCullBuffer(frame::view_keys::kCullMeshlets, cull_.meshletBuffer(), CullPasses::meshletBufferSize(), true);
+    addCullBuffer(frame::view_keys::kCullBits, cull_.bitsBuffer(), CullPasses::bitsBufferSize(), false);
+    addCullBuffer(frame::view_keys::kCullCommands, cull_.commandBuffer(), CullPasses::commandBufferSize(), false);
+    addCullBuffer(frame::view_keys::kCullStats, cull_.statsBuffer(), CullPasses::statsBufferSize(), false);
+}
+
+auto View::history(const std::string_view name, const rg::TextureDesc& desc) -> frame::HistoryTarget& {
+    const std::string key{name};
+    if (const auto it = histories_.find(key); it != histories_.end()) {
+        return it->second;
+    }
+    return histories_.emplace(key, frame::HistoryTarget{key, desc, desc.size.resolve(extent())}).first->second;
+}
+
+void View::updateCamera(const float dt, const float timeSeconds, const RenderSettings& settings, GLFWwindow* window,
+                        const bool mouseCaptured) {
+    if (path_ && (settings.cameraPath || window == nullptr)) {
+        camera_.setPose(path_->sample(timeSeconds));
+        applyPoseOverrides(settings);
+    } else if (window != nullptr && mouseCaptured) {
+        camera_.update(window, dt);
+    }
+    const glm::vec3 drift{settings.cameraDrift[0], settings.cameraDrift[1], settings.cameraDrift[2]};
+    if (drift != glm::vec3{0.0F} || settings.cameraSpinDegPerSec != 0.0F) {
+        if (!driftBase_) {
+            driftBase_ = camera_.pose();
+        }
+        CameraPose p = *driftBase_;
+        p.position += drift * timeSeconds;
+        p.yaw += glm::radians(settings.cameraSpinDegPerSec) * timeSeconds;
+        camera_.setPose(p);
+    }
+}
+
+void View::applyPoseOverrides(const RenderSettings& settings) {
+    if (settings.cameraPos) {
+        camera_.position = {(*settings.cameraPos)[0], (*settings.cameraPos)[1], (*settings.cameraPos)[2]};
+    }
+    if (settings.cameraYawDeg) {
+        camera_.yaw = glm::radians(*settings.cameraYawDeg);
+    }
+    if (settings.cameraPitchDeg) {
+        constexpr float kMaxPitch = glm::radians(89.5F);
+        camera_.pitch = std::clamp(glm::radians(*settings.cameraPitchDeg), -kMaxPitch, kMaxPitch);
+    }
+}
+
+void View::setPath(const CameraPathBounds& bounds, const RenderSettings& settings) {
+    const CameraPathStyle style = pathStyleFor(bounds);
+    path_ = CameraPath{bounds, style == CameraPathStyle::Hero ? 48.0F : 40.0F, style};
+    camera_.setPose(path_->sample(0.0F));  // start inside the scene
+    applyPoseOverrides(settings);
+}
+
+void View::resetPath() {
+    path_ = CameraPath{};
+}

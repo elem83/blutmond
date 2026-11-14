@@ -1,0 +1,201 @@
+#include "gfx/pipelines.hpp"
+
+#include <algorithm>
+#include <cstdint>
+
+#include <array>
+#include <fstream>
+#include <print>
+#include <string>
+#include <vector>
+
+using vkw::chk;
+
+auto shaderDir() -> std::filesystem::path {
+    return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "shaders";
+}
+
+auto loadShader(const Context& ctx, std::string_view name) -> vkw::ShaderModule {
+    const std::filesystem::path path = shaderDir() / (std::string{name} + ".spv");
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) {
+        std::println(stderr, "Could not open shader {}", path.string());
+        std::exit(1);
+    }
+    const auto size = static_cast<size_t>(in.tellg());
+    if (size == 0 || size % sizeof(uint32_t) != 0) {
+        std::println(stderr, "Malformed SPIR-V {} ({} bytes)", path.string(), size);
+        std::exit(1);
+    }
+    std::vector<uint32_t> code(size / sizeof(uint32_t));  // uint32_t storage guarantees alignment
+    in.seekg(0);
+    in.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(size));
+    chk(in.good());
+    const VkShaderModuleCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = size,
+        .pCode = code.data(),
+    };
+    return vkw::create<vkw::ShaderModule>(ctx.device.get(), ci, vkCreateShaderModule);
+}
+
+auto createComputePipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* entry,
+                           bool subgroup32) -> vkw::Pipeline {
+    const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupCI{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO,
+        .requiredSubgroupSize = 32,
+    };
+    const VkComputePipelineCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  .pNext = subgroup32 ? &subgroupCI : nullptr,
+                  .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                  .module = module,
+                  .pName = entry},
+        .layout = bindless.pipelineLayout(),
+    };
+    VkPipeline raw = VK_NULL_HANDLE;
+    chk(vkCreateComputePipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+}
+
+namespace {
+
+struct FixedState {
+    VkPipelineViewportStateCreateInfo viewport{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo raster{.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                  .polygonMode = VK_POLYGON_MODE_FILL,
+                                                  .cullMode = VK_CULL_MODE_NONE,
+                                                  .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                                                  .lineWidth = 1.0F};
+    VkPipelineMultisampleStateCreateInfo msaa{.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                              .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineColorBlendAttachmentState blendAttachment{
+        .blendEnable = VK_FALSE,
+        .colorWriteMask =
+            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT};
+    VkPipelineColorBlendStateCreateInfo blend{.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+                                              .attachmentCount = 1,
+                                              .pAttachments = &blendAttachment};
+    std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic{.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+                                             .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
+                                             .pDynamicStates = dynamicStates.data()};
+
+    FixedState() = default;
+    // pAttachments / pDynamicStates point into this object.
+    FixedState(const FixedState&) = delete;
+    auto operator=(const FixedState&) -> FixedState& = delete;
+};
+
+auto stage(VkShaderStageFlagBits kind, VkShaderModule module, const char* entry) -> VkPipelineShaderStageCreateInfo {
+    return {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = kind, .module = module, .pName = entry};
+}
+
+auto blendState(const BlendDesc& b) -> VkPipelineColorBlendAttachmentState {
+    return {
+        .blendEnable = b.enable ? VK_TRUE : VK_FALSE,
+        .srcColorBlendFactor = b.srcColor,
+        .dstColorBlendFactor = b.dstColor,
+        .colorBlendOp = b.colorOp,
+        .srcAlphaBlendFactor = b.srcAlpha,
+        .dstAlphaBlendFactor = b.dstAlpha,
+        .alphaBlendOp = b.alphaOp,
+        .colorWriteMask = b.writeMask,
+    };
+}
+
+}  // namespace
+
+auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* meshEntry,
+                        const char* fragEntry, const MeshPipelineDesc& desc) -> vkw::Pipeline {
+    std::array<VkPipelineShaderStageCreateInfo, 3> stages{};
+    uint32_t stageCount = 0;
+    if (desc.taskEntry != nullptr) {
+        stages[stageCount++] = stage(VK_SHADER_STAGE_TASK_BIT_EXT, module, desc.taskEntry);
+    }
+    stages[stageCount++] = stage(VK_SHADER_STAGE_MESH_BIT_EXT, module, meshEntry);
+    stages[stageCount++] = stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry);
+
+    FixedState fixed;
+    const uint32_t attachmentCount =
+        std::clamp(desc.colorAttachmentCount, 1U, kMaxMeshColorAttachments);
+    std::array<VkFormat, kMaxMeshColorAttachments> colorFormats{};
+    std::array<VkPipelineColorBlendAttachmentState, kMaxMeshColorAttachments> blendAttachments{};
+    for (uint32_t i = 0; i < attachmentCount; ++i) {
+        const ColorAttachmentDesc& a = desc.colorAttachments[i];
+        colorFormats[i] = a.format != VK_FORMAT_UNDEFINED ? a.format : (i == 0 ? desc.colorFormat : VK_FORMAT_UNDEFINED);
+        blendAttachments[i] = blendState(a.blend);
+    }
+    fixed.blend.attachmentCount = attachmentCount;
+    fixed.blend.pAttachments = blendAttachments.data();
+    const VkPipelineDepthStencilStateCreateInfo depthStencil{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_TRUE,
+        .depthWriteEnable = desc.depthWrite ? VK_TRUE : VK_FALSE,
+        .depthCompareOp = VK_COMPARE_OP_GREATER,  // reverse-Z
+    };
+    const VkPipelineRenderingCreateInfo rendering{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .colorAttachmentCount = attachmentCount,
+        .pColorAttachmentFormats = colorFormats.data(),
+        .depthAttachmentFormat = desc.depthFormat,
+        .stencilAttachmentFormat = VK_FORMAT_UNDEFINED,
+    };
+    // Mesh pipelines have no vertex input / input assembly state.
+    const VkGraphicsPipelineCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &rendering,
+        .stageCount = stageCount,
+        .pStages = stages.data(),
+        .pViewportState = &fixed.viewport,
+        .pRasterizationState = &fixed.raster,
+        .pMultisampleState = &fixed.msaa,
+        .pDepthStencilState = &depthStencil,
+        .pColorBlendState = &fixed.blend,
+        .pDynamicState = &fixed.dynamic,
+        .layout = bindless.pipelineLayout(),
+    };
+    VkPipeline raw = VK_NULL_HANDLE;
+    chk(vkCreateGraphicsPipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+}
+
+auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module,
+                              const char* vertEntry, const char* fragEntry, VkFormat colorFormat) -> vkw::Pipeline {
+    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{stage(VK_SHADER_STAGE_VERTEX_BIT, module, vertEntry),
+                                                                stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry)};
+    FixedState fixed;
+    const VkPipelineVertexInputStateCreateInfo vertexInput{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    const VkPipelineInputAssemblyStateCreateInfo inputAssembly{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    const VkPipelineDepthStencilStateCreateInfo depthStencil{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    const VkPipelineRenderingCreateInfo rendering{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &colorFormat,
+    };
+    const VkGraphicsPipelineCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &rendering,
+        .stageCount = static_cast<uint32_t>(stages.size()),
+        .pStages = stages.data(),
+        .pVertexInputState = &vertexInput,
+        .pInputAssemblyState = &inputAssembly,
+        .pViewportState = &fixed.viewport,
+        .pRasterizationState = &fixed.raster,
+        .pMultisampleState = &fixed.msaa,
+        .pDepthStencilState = &depthStencil,
+        .pColorBlendState = &fixed.blend,
+        .pDynamicState = &fixed.dynamic,
+        .layout = bindless.pipelineLayout(),
+    };
+    VkPipeline raw = VK_NULL_HANDLE;
+    chk(vkCreateGraphicsPipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+}
