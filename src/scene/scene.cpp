@@ -1,0 +1,588 @@
+#include "scene/scene.hpp"
+
+#include "scene/material_rules.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+#include "render/cull.hpp"
+#include "scene/blas_input.hpp"
+#include "scene/meshlets.hpp"
+#include "scene/thread_pool.hpp"
+
+#include <algorithm>
+#include <array>
+#include <deque>
+#include <future>
+#include <print>
+#include <stb_image.h>
+
+using vkw::chk;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+auto secondsSince(Clock::time_point t) -> double {
+    return std::chrono::duration<double>(Clock::now() - t).count();
+}
+
+// MeshInstancesHead is 16 bytes; the instances start right behind it (16-byte aligned).
+constexpr size_t kInstanceHeadBytes = sizeof(MeshInstancesHead);
+
+constexpr size_t kEncodeLutSize = 8192;
+
+struct SrgbTables {
+    std::array<float, 256> decode{};
+    std::array<uint8_t, kEncodeLutSize> encode{};
+
+    SrgbTables() {
+        for (size_t i = 0; i < 256; ++i) {
+            const float c = static_cast<float>(i) / 255.0F;
+            decode[i] = c <= 0.04045F ? c / 12.92F : std::pow((c + 0.055F) / 1.055F, 2.4F);
+        }
+        for (size_t i = 0; i < kEncodeLutSize; ++i) {
+            const float l = static_cast<float>(i) / static_cast<float>(kEncodeLutSize - 1);
+            const float c = l <= 0.0031308F ? l * 12.92F : (1.055F * std::pow(l, 1.0F / 2.4F)) - 0.055F;
+            encode[i] = static_cast<uint8_t>(std::clamp(std::lround(c * 255.0F), 0L, 255L));
+        }
+    }
+};
+
+auto srgbTables() -> const SrgbTables& {
+    static const SrgbTables tables;  // thread-safe init (magic static)
+    return tables;
+}
+
+constexpr float kBudgetBytes = 10.0F * 1024.0F * 1024.0F * 1024.0F;
+
+}  // namespace
+
+auto boxDownscale(const DecodedImage& src, bool srgb) -> DecodedImage {
+    DecodedImage dst;
+    dst.width = std::max(1U, src.width / 2);
+    dst.height = std::max(1U, src.height / 2);
+    dst.rgba.resize(static_cast<size_t>(dst.width) * dst.height * 4);
+    const SrgbTables& t = srgbTables();
+    for (uint32_t y = 0; y < dst.height; ++y) {
+        const uint32_t y0 = std::min(2 * y, src.height - 1);
+        const uint32_t y1 = std::min((2 * y) + 1, src.height - 1);
+        for (uint32_t x = 0; x < dst.width; ++x) {
+            const uint32_t x0 = std::min(2 * x, src.width - 1);
+            const uint32_t x1 = std::min((2 * x) + 1, src.width - 1);
+            const std::array<const uint8_t*, 4> p{
+                &src.rgba[((static_cast<size_t>(y0) * src.width) + x0) * 4],
+                &src.rgba[((static_cast<size_t>(y0) * src.width) + x1) * 4],
+                &src.rgba[((static_cast<size_t>(y1) * src.width) + x0) * 4],
+                &src.rgba[((static_cast<size_t>(y1) * src.width) + x1) * 4],
+            };
+            uint8_t* out = &dst.rgba[((static_cast<size_t>(y) * dst.width) + x) * 4];
+            for (size_t c = 0; c < 4; ++c) {
+                if (srgb && c < 3) {
+                    const float lin =
+                        0.25F * (t.decode[p[0][c]] + t.decode[p[1][c]] + t.decode[p[2][c]] + t.decode[p[3][c]]);
+                    out[c] = t.encode[static_cast<size_t>(lin * static_cast<float>(kEncodeLutSize - 1) + 0.5F)];
+                } else {
+                    out[c] =
+                        static_cast<uint8_t>((static_cast<uint32_t>(p[0][c]) + p[1][c] + p[2][c] + p[3][c] + 2U) / 4U);
+                }
+            }
+        }
+    }
+    return dst;
+}
+
+void limitSize(DecodedImage& image, uint32_t maxSize, bool srgb) {
+    maxSize = std::max(1U, maxSize);
+    while (std::max(image.width, image.height) > maxSize && (image.width > 1 || image.height > 1)) {
+        image = boxDownscale(image, srgb);
+    }
+}
+
+auto decodeTexture(const CpuTexture& texture, uint32_t maxSize) -> std::optional<DecodedImage> {
+    if (!texture.valid || (texture.path.empty() && texture.embedded.empty())) {
+        return std::nullopt;
+    }
+    int w = 0;
+    int h = 0;
+    int channels = 0;
+    stbi_uc* pixels = nullptr;
+    if (!texture.path.empty()) {
+        pixels = stbi_load(texture.path.string().c_str(), &w, &h, &channels, 4);
+    } else {
+        pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(texture.embedded.data()),
+                                       static_cast<int>(texture.embedded.size()), &w, &h, &channels, 4);
+    }
+    if (pixels == nullptr || w <= 0 || h <= 0) {
+        std::println(stderr, "texture: cannot decode '{}': {}", texture.path.string(), stbi_failure_reason());
+        return std::nullopt;
+    }
+    DecodedImage image;
+    image.width = static_cast<uint32_t>(w);
+    image.height = static_cast<uint32_t>(h);
+    image.rgba.assign(pixels, pixels + (static_cast<size_t>(w) * static_cast<size_t>(h) * 4));
+    stbi_image_free(pixels);
+    limitSize(image, maxSize, texture.srgb);
+    return image;
+}
+
+auto mipChainBytes(uint32_t width, uint32_t height) -> uint64_t {
+    uint64_t total = 0;
+    while (true) {
+        total += static_cast<uint64_t>(width) * height * 4;
+        if (width == 1 && height == 1) {
+            break;
+        }
+        width = std::max(1U, width / 2);
+        height = std::max(1U, height / 2);
+    }
+    return total;
+}
+
+Scene::Scene(const Context& ctx, Bindless& bindless, UploadContext& upload)
+    : ctx_(&ctx), bindless_(&bindless), upload_(&upload) {}
+
+Scene::~Scene() {
+    clear(true);
+}
+
+void Scene::clear(bool shutdown) {
+    if (textureSlots_.empty() && textures_.empty() && lodBuffers_.empty() && meshManifest.addr == 0) {
+        return;
+    }
+    // Nothing may still read what is about to be destroyed. The destructor must not abort.
+    const VkResult idle = vkDeviceWaitIdle(ctx_->device.get());
+    if (idle != VK_SUCCESS) {
+        if (!shutdown) {
+            chk(idle);
+        }
+        std::println(stderr, "scene: vkDeviceWaitIdle failed ({}) while destroying the scene", static_cast<int>(idle));
+    }
+    for (const uint32_t slot : textureSlots_) {
+        bindless_->remove(slot);
+    }
+    bindless_->flushRetired();
+    textureSlots_.clear();
+    textures_.clear();
+    lodBuffers_.clear();
+    lodCounts_.clear();
+    cpuMeshes_.clear();
+    cpuMaterials_.clear();
+    cpuEntityGroups_.clear();
+    cpuEntityWorld_.clear();
+    cpuEntityRadius_.clear();
+    instanceRing_ = {};
+    meshManifest = {};
+    materialManifest = {};
+    entityTransforms = {};
+    entityMeshGroups = {};
+    meshGroupLodCounts = {};
+    counts_ = {};
+}
+
+auto Scene::gpuScenePointers() const -> GPUScenePointers {
+    return {.meshes = {meshManifest.addr},
+            .materials = {materialManifest.addr},
+            .entity_transforms = {entityTransforms.addr},
+            .entity_mesh_groups = {entityMeshGroups.addr},
+            .mesh_group_lod_counts = {meshGroupLodCounts.addr}};
+}
+
+void Scene::createSamplers() {
+    if (samplers_[0]) {
+        return;
+    }
+    constexpr std::array<VkSamplerAddressMode, 3> modes{
+        VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT};
+    const float maxAniso = std::min(16.0F, ctx_->props.properties.limits.maxSamplerAnisotropy);
+    for (size_t i = 0; i < modes.size(); ++i) {
+        const VkSamplerCreateInfo ci{
+            .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter = VK_FILTER_LINEAR,
+            .minFilter = VK_FILTER_LINEAR,
+            .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+            .addressModeU = modes[i],
+            .addressModeV = modes[i],
+            .addressModeW = modes[i],
+            .anisotropyEnable = VK_TRUE,
+            .maxAnisotropy = maxAniso,
+            .maxLod = VK_LOD_CLAMP_NONE,
+        };
+        samplers_[i] = vkw::create<vkw::Sampler>(ctx_->device.get(), ci, vkCreateSampler);
+        samplerSlots_[i] = bindless_->addSampler(samplers_[i].get());
+    }
+}
+
+void Scene::load(const CpuScene& scene, uint32_t maxTextureSize, const glm::mat4& worldTransform,
+                 const TransparencyMode mode) {
+    clear(false);
+    const auto start = Clock::now();
+    const SceneLimits limits;
+    createSamplers();
+
+    // Capacity limits: never index past the manifests the shaders know about.
+    const CountLimit groupLimit = limitCount(scene.meshGroups.size(), limits.maxGroups);
+    if (groupLimit.dropped != 0) {
+        std::println(stderr, "scene: {} mesh groups exceed MAX_MESHES ({} slots / {} LODs); dropping the last {}",
+                     scene.meshGroups.size(), MAX_MESHES, MAX_LODS, groupLimit.dropped);
+    }
+    const CountLimit materialLimit = limitCount(scene.materials.size(), limits.maxMaterials);
+    if (materialLimit.dropped != 0) {
+        std::println(stderr,
+                     "scene: {} materials exceed MAX_MATERIALS ({}); materials beyond it use the default material",
+                     scene.materials.size(), MAX_MATERIALS);
+    }
+    const uint32_t materialCount = materialLimit.kept;
+
+    std::vector<uint32_t> slotOf;  // CpuScene texture index -> bindless slot (0 = white)
+    const auto texStart = Clock::now();
+    loadTextures(scene, maxTextureSize, slotOf);
+    counts_.textureSeconds = secondsSince(texStart);
+
+    // Materials.
+    std::vector<GPUMaterial> gpuMaterials(std::max(1U, materialCount));
+    auto slot = [&](uint32_t texIndex) -> uint32_t { return texIndex < slotOf.size() ? slotOf[texIndex] : 0U; };
+    std::vector<uint8_t> invisibleMaterial(std::max(1U, materialCount),
+                                           0);  // BLEND materials that can never pass their cutoff
+    uint32_t blendRemapped = 0;
+    for (uint32_t i = 0; i < materialCount; ++i) {
+        const CpuMaterial& m = scene.materials[i];
+        const BlendDecision blend = decideBlendMaterial(m.flags, m.baseColor.a, m.alphaCutoff);
+        const MaterialClassification materialClass =
+            routeMaterial({.blendMode = m.blendMode, .materialClass = m.materialClass}, mode);
+        blendRemapped += blend.blend ? 1U : 0U;
+        invisibleMaterial[i] = blend.invisible ? 1 : 0;
+        gpuMaterials[i] = {.diffuse_tex = slot(m.diffuseTex),
+                           .opacity_tex = slot(m.opacityTex),
+                           .normal_tex = slot(m.normalTex),
+                           .roughness_metalness_tex = slot(m.roughnessMetalnessTex),
+                           .base_color = m.baseColor,
+                           .emissive = m.emissive,
+                           .roughness = m.roughness,
+                           .metalness = m.metalness,
+                           .flags = blend.flags,
+                           .alpha_cutoff = m.alphaCutoff,
+                           .emissive_tex = slot(m.emissiveTex),
+                           .sampler_index = samplerSlots_[static_cast<size_t>(m.samplerKind)],
+                           .normal_scale = m.normalScale,
+                           .transmission = m.transmission,
+                           .ior = m.ior,
+                           .specular_factor = m.specularFactor,
+                           .specular_color = float3{m.specularColor},
+                           .clearcoat = m.clearcoat,
+                           .clearcoat_roughness = m.clearcoatRoughness,
+                           .volume_thickness = m.volumeThickness,
+                           .attenuation_distance = m.attenuationDistance,
+                           .attenuation_color = float3{m.attenuationColor},
+                           .blend_mode = materialClass.blendMode,
+                           .material_class = materialClass.materialClass,
+                           .flags2 = 0U,
+                           .transmission_tex = slot(m.transmissionTex),
+                           .thickness_tex = slot(m.thicknessTex),
+                           .clearcoat_tex = slot(m.clearcoatTex),
+                           .clearcoat_roughness_tex = slot(m.clearcoatRoughnessTex),
+                           .clearcoat_normal_tex = slot(m.clearcoatNormalTex),
+                           .clearcoat_normal_scale = m.clearcoatNormalScale,
+                           .specular_tex = slot(m.specularTex),
+                           .specular_color_tex = slot(m.specularColorTex),
+                           .pad_ = 0U};
+    }
+    if (materialCount == 0) {
+        gpuMaterials[0] = defaultGPUMaterial();  // empty scene: valid default
+    }
+    counts_.materials = materialCount;
+    if (blendRemapped != 0 || mode == TransparencyMode::Forward) {
+        if (mode == TransparencyMode::Forward) {
+            std::println("scene: transparency routing forward: {} alpha-BLEND material(s) kept on the blended path "
+                         "(routed to the transparent list)",
+                         blendRemapped);
+        } else {
+            std::println("scene: transparency routing legacy-cutout: {} alpha-BLEND material(s) take the alpha-masked "
+                         "path (no blend pass)",
+                         blendRemapped);
+        }
+    }
+    cpuMaterials_ = gpuMaterials;
+    materialManifest = createBuffer(*ctx_, gpuMaterials.size() * sizeof(GPUMaterial),
+                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(materialManifest, 0, std::as_bytes(std::span{gpuMaterials}));
+
+    std::vector<uint8_t> inputLodCounts;
+    std::vector<GPUMesh> inputEntries;
+    const auto meshStart = Clock::now();
+    loadMeshes(scene, groupLimit.kept, materialCount, inputLodCounts, inputEntries);
+    counts_.meshSeconds = secondsSince(meshStart);
+
+    const GroupRemap remap = buildGroupRemap(inputLodCounts, limits.maxGroups);
+    if (remap.droppedEmpty != 0) {
+        std::println(stderr, "scene: {} mesh group(s) produced no LODs and are dropped with their entities",
+                     remap.droppedEmpty);
+    }
+    counts_.meshGroups = remap.kept;
+    lodCounts_.assign(remap.kept, 0);
+    std::vector<GPUMesh> gpuMeshes(std::max<size_t>(1, static_cast<size_t>(remap.kept) * MAX_LODS));
+    for (size_t g = 0; g < remap.newIndex.size(); ++g) {
+        if (remap.newIndex[g] == kDroppedGroup) {
+            continue;
+        }
+        const size_t dst = static_cast<size_t>(remap.newIndex[g]) * MAX_LODS;
+        std::copy_n(inputEntries.begin() + static_cast<std::ptrdiff_t>(g * MAX_LODS), MAX_LODS,
+                    gpuMeshes.begin() + static_cast<std::ptrdiff_t>(dst));
+        lodCounts_[remap.newIndex[g]] = inputLodCounts[g];
+    }
+    cpuMeshes_ = gpuMeshes;
+    meshManifest =
+        createBuffer(*ctx_, gpuMeshes.size() * sizeof(GPUMesh), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(meshManifest, 0, std::as_bytes(std::span{gpuMeshes}));
+
+    std::vector<uint32_t> lodCountsGpu(std::max<size_t>(1, lodCounts_.size()), 0U);
+    std::ranges::copy(lodCounts_, lodCountsGpu.begin());
+    meshGroupLodCounts = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                      MemKind::Device);
+    upload_->uploadBuffer(meshGroupLodCounts, 0, std::as_bytes(std::span{lodCountsGpu}));
+
+    // Entities.
+    std::vector<uint32_t> entityGroups;
+    entityGroups.reserve(scene.entities.size());
+    for (const CpuEntity& e : scene.entities) {
+        entityGroups.push_back(e.meshGroupIndex);
+    }
+    std::vector<uint8_t> hiddenGroup(scene.meshGroups.size(), 0);
+    for (size_t g = 0; g < scene.meshGroups.size(); ++g) {
+        hiddenGroup[g] = invisibleMaterial[clampMaterialIndex(scene.meshGroups[g].materialIndex, materialCount)];
+    }
+    const uint64_t hiddenEntities = hideEntitiesOfGroups(entityGroups, hiddenGroup);
+    if (hiddenEntities != 0) {
+        std::println(
+            "scene: {} entit(ies) skipped: alpha-BLEND material with base alpha below its cutoff (invisible on the "
+            "masked path)",
+            hiddenEntities);
+    }
+    const EntityFilter filter = filterEntities(entityGroups, remap.newIndex, limits.maxEntities);
+    if (filter.droppedNoGroup > hiddenEntities) {
+        std::println(stderr, "scene: {} entit(ies) dropped: their mesh group is missing or empty",
+                     filter.droppedNoGroup - hiddenEntities);
+    }
+    if (filter.droppedOverLimit != 0) {
+        std::println(stderr, "scene: more than MAX_ENTITIES ({}) entities; dropped {}", MAX_ENTITIES,
+                     filter.droppedOverLimit);
+    }
+    std::vector<Transform3x4> transforms;
+    transforms.reserve(filter.kept.size());
+    cpuEntityGroups_ = filter.groups;
+    cpuEntityWorld_.reserve(filter.kept.size());
+    for (const uint32_t i : filter.kept) {
+        const glm::mat4 world = scene.entities[i].world * worldTransform;
+        transforms.push_back(toTransform3x4(world));
+        cpuEntityWorld_.push_back(world);
+        cpuEntityRadius_.push_back(worldRadiusScale(world));
+    }
+    counts_.entities = static_cast<uint32_t>(transforms.size());
+    counts_.lights = static_cast<uint32_t>(scene.lights.size());
+    std::vector<uint32_t> groups = filter.groups;
+    transforms.resize(std::max<size_t>(1, transforms.size()));
+    groups.resize(transforms.size());
+    entityTransforms = createBuffer(*ctx_, transforms.size() * sizeof(Transform3x4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                    MemKind::Device);
+    entityMeshGroups =
+        createBuffer(*ctx_, groups.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(entityTransforms, 0, std::as_bytes(std::span{transforms}));
+    upload_->uploadBuffer(entityMeshGroups, 0, std::as_bytes(std::span{groups}));
+
+    for (Buffer& b : instanceRing_) {
+        b = createBuffer(*ctx_, kInstanceHeadBytes + (std::max<size_t>(1, transforms.size()) * sizeof(MeshInstance)),
+                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+    }
+
+    upload_->flush();
+    counts_.totalSeconds = secondsSince(start);
+}
+
+auto Scene::buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold,
+                           float viewportHeight) -> InstanceUpload {
+    const Buffer& ring = instanceRing_[frameIndex % kFramesInFlight];
+    if (ring.mapped == nullptr) {
+        return {};
+    }
+    const InstanceSource source = instanceSource();
+    std::vector<MeshInstance> instances = buildMeshInstances(source, camera, pixelErrorThreshold, viewportHeight);
+    const size_t capacity = (ring.size - kInstanceHeadBytes) / sizeof(MeshInstance);
+    instances.resize(
+        std::min(instances.size(), capacity));  // cannot happen (one per entity), but never write past the buffer
+
+    const MeshInstancesHead head{.count = static_cast<uint32_t>(instances.size()),
+                                 .instances = {ring.addr + kInstanceHeadBytes}};
+    std::memcpy(ring.mapped, &head, sizeof(head));
+    if (!instances.empty()) {
+        std::memcpy(static_cast<std::byte*>(ring.mapped) + kInstanceHeadBytes, instances.data(),
+                    instances.size() * sizeof(MeshInstance));
+    }
+    flushBuffer(*ctx_, ring, 0, kInstanceHeadBytes + (instances.size() * sizeof(MeshInstance)));
+    return {.head = ring.addr, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, cpuMeshes_)};
+}
+
+void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::vector<uint32_t>& slotOf) {
+    slotOf.assign(scene.textures.size(), 0);
+    ThreadPool pool;
+    const size_t window = pool.size() * 2;
+    struct Pending {
+        size_t index;
+        std::future<std::optional<DecodedImage>> result;
+    };
+    std::deque<Pending> pending;
+    size_t next = 1;  // [0] is the white placeholder
+    bool bindlessFull = false;
+    uint32_t skippedFull = 0;
+
+    auto submitMore = [&] {
+        while (!bindlessFull && pending.size() < window && next < scene.textures.size()) {
+            const size_t i = next++;
+            if (!scene.textures[i].valid) {
+                continue;
+            }
+            const CpuTexture* tex = &scene.textures[i];
+            pending.push_back({i, pool.submit([tex, maxTextureSize] { return decodeTexture(*tex, maxTextureSize); })});
+        }
+    };
+
+    submitMore();
+    while (!pending.empty()) {
+        Pending job = std::move(pending.front());
+        pending.pop_front();
+        submitMore();  // keep the pool busy while this one is uploaded
+        std::optional<DecodedImage> decoded = job.result.get();
+        if (bindlessFull) {  // the array filled up while this one was in flight: do not even upload it
+            ++skippedFull;
+            continue;
+        }
+        if (!decoded) {
+            ++counts_.texturesFailed;
+            continue;
+        }
+        const bool srgb = scene.textures[job.index].srgb;
+        const VkExtent3D extent{.width = decoded->width, .height = decoded->height, .depth = 1};
+        Image image = createImage(*ctx_, {.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
+                                          .extent = extent,
+                                          .mips = mipCount(extent),
+                                          .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+        upload_->uploadImage2D(image, std::as_bytes(std::span{decoded->rgba}));
+        decoded.reset();
+        const auto bindlessSlot = bindless_->addSampled(image.view.get());
+        if (!bindlessSlot) {
+            std::println(stderr, "bindless sampled-image array full; using fallback");
+            upload_->flush();  // the pending copy still references the image we are about to destroy
+            ++counts_.texturesFailed;
+            bindlessFull = true;
+            continue;
+        }
+        slotOf[job.index] = *bindlessSlot;
+        textureSlots_.push_back(*bindlessSlot);
+        counts_.textureBytes += mipChainBytes(extent.width, extent.height);
+        ++counts_.textures;
+        textures_.push_back(std::move(image));
+    }
+    upload_->flush();
+    if (bindlessFull) {
+        uint32_t remaining = skippedFull;
+        for (size_t i = next; i < scene.textures.size(); ++i) {
+            remaining += scene.textures[i].valid ? 1U : 0U;
+        }
+        counts_.texturesFailed += remaining;
+        std::println(stderr, "scene: {} further texture(s) skipped because the bindless array is full", remaining);
+    }
+
+    const double mb = static_cast<double>(counts_.textureBytes) / (1024.0 * 1024.0);
+    std::println("textures: {} uploaded, {} fell back to white, {:.1f} MB GPU memory including mips (max size {})",
+                 counts_.textures, counts_.texturesFailed, mb, maxTextureSize);
+    if (static_cast<float>(counts_.textureBytes) > kBudgetBytes) {
+        std::println(stderr, "warning: texture memory exceeds the ~10 GB budget; lower --max-texture-size");
+    }
+}
+
+void Scene::loadMeshes(const CpuScene& scene, uint32_t groupCount, uint32_t materialLimit,
+                       std::vector<uint8_t>& lodCounts, std::vector<GPUMesh>& entries) {
+    lodCounts.assign(groupCount, 0);
+    entries.assign(static_cast<size_t>(groupCount) * MAX_LODS, GPUMesh{});
+    ThreadPool pool;
+    const size_t window = pool.size() * 2;
+    struct Pending {
+        uint32_t group;
+        std::future<std::vector<BuiltLod>> result;
+    };
+    std::deque<Pending> pending;
+    uint32_t next = 0;
+    uint32_t clampedMaterials = 0;
+
+    auto submitMore = [&] {
+        while (pending.size() < window && next < groupCount) {
+            const uint32_t g = next++;
+            const MeshInput* mesh = &scene.meshGroups[g].mesh;
+            pending.push_back({g, pool.submit([mesh] { return buildMeshLods(*mesh); })});
+        }
+    };
+
+    submitMore();
+    while (!pending.empty()) {
+        Pending job = std::move(pending.front());
+        pending.pop_front();
+        submitMore();
+        const std::vector<BuiltLod> lods = job.result.get();
+        if (lods.empty()) {
+            std::println(stderr, "scene: mesh group {} ('{}') produced no LODs", job.group,
+                         scene.meshGroups[job.group].name);
+            continue;
+        }
+        if (lods.size() > MAX_LODS) {
+            std::println(stderr, "scene: mesh group {} ('{}') has {} LODs; dropping those beyond {}", job.group,
+                         scene.meshGroups[job.group].name, lods.size(), MAX_LODS);
+        }
+        const uint32_t requested = scene.meshGroups[job.group].materialIndex;
+        const uint32_t material = clampMaterialIndex(requested, materialLimit);
+        if (material != requested) {
+            ++clampedMaterials;
+        }
+        const size_t lodTotal = std::min<size_t>(lods.size(), MAX_LODS);
+        lodCounts[job.group] = static_cast<uint8_t>(lodTotal);
+        for (size_t l = 0; l < lodTotal; ++l) {
+            const BuiltLod& lod = lods[l];
+            Buffer blob = createBuffer(*ctx_, lod.blob.size(),
+                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                           VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+                                       MemKind::Device);
+            upload_->uploadBuffer(blob, 0, lod.blob);
+            const VkDeviceAddress base = blob.addr;
+            const BlasGeometry blas = blasGeometryDesc(lod);  // the positions / primitive sections the BLAS build reads
+            GPUMesh& out = entries[(static_cast<size_t>(job.group) * MAX_LODS) + l];
+            out = {.material_index = material,
+                   .meshlet_count = lod.meshletCount,
+                   .vertex_count = lod.vertexCount,
+                   .primitive_count = lod.triangleCount,
+                   .lod_error = lod.lodError,
+                   .aabb = lod.aabb,
+                   .bounding_sphere = lod.sphere,
+                   .meshlets = {base + lod.offsets.meshlets},
+                   .meshlet_bounds = {base + lod.offsets.bounds},
+                   .meshlet_aabbs = {base + lod.offsets.aabbs},
+                   .micro_indices = {base + lod.offsets.micro},
+                   .indirect_vertices = {base + lod.offsets.indirect},
+                   .primitive_indices = {base + blas.indexOffset},
+                   .positions = {base + blas.vertexOffset},
+                   .uvs = {lod.hasUvs ? base + lod.offsets.uvs : 0},
+                   .normals = {lod.hasNormals ? base + lod.offsets.normals : 0}};
+            counts_.meshBytes += lod.blob.size();
+            counts_.meshlets += lod.meshletCount;
+            counts_.triangles += lod.triangleCount;
+            if (l == 0) {
+                counts_.trianglesLod0 += lod.triangleCount;
+            }
+            ++counts_.meshLods;
+            lodBuffers_.push_back(std::move(blob));
+        }
+    }
+    if (clampedMaterials != 0) {
+        std::println(stderr,
+                     "scene: {} mesh group(s) referenced a material beyond MAX_MATERIALS; using the default material",
+                     clampedMaterials);
+    }
+}

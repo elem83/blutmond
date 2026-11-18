@@ -1,0 +1,319 @@
+#include "scene/scene_collection.hpp"
+
+#include <cstddef>
+#include <cstring>
+
+#include "render/cull.hpp"
+#include "scene/scene_limits.hpp"
+#include "vkwrapper.hpp"
+
+#include <algorithm>
+#include <print>
+#include <span>
+
+using vkw::chk;
+
+namespace {
+
+constexpr size_t kInstanceHeadBytes = sizeof(MeshInstancesHead);
+
+}  // namespace
+
+SceneCollection::SceneCollection(const Context& ctx, Bindless& bindless, UploadContext& upload)
+    : ctx_(&ctx), bindless_(&bindless), upload_(&upload) {}
+
+SceneCollection::~SceneCollection() = default;
+
+auto SceneCollection::addGltfScene(const std::filesystem::path& path, uint32_t maxTextureSize,
+                                   const glm::mat4& worldTransform, const TransparencyMode mode) -> int {
+    auto cpu = loadGltf(path);
+    if (!cpu) {
+        std::println(stderr, "scene_collection: failed to load '{}': {}", path.string(), cpu.error());
+        return -1;
+    }
+    const int index = addScene(*cpu, maxTextureSize, worldTransform, mode);
+    if (index >= 0) {
+        scenes_[static_cast<size_t>(index)].path = path;
+    }
+    return index;
+}
+
+auto SceneCollection::addScene(const CpuScene& cpuScene, uint32_t maxTextureSize, const glm::mat4& worldTransform,
+                               const TransparencyMode mode) -> int {
+    auto scene = std::make_unique<Scene>(*ctx_, *bindless_, *upload_);
+    scene->load(cpuScene, maxTextureSize, worldTransform, mode);
+    scenes_.push_back(
+        SceneEntry{.scene = std::move(scene), .worldTransform = worldTransform, .path = {}, .enabled = true});
+    rebuildCombinedBuffers();
+    return static_cast<int>(scenes_.size()) - 1;
+}
+
+void SceneCollection::removeScene(size_t index) {
+    if (index >= scenes_.size()) {
+        return;
+    }
+    scenes_.erase(scenes_.begin() + static_cast<std::ptrdiff_t>(index));
+    rebuildCombinedBuffers();
+}
+
+void SceneCollection::setSceneEnabled(size_t index, bool enabled) {
+    if (index < scenes_.size() && scenes_[index].enabled != enabled) {
+        scenes_[index].enabled = enabled;
+        rebuildCombinedBuffers();
+    }
+}
+
+auto SceneCollection::instanceSource() const -> InstanceSource {
+    return {.entityGroups = combinedEntityGroups_,
+            .entityWorld = combinedEntityWorld_,
+            .meshes = combinedMeshes_,
+            .lodCounts = combinedLodCounts_,
+            .materials = combinedMaterials_,
+            .entityRadiusScale = combinedEntityRadius_};
+}
+
+auto SceneCollection::gpuScenePointers() const -> GPUScenePointers {
+    return {.meshes = {combinedMeshManifest_.addr},
+            .materials = {combinedMaterialManifest_.addr},
+            .entity_transforms = {combinedEntityTransforms_.addr},
+            .entity_mesh_groups = {combinedEntityMeshGroups_.addr},
+            .mesh_group_lod_counts = {combinedMeshGroupLodCounts_.addr}};
+}
+
+auto SceneCollection::buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold,
+                                     float viewportHeight) -> InstanceUpload {
+    const Buffer& ring = instanceRing_[frameIndex % kFramesInFlight];
+    if (ring.mapped == nullptr) {
+        return {};
+    }
+    const InstanceSource source = instanceSource();
+    std::vector<MeshInstance> instances = buildMeshInstances(source, camera, pixelErrorThreshold, viewportHeight);
+    const size_t capacity = (ring.size - kInstanceHeadBytes) / sizeof(MeshInstance);
+    instances.resize(std::min(instances.size(), capacity));  // never write past the ring
+
+    const MeshInstancesHead head{.count = static_cast<uint32_t>(instances.size()),
+                                 .instances = {ring.addr + kInstanceHeadBytes}};
+    std::memcpy(ring.mapped, &head, sizeof(head));
+    if (!instances.empty()) {
+        std::memcpy(static_cast<std::byte*>(ring.mapped) + kInstanceHeadBytes, instances.data(),
+                    instances.size() * sizeof(MeshInstance));
+    }
+    flushBuffer(*ctx_, ring, 0, kInstanceHeadBytes + (instances.size() * sizeof(MeshInstance)));
+    return {
+        .head = ring.addr, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, combinedMeshes_)};
+}
+
+auto SceneCollection::materialCaps() const -> MaterialCaps {
+    MaterialCaps caps;
+    struct Sphere {
+        glm::vec3 center;
+        float radius;
+    };
+    std::vector<Sphere> blended;
+    for (size_t e = 0; e < combinedEntityGroups_.size(); ++e) {
+        const uint32_t group = combinedEntityGroups_[e];
+        if (group >= combinedLodCounts_.size()) {
+            continue;
+        }
+        const GPUMesh& mesh = combinedMeshes_[static_cast<size_t>(group) * MAX_LODS];
+        if (mesh.material_index >= combinedMaterials_.size()) {
+            continue;
+        }
+        const GPUMaterial& material = combinedMaterials_[mesh.material_index];
+        if (material.material_class == MATERIAL_CLASS_TRANSMISSIVE) {
+            caps.hasTransmissive = true;
+        }
+        if (material.clearcoat > 0.0F) {
+            caps.hasClearcoat = true;
+        }
+        if (material.material_class != MATERIAL_CLASS_BLENDED) {
+            continue;
+        }
+        caps.hasBlended = true;
+        const glm::mat4& world = combinedEntityWorld_[e];
+        const glm::vec3 center{world * glm::vec4{mesh.bounding_sphere.center.x, mesh.bounding_sphere.center.y,
+                                                mesh.bounding_sphere.center.z, 1.0F}};
+        const float radius = mesh.bounding_sphere.radius * combinedEntityRadius_[e];
+        blended.push_back({center, radius});
+    }
+    for (size_t i = 0; i < blended.size() && !caps.hasOitEligible; ++i) {
+        for (size_t j = i + 1; j < blended.size(); ++j) {
+            if (glm::distance(blended[i].center, blended[j].center) <= blended[i].radius + blended[j].radius) {
+                caps.hasOitEligible = true;
+                break;
+            }
+        }
+    }
+    return caps;
+}
+
+auto SceneCollection::counts() const -> Counts {
+    Counts c{};
+    c.meshGroups = static_cast<uint32_t>(combinedLodCounts_.size());
+    c.materials = static_cast<uint32_t>(combinedMaterials_.size());
+    c.entities = static_cast<uint32_t>(combinedEntityGroups_.size());
+    for (const auto& entry : scenes_) {
+        if (!entry.enabled || !entry.scene) {
+            continue;
+        }
+        const auto& sc = entry.scene->counts();
+        ++c.scenes;
+        c.meshlets += sc.meshlets;
+        c.triangles += sc.triangles;
+    }
+    return c;
+}
+
+void SceneCollection::rebuildCombinedBuffers() {
+    chk(vkDeviceWaitIdle(ctx_->device.get()));
+    struct Input {
+        const SceneEntry* entry;
+        InstanceSource src;
+    };
+    std::vector<Input> inputs;
+    inputs.reserve(scenes_.size());
+    size_t totalGroups = 0;
+    size_t totalMaterials = 0;
+    size_t totalEntities = 0;
+    for (const SceneEntry& entry : scenes_) {
+        if (!entry.enabled || !entry.scene) {
+            continue;
+        }
+        inputs.push_back({&entry, entry.scene->instanceSource()});
+        totalGroups += inputs.back().src.lodCounts.size();
+        totalMaterials += inputs.back().src.materials.size();
+        totalEntities += inputs.back().src.entityGroups.size();
+    }
+
+    const SceneLimits limits;
+    const CountLimit groupLimit = limitCount(totalGroups, limits.maxGroups);
+    const CountLimit materialLimit = limitCount(totalMaterials, limits.maxMaterials);
+    const CountLimit entityLimit = limitCount(totalEntities, limits.maxEntities);
+    if (groupLimit.dropped != 0 || materialLimit.dropped != 0 || entityLimit.dropped != 0) {
+        std::println(stderr,
+                     "scene_collection: combined scene exceeds the manifest limits; dropping {} group(s), {} "
+                     "material(s), {} entit(ies)",
+                     groupLimit.dropped, materialLimit.dropped, entityLimit.dropped);
+    }
+
+    combinedMeshes_.assign(static_cast<size_t>(groupLimit.kept) * MAX_LODS, GPUMesh{});
+    combinedLodCounts_.assign(groupLimit.kept, 0);
+    combinedMaterials_.clear();
+    combinedMaterials_.reserve(materialLimit.kept);
+    combinedEntityGroups_.clear();
+    combinedEntityWorld_.clear();
+    combinedEntityRadius_.clear();
+    combinedEntityGroups_.reserve(entityLimit.kept);
+    combinedEntityWorld_.reserve(entityLimit.kept);
+    combinedEntityRadius_.reserve(entityLimit.kept);
+
+    uint32_t groupOffset = 0;
+    uint32_t materialOffset = 0;
+    uint32_t entityOffset = 0;
+    for (const Input& in : inputs) {
+        const InstanceSource& src = in.src;
+
+        std::vector<uint32_t> groupRemap(src.lodCounts.size(), kDroppedGroup);
+        for (size_t g = 0; g < src.lodCounts.size(); ++g) {
+            if (src.lodCounts[g] == 0) {
+                continue;
+            }
+            if (groupOffset < groupLimit.kept) {
+                groupRemap[g] = groupOffset++;
+            }
+        }
+
+        std::vector<uint32_t> materialRemap(src.materials.size(), 0);
+        for (size_t m = 0; m < src.materials.size(); ++m) {
+            if (materialOffset < materialLimit.kept) {
+                materialRemap[m] = materialOffset++;
+                combinedMaterials_.push_back(src.materials[m]);
+            }
+        }
+
+        // Meshes (LOD chains), material indices remapped.
+        for (size_t g = 0; g < groupRemap.size(); ++g) {
+            if (groupRemap[g] == kDroppedGroup) {
+                continue;
+            }
+            const uint8_t lodCount = src.lodCounts[g];
+            combinedLodCounts_[groupRemap[g]] = lodCount;
+            for (uint8_t l = 0; l < lodCount && l < MAX_LODS; ++l) {
+                GPUMesh mesh = src.meshes[static_cast<size_t>(g) * MAX_LODS + l];
+                mesh.material_index =
+                    mesh.material_index < materialRemap.size() ? materialRemap[mesh.material_index] : 0U;
+                combinedMeshes_[static_cast<size_t>(groupRemap[g]) * MAX_LODS + l] = mesh;
+            }
+        }
+
+        for (size_t e = 0; e < src.entityGroups.size(); ++e) {
+            if (entityOffset >= entityLimit.kept) {
+                break;
+            }
+            const uint32_t localGroup = src.entityGroups[e];
+            if (localGroup >= groupRemap.size() || groupRemap[localGroup] == kDroppedGroup) {
+                continue;  // entity of a dropped group
+            }
+            combinedEntityGroups_.push_back(groupRemap[localGroup]);
+            combinedEntityWorld_.push_back(src.entityWorld[e]);
+            combinedEntityRadius_.push_back(e < src.entityRadiusScale.size() ? src.entityRadiusScale[e]
+                                                                             : worldRadiusScale(src.entityWorld[e]));
+            ++entityOffset;
+        }
+    }
+
+    built_ = !combinedLodCounts_.empty();
+
+    // GPU manifests. A zero-sized buffer is invalid, so always allocate at least one element.
+    if (combinedMeshes_.empty()) {
+        combinedMeshes_.assign(MAX_LODS, GPUMesh{});
+        combinedLodCounts_.assign(1, 0);
+        combinedMaterials_.assign(1, defaultGPUMaterial());
+        combinedEntityWorld_.assign(1, glm::mat4{1.0F});
+        combinedEntityGroups_.assign(1, 0);
+        combinedEntityRadius_.assign(1, 1.0F);
+    }
+    if (combinedMaterials_.empty()) {
+        combinedMaterials_.assign(1, defaultGPUMaterial());
+    }
+    if (combinedEntityWorld_.empty()) {
+        combinedEntityWorld_.assign(1, glm::mat4{1.0F});
+        combinedEntityGroups_.assign(1, 0);
+        combinedEntityRadius_.assign(1, 1.0F);
+    }
+
+    combinedMeshManifest_ = createBuffer(*ctx_, combinedMeshes_.size() * sizeof(GPUMesh),
+                                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(combinedMeshManifest_, 0, std::as_bytes(std::span{combinedMeshes_}));
+
+    combinedMaterialManifest_ = createBuffer(*ctx_, combinedMaterials_.size() * sizeof(GPUMaterial),
+                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(combinedMaterialManifest_, 0, std::as_bytes(std::span{combinedMaterials_}));
+
+    std::vector<Transform3x4> transforms(combinedEntityWorld_.size());
+    for (size_t i = 0; i < combinedEntityWorld_.size(); ++i) {
+        transforms[i] = toTransform3x4(combinedEntityWorld_[i]);
+    }
+    combinedEntityTransforms_ = createBuffer(*ctx_, transforms.size() * sizeof(Transform3x4),
+                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(combinedEntityTransforms_, 0, std::as_bytes(std::span{transforms}));
+
+    combinedEntityMeshGroups_ = createBuffer(*ctx_, combinedEntityGroups_.size() * sizeof(uint32_t),
+                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(combinedEntityMeshGroups_, 0, std::as_bytes(std::span{combinedEntityGroups_}));
+
+    std::vector<uint32_t> lodCountsGpu(combinedLodCounts_.size(), 0U);
+    std::ranges::copy(combinedLodCounts_, lodCountsGpu.begin());
+    combinedMeshGroupLodCounts_ = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t),
+                                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    upload_->uploadBuffer(combinedMeshGroupLodCounts_, 0, std::as_bytes(std::span{lodCountsGpu}));
+
+    // One mesh instance per entity at most, per frame in flight.
+    const size_t instanceCapacity = std::max<size_t>(1, combinedEntityWorld_.size());
+    for (Buffer& b : instanceRing_) {
+        b = createBuffer(*ctx_, kInstanceHeadBytes + (instanceCapacity * sizeof(MeshInstance)),
+                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+    }
+
+    upload_->flush();
+}
