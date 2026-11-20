@@ -1,0 +1,226 @@
+#include "frame/frame.hpp"
+#include "frame/passes/passes.hpp"
+#include "frame/view_keys.hpp"
+
+#include "render/globals.hpp"
+#include "render/taa_math.hpp"
+#include "scene/scene_runtime.hpp"
+#include "settings.hpp"
+#include "view.hpp"
+
+#include <cmath>
+
+namespace frame {
+
+namespace {
+
+void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings,
+                const bool transparency) {
+    rg::RenderGraph& graph = builder.graph();
+    const VkExtent2D extent = builder.extent();
+    const uint64_t frameIndex = builder.runtime().frameIndex;
+    const uint32_t slot = builder.runtime().frameSlot;
+    const VkCommandBuffer cmd = builder.runtime().tooling.cmd;
+    const VkQueryPool timestampPool = builder.runtime().tooling.timestampPool;
+    const uint32_t timerBase = builder.runtime().tooling.timestampBase;
+
+    const DebugViewSettings& debugViewSettings = view.debugView();
+    const uint32_t debugView =
+        debugViewSettings.view == DEBUG_VIEW_TRACE_PRIMARY ? DEBUG_VIEW_FINAL : debugViewSettings.view;
+    ScreenImage& ldr = view.ldr();
+    SceneCollection* collection = scene.collection();
+    RtScene* rt = scene.rt();
+    LightsPool* lights = &scene.lights();
+
+    graph.reset();
+    graph.setReferenceExtent(extent);
+
+    const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
+    const bool taaOn = settings.taa && debugView == DEBUG_VIEW_FINAL;
+    const glm::vec2 jitterPx = taaOn ? taaJitterOffset(frameIndex, settings.taaSamples) : glm::vec2{0.0F};
+    const CameraInfo unjitteredInfo = view.camera().info(aspect);
+    const CameraInfo cameraInfo =
+        taaOn ? view.camera().info(aspect, taaJitterNdc(jitterPx, {extent.width, extent.height})) : unjitteredInfo;
+    const TaaFrame taaFrame{
+        .enabled = taaOn,
+        .jitter = jitterPx,
+        .jitterPrev = view.havePrevCamera ? view.prevJitter : jitterPx,
+        .viewProjUnjittered = unjitteredInfo.view_proj,
+        .prevViewProjUnjittered = view.havePrevCamera ? view.prevViewProjUnjittered : unjitteredInfo.view_proj,
+        .sharpen = taaOn ? settings.taaSharpen : 0.0F,
+        .debug = taaOn ? settings.taaDebug : 0U};
+    const GPUScenePointers pointers = collection ? collection->gpuScenePointers() : GPUScenePointers{};
+    const bool haveTlas = rt != nullptr && rt->hasTlas();
+    SunSettings& sun = view.sun();
+    sun.enableShadows = haveTlas && !settings.noShadows;
+    const bool useShadowChain =
+        !settings.noShadows && scene.shadow() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
+    sun.shadowRays = useShadowChain ? settings.effectiveShadowRays() : 0U;
+    const std::optional<float>& frozenExposure = view.frozenExposure();
+    sun.exposureState = frozenExposure ? 0
+                                       : view.resources().temporalAddress(frame::view_keys::kExposureState,
+                                                                          frame::TemporalRole::Read);
+    sun.exposure = frozenExposure ? *frozenExposure : std::exp2(settings.exposureCompEv);
+    const bool usePgi =
+        !settings.noGi && scene.pgi() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
+    sun.pgi = usePgi ? scene.pgi()->prepare(slot, view.pgiCenter() ? *view.pgiCenter() : cameraInfo.position) : 0;
+    const LightsFrame lightsFrame = lights->prepare(slot);
+    const bool useLightCull = lightsFrame.valid && debugView == DEBUG_VIEW_FINAL;
+    sun.lights = lightsFrame.lights;
+    sun.lightsMask = lightsFrame.lightsMask;
+    sun.lightCount = lightsFrame.count;
+    if (haveTlas && scene.rt() != nullptr) {
+        sun.rtInstances = scene.rt()->rtInstances(static_cast<uint32_t>(frameIndex));
+        sun.rtInstanceCount = scene.rt()->rtInstanceCount();
+    } else {
+        sun.rtInstances = 0;
+        sun.rtInstanceCount = 0;
+    }
+    const VkDeviceAddress globals = view.globals().upload(
+        slot,
+        makeGlobalData(pointers, cameraInfo, view.havePrevCamera ? view.prevCameraInfo : cameraInfo,
+                       {extent.width, extent.height}, static_cast<uint32_t>(frameIndex), debugView,
+                       view.cull().statsBuffer().addr, view.hiz().info(), sun, &taaFrame));
+    const InstanceUpload instances =
+        collection ? collection->buildInstances(cameraInfo, slot, settings.lodThreshold,
+                                                static_cast<float>(extent.height))
+                   : InstanceUpload{.head = view.emptyInstances().addr};
+
+    const bool showHiz = debugView == DEBUG_VIEW_HIZ_MIP;
+    const auto writeTimestamp = [&](const uint32_t index) {
+        if (timestampPool != VK_NULL_HANDLE) {
+            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestampPool, timerBase + index);
+        }
+    };
+    if (debugView == DEBUG_VIEW_FINAL) {
+        writeTimestamp(6);
+        if (!taaOn) {
+            view.resources().invalidate(frame::view_keys::kTaaHistory);
+        }
+        writeTimestamp(7);
+    } else {
+        view.resources().invalidate(frame::view_keys::kTaaHistory);
+        if (timestampPool != VK_NULL_HANDLE) {
+            for (const uint32_t i :
+                 {1U, 2U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 16U, 17U, 20U, 21U, 22U, 26U, 27U}) {
+                vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestampPool, timerBase + i);
+            }
+        }
+    }
+
+    passes::FrameState state;
+    state.globals = globals;
+    state.meshInstances = instances.head;
+    state.meshInstanceCount = instances.count;
+    state.maxMeshletsPerMesh = instances.maxMeshletsPerMesh;
+    state.frameParity = static_cast<uint32_t>(frameIndex & 1U);
+    state.taaOn = taaOn;
+    state.showHiz = showHiz;
+    state.usePgi = usePgi;
+    state.useShadowChain = useShadowChain;
+    state.useLightCull = useLightCull;
+    state.ldr = builder.importTexture(
+        ldr.handle(), passes::rgTextureDesc(ldr.image().desc),
+        {.view = ldr.view(), .storageSlot = view.tonemap().ldrStorageSlot()}, view.ldrState(), "tail.ldr");
+    state.ldrImage = ldr.handle();
+    state.swap = builder.importTexture(
+        builder.runtime().tooling.swapImage,
+        {.size = rg::SizeSpec::absolute(extent.width, extent.height),
+         .format = builder.runtime().tooling.swapFormat,
+         .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT},
+        {.view = VK_NULL_HANDLE},
+        {.stage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+         .access = 0,
+         .layout = VK_IMAGE_LAYOUT_UNDEFINED,
+         .written = true},
+        "tail.swapchain");
+
+    auto& runtime = builder.runtime();
+    runtime.scene.globals = globals;
+    runtime.scene.meshInstances = instances.head;
+    runtime.scene.meshletInstancesHead = view.cull().meshletInstancesHead();
+    runtime.scene.cullSettings = settings.cullSettings | (settings.noHiz ? 0U : CULL_SETTING_HIZ);
+    runtime.scene.drawCapacity = view.drawCapacity();
+    runtime.shading.globals = globals;
+    runtime.shading.extent = extent;
+    runtime.shading.aoScale = std::max(settings.aoScale, 1U);
+    runtime.shading.shadowScale = std::max(settings.shadowScale, 1U);
+    runtime.gtao.globals = globals;
+    runtime.gtao.extent = view.gtao() != nullptr ? view.gtao()->workingExtent() : VkExtent2D{};
+    runtime.gtao.scale = std::max(settings.aoScale, 1U);
+    runtime.gtao.radius = settings.aoRadius;
+    runtime.gtao.falloff = settings.aoFalloff;
+    runtime.gtao.finalPower = settings.aoPower;
+    runtime.gtao.thinOccluder = settings.aoThin;
+    runtime.pgi.globals = globals;
+    runtime.exposure.globals = globals;
+    runtime.exposure.dt = builder.runtime().dt;
+    runtime.tonemap.globals = globals;
+    runtime.debugView.globals = globals;
+    runtime.debugView.view = debugViewSettings.view;
+    runtime.debugView.hizMip = debugViewSettings.hizMip;
+    runtime.lights.globals = globals;
+    runtime.reflection.globals = globals;
+    runtime.reflection.extent = extent;
+
+    passes::cullPasses(builder, view, scene, settings, state);
+    runtime.scene.meshletInstancesHead = view.cull().meshletInstancesHead();
+    passes::geometryPasses(builder, view, scene, settings, state);
+
+    if (debugView == DEBUG_VIEW_FINAL) {
+        state.hdr = builder.graph().createTexture(view.shading().hdrDesc(), "tail.shading_hdr");
+        passes::pgiPass(builder, view, scene, settings, state);
+        passes::sunShadow(builder, view, scene, settings, state);
+        passes::transmittancePass(builder, view, scene, settings, state);
+        passes::gtaoPass(builder, view, scene, settings, state);
+        builder.timestamp(26);
+        if (view.reflection() != nullptr) {
+            passes::reflectionPass(builder, view, scene, settings, state);
+        }
+        builder.timestamp(27);
+        passes::shadingPass(builder, view, scene, settings, state);
+        if (transparency && view.transparent() != nullptr) {
+            passes::transparencyPass(builder, view, scene, settings, state);
+        }
+        passes::taaPass(builder, view, scene, settings, state);
+        if (taaOn) {
+            runtime.taa.globals = globals;
+        }
+        passes::exposurePass(builder, view, scene, settings, state);
+        passes::bloomPass(builder, view, scene, settings, state);
+        runtime.bloom.globals = globals;
+        runtime.bloom.samplerSlot = state.bloomSamplerSlot;
+        passes::tonemapPass(builder, view, scene, settings, state);
+    } else {
+        passes::debugViewPass(builder, view, scene, settings, state);
+    }
+
+    passes::presentPass(builder, view, scene, settings, state);
+    builder.timestamp(23);
+
+    if (useShadowChain) {
+        const ShadowUse use = scene.shadow()->use();
+        runtime.shadow.globals = globals;
+        runtime.shadow.scale = use.scale;
+    }
+
+    auto& outputs = builder.outputs();
+    outputs.ldr = state.ldr;
+
+    view.prevCameraInfo = cameraInfo;
+    view.prevViewProjUnjittered = unjitteredInfo.view_proj;
+    view.prevJitter = jitterPx;
+    view.havePrevCamera = true;
+}
+
+}  // namespace
+
+void defaultFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings) {
+    buildFrame(builder, view, scene, settings, true);
+}
+
+void glassFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings) {
+    buildFrame(builder, view, scene, settings, true);
+}
+
+}  // namespace frame
