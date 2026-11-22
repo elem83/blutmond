@@ -1,0 +1,132 @@
+#include "common/visbuffer.slang"
+#include "common/bindless.slang"
+#include "common/hiz.slang"
+
+[[vk::push_constant]] VisbufferPush pc;
+
+struct MeshVertex {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+struct MeshPrim {
+    uint triangleId : SV_PrimitiveID;
+    bool cull : SV_CullPrimitive;
+};
+
+struct FragIn {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    uint triangleId : SV_PrimitiveID;
+};
+
+groupshared float4 sClip[MAX_MESHLET_VERTICES];
+
+[shader("mesh")]
+[outputtopology("triangle")]
+[numthreads(32, 1, 1)]
+void meshMain(uint lane : SV_GroupIndex,
+              uint3 groupId : SV_GroupID,
+              out vertices MeshVertex verts[MAX_MESHLET_VERTICES],
+              out indices uint3 tris[MAX_MESHLET_TRIANGLES],
+              out primitives MeshPrim prims[MAX_MESHLET_TRIANGLES])
+{
+    MeshletInstancesHead* head = pc.head;
+    const uint begin = pc.pass == 1 ? 0u : head->pass_begin[pc.list];
+    const uint listIndex = begin + groupId.x + groupId.y * DRAW_LIST_WIDTH;
+    if (listIndex >= head->list_count[pc.list]) {
+        SetMeshOutputCounts(0, 0);
+        return;
+    }
+
+    GlobalData* g = pc.globals;
+    const uint instanceIndex = head->lists[pc.list][listIndex];
+    const MeshletInstance mi = head->instances[instanceIndex];
+    const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
+    const Meshlet ml = mesh.meshlets[mi.meshlet_index];
+    const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
+    const uint materialFlags = g->scene.materials[mi.material_index].flags;
+    const bool hasUvs = mesh.uvs != nullptr;
+
+    SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
+
+    for (uint v = lane; v < ml.vertex_count; v += 32) {
+        const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + v];
+        const float3 world = transformPoint(xf, mesh.positions[vi]);
+        const float4 clip = mul(g->camera.view_proj, float4(world, 1.0));
+        sClip[v] = clip;
+        verts[v].position = clip;
+        verts[v].uv = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    const bool twoSided = (materialFlags & (MATERIAL_FLAG_DOUBLE_SIDED | MATERIAL_FLAG_ALPHA_DISCARD)) != 0u;
+    const float handedness = transformHandedness(xf);
+    const float2 screen = float2(g->render_size);
+    const bool triangleCulling = (pc.settings & (CULL_SETTING_DISABLE_CULLING | CULL_SETTING_DISABLE_TRI_CULL)) == 0u;
+    const bool hizTriangles = pc.pass == 2u && (pc.settings & CULL_SETTING_HIZ) != 0u;
+    for (uint t = lane; t < ml.triangle_count; t += 32) {
+        const uint3 idx = loadTriangleIndices(mesh, ml, t);
+        tris[t] = idx;
+        prims[t].triangleId = (instanceIndex << TRIANGLE_ID_BITS) | t;
+
+        const float4 c0 = sClip[idx.x];
+        const float4 c1 = sClip[idx.y];
+        const float4 c2 = sClip[idx.z];
+        bool culled = false;
+        if (triangleCulling && c0.w > 0.0 && c1.w > 0.0 && c2.w > 0.0) {
+            const float det = determinant(float3x3(c0.xyw, c1.xyw, c2.xyw)) * handedness;
+            if (!twoSided && det >= 0.0) {
+                culled = true;  // back face (or zero area)
+            }
+            const float3 n0 = c0.xyz / c0.w;
+            const float3 n1 = c1.xyz / c1.w;
+            const float3 n2 = c2.xyz / c2.w;
+            const float2 s0 = (n0.xy * 0.5 + 0.5) * screen;
+            const float2 s1 = (n1.xy * 0.5 + 0.5) * screen;
+            const float2 s2 = (n2.xy * 0.5 + 0.5) * screen;
+            const float2 lo = round(min(s0, min(s1, s2)));
+            const float2 hi = round(max(s0, max(s1, s2)));
+            if (lo.x == hi.x || lo.y == hi.y) {
+                culled = true;
+            }
+            if (!culled && hizTriangles) {
+                const float2 e1 = s1 - s0;
+                const float2 e2 = s2 - s0;
+                const float area = 0.5 * abs(e1.x * e2.y - e1.y * e2.x);
+                if (area > HIZ_TRIANGLE_MIN_AREA) {
+                    NdcBox box;
+                    box.mn = min(n0, min(n1, n2));
+                    box.mx = max(n0, max(n1, n2));
+                    box.valid = true;
+                    if (hizOccluded(box, g->hiz)) {
+                        culled = true;
+                        if (g->readback != nullptr) {
+                            InterlockedAdd(g->readback->triangles_culled_occlusion, 1);
+                        }
+                    }
+                }
+            }
+        }
+        prims[t].cull = culled;
+    }
+}
+
+[shader("fragment")]
+uint fsOpaque(FragIn i) : SV_Target0
+{
+    return i.triangleId;
+}
+
+[shader("fragment")]
+uint fsMasked(FragIn i) : SV_Target0
+{
+    const MeshletInstance mi = pc.head->instances[i.triangleId >> TRIANGLE_ID_BITS];
+    const GPUMaterial m = pc.globals->scene.materials[mi.material_index];
+    const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
+    const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
+    if (alpha < m.alpha_cutoff) {
+        discard;
+    }
+    return i.triangleId;
+}

@@ -1,0 +1,70 @@
+#include "render/globals.hpp"
+
+#include <cassert>
+#include <cstring>
+
+#include <glm/glm.hpp>
+
+GlobalsRing::GlobalsRing(const Context& ctx) : ctx_(&ctx) {
+    for (Buffer& b : buffers_) {
+        b = createBuffer(ctx, sizeof(GlobalData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+    }
+}
+
+GlobalsRing::GlobalsRing(frame::CreateMode mode) : ctx_(nullptr) {
+    assert(mode == frame::CreateMode::Declare);
+}
+
+auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> VkDeviceAddress {
+    if (ctx_ == nullptr) {
+        return 0x1000U + static_cast<VkDeviceAddress>(frameIndex % kFramesInFlight) * sizeof(GlobalData);
+    }
+    const Buffer& b = buffers_[frameIndex % kFramesInFlight];
+    std::memcpy(b.mapped, &data, sizeof(data));
+    flushBuffer(*ctx_, b, 0, sizeof(data));
+    return b.addr;
+}
+
+auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,
+                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView, VkDeviceAddress readback,
+                    const HizInfo& hiz, const SunSettings& sun, const TaaFrame* taa) -> GlobalData {
+    GlobalData g{};
+    g.scene = scene;
+    g.camera = camera;
+    g.camera_prev = cameraPrev;
+    g.sun_direction = sunDirection(sun.azimuth, sun.elevation);
+    g.sun_color = sun.color;
+    g.sun_azimuth = sun.azimuth;
+    g.sun_elevation = sun.elevation;
+    g.exposure = sun.exposure;
+    g.ambient = sun.ambient;
+    g.exposure_state = {sun.exposureState};
+    g.shading_flags = sun.shadingFlags;
+    g.shadow_bias = sun.shadowBias;
+    g.enable_shadows = sun.enableShadows ? 1U : 0U;
+    g.shadow_rays = sun.shadowRays;
+    g.sun_tan_radius = sun.sunTanRadius;
+    g.shadow_filter_iterations = sun.shadowFilterIterations;
+    g.shadow_flags = sun.shadowFlags;
+    g.pgi = {sun.pgi};
+    g.lights = {sun.lights};
+    g.lights_mask = {sun.lightsMask};
+    g.light_count = sun.lightCount;
+    g.rt_instances = {sun.rtInstances};
+    g.rt_instance_count = sun.rtInstanceCount;
+    g.render_size = renderSize;
+    g.frame_index = frameIndex;
+    g.debug_view = debugView;
+    g.hiz = hiz;
+    g.readback = {readback};
+    g.view_proj_unjittered = taa != nullptr ? taa->viewProjUnjittered : camera.view_proj;
+    g.prev_view_proj_unjittered = taa != nullptr ? taa->prevViewProjUnjittered : cameraPrev.view_proj;
+    if (taa != nullptr) {
+        g.taa_jitter = taa->jitter;
+        g.taa_jitter_prev = taa->jitterPrev;
+        g.taa_enabled = taa->enabled ? 1U : 0U;
+        g.taa_debug = taa->debug;
+        g.taa_sharpen = taa->sharpen;
+    }
+    return g;
+}

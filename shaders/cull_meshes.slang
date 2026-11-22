@@ -1,0 +1,61 @@
+#include "common/cull_util.slang"
+
+[[vk::push_constant]] CullMeshesPush pc;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cullMeshes(uint3 tid : SV_DispatchThreadID)
+{
+    MeshInstancesHead* head = pc.mesh_instances;
+    const uint index = tid.x;
+    if (index >= head->count) {
+        return;
+    }
+    const MeshInstance inst = head->instances[index];
+    if ((inst.flags & MESH_INSTANCE_FLAG_TRANSPARENT) != 0u) {
+        return;  // glass / forward list: drawn by the transparency pass, never in the visbuffer
+    }
+    GlobalData* g = pc.globals;
+    GPUMesh* meshes = g->scene.meshes;
+
+    const uint meshletCount = meshes[inst.mesh_index].meshlet_count;
+    if (meshletCount == 0) {
+        return;
+    }
+
+    if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
+        const Transform3x4 xf = g->scene.entity_transforms[inst.entity_index];
+        const WorldSphere s = transformSphere(xf, meshes[inst.mesh_index].bounding_sphere, inst.radius_scale);
+        if (!sphereInFrustum(g, s)) {
+            if (statsEnabled(g, pc.pass)) {
+                InterlockedAdd(g->readback->meshes_culled_frustum, 1);
+            }
+            return;
+        }
+        if ((pc.settings & CULL_SETTING_HIZ) != 0 && (pc.settings & CULL_SETTING_NO_HIZ_MESHES) == 0 && hizOccludedMesh(g, xf, meshes[inst.mesh_index].aabb, pc.pass)) {
+            if (statsEnabled(g, pc.pass)) {
+                InterlockedAdd(g->readback->meshes_culled_occlusion, 1);
+            }
+            return;
+        }
+    }
+
+    WorkExpansionHead* work = pc.work;
+    uint64_t old;
+    InterlockedAdd(work->counter, (uint64_t(1) << 32) | uint64_t(meshletCount), old);
+    const uint slot = uint(old >> 32);
+    const uint firstThread = uint(old);
+
+    if (slot >= pc.args_capacity) {
+        InterlockedOr(pc.meshlet_head->overflow, CULL_OVERFLOW_ARGS);
+        return;
+    }
+    work->args[slot] = uint2(index, firstThread);
+
+    const uint total = firstThread + meshletCount;
+    const uint groups = (total + CULL_MESHLETS_GROUP_SIZE - 1) / CULL_MESHLETS_GROUP_SIZE;
+    if (groups > MAX_DISPATCH_GROUPS || total < firstThread) {
+        InterlockedOr(pc.meshlet_head->overflow, CULL_OVERFLOW_WORK);
+    }
+    InterlockedMax(work->dispatchX, min(groups, MAX_DISPATCH_GROUPS));
+}
