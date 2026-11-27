@@ -20,7 +20,7 @@ if(MOLD_PROGRAM)
     endif()
 endif()
 
-find_program(SLANGC slangc REQUIRED)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/SlangSDK.cmake)
 
 foreach(check LINT FORMAT IWYU CPPCHECK ASAN TSAN MSAN)
     set(BLUTMOND_${check} OFF CACHE BOOL "")
