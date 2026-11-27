@@ -113,9 +113,15 @@ fetch_intel_sponza_ivy() {
         "${BLUTMOND_MIN_FREE_KB_ADDON:-$((6 * 1024 * 1024))}" referenced
 }
 
+fetch_intel_sponza_trees() {
+    fetch_package intel-sponza-trees "${BLUTMOND_TREES_URL:-https://cdrdv2.intel.com/v1/dl/getContent/726662}" pkg_c_trees.zip pkg_c_trees "~0.9 GB" \
+        "${BLUTMOND_MIN_FREE_KB_ADDON:-$((4 * 1024 * 1024))}" referenced
+}
+
 case "$NAME" in
     intel-sponza) fetch_intel_sponza ;;
     intel-sponza-curtains) fetch_intel_sponza_curtains ;;
     intel-sponza-ivy) fetch_intel_sponza_ivy ;;
-    *) echo "error: unknown asset '$NAME' (known: intel-sponza, intel-sponza-curtains, intel-sponza-ivy)" >&2; exit 2 ;;
+    intel-sponza-trees) fetch_intel_sponza_trees ;;
+    *) echo "error: unknown asset '$NAME' (known: intel-sponza, intel-sponza-curtains, intel-sponza-ivy, intel-sponza-trees)" >&2; exit 2 ;;
 esac

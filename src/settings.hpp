@@ -33,7 +33,7 @@ struct RenderSettings {
     std::vector<std::string> sceneAdds;  // further scenes merged into the same Scene: repeated --scene, --scene-add
                                          // <path>, the "+" parts of --scene
     bool sponzaAddons =
-        false;  // --sponza-addons: also load the Intel Sponza curtains and ivy add-ons that exist on disk
+        false;  // --sponza-addons: also load the Intel Sponza curtains, ivy and trees add-ons that exist on disk
     std::string screenshot;
     uint32_t screenshotEvery = 0;
     uint32_t frames = 0;

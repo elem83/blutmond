@@ -139,7 +139,7 @@ auto expandSceneSpec(std::string_view spec) -> std::vector<std::string> {
         }
         if (isPathLike(token)) {
             out.emplace_back(token);
-        } else if (token == "curtains" || token == "ivy") {
+        } else if (token == "curtains" || token == "ivy" || token == "trees") {
             out.push_back(std::format("assets/scenes/intel-sponza-{}/scene.gltf", token));
         } else {
             out.push_back(std::format("assets/scenes/{}/scene.gltf", token));
@@ -159,7 +159,7 @@ auto gatherScenePaths(std::string_view primary, std::span<const std::string> add
         out.push_back(a);
     }
     if (sponzaAddons) {
-        for (const char* addon : {kSponzaCurtainsScene, kSponzaIvyScene}) {
+        for (const char* addon : {kSponzaCurtainsScene, kSponzaIvyScene, kSponzaTreesScene}) {
             if (std::ranges::find(out, std::string{addon}) != out.end()) {
                 continue;
             }
