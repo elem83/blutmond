@@ -71,7 +71,6 @@ class Renderer {
     void createGpuTimers();
     void initOverlay();
     void updateOverlay(float smoothedFrameMs);
-    void recordOverlayPass(rg::RenderGraph& graph, rg::TextureHandle ldr, const ScreenImage& ldrImage);
 
     Device* device_ = nullptr;
     View* view_ = nullptr;

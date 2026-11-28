@@ -202,6 +202,7 @@ add_executable(blutmond
     src/device.cpp
     src/renderer.cpp
     src/settings.cpp
+    src/ui/theme.cpp
     src/view.cpp)
 blutmond_pch(blutmond)
 target_include_directories(blutmond SYSTEM PRIVATE ${stb_SOURCE_DIR})

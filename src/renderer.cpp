@@ -3,23 +3,24 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 
 #include "device.hpp"
 #include "frame/cache.hpp"
 #include "frame/introspection.hpp"
 #include "frame/registry.hpp"
-#include "frame/view_keys.hpp"
 #include "frame/settings_kinds.hpp"
+#include "frame/view_keys.hpp"
 #include "render/overlay_math.hpp"
-#include "render/taa_math.hpp"
 #include "scene/scene_runtime.hpp"
 #include "settings.hpp"
+#include "ui/theme.hpp"
 #include "view.hpp"
 
+#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
 #include <format>
+#include <fstream>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
@@ -39,6 +40,10 @@ void imguiCheckVkResult(VkResult err) {
     }
     std::println(stderr, "imgui: Vulkan error {}", static_cast<int>(err));
     std::exit(1);
+}
+
+void recordOverlayDraw(VkCommandBuffer cmd) {
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
 }
 
 auto rgTextureDesc(const ImageDesc& desc) -> rg::TextureDesc {
@@ -82,12 +87,12 @@ Renderer::Renderer(Device& device, View& view, const RenderSettings& settings)
     view_->sun().sunTanRadius = sunTanRadius(settings.sunAngleDeg);
     view_->sun().shadowFilterIterations = settings.shadowFilter;
     view_->sun().shadowFlags = (settings.noShadowTemporal ? SHADOW_FLAG_NO_TEMPORAL : 0U) |
-                       (settings.noShadowSkip ? SHADOW_FLAG_NO_SKIP : 0U) |
-                       (settings.shadowDebug << SHADOW_FLAG_DEBUG_SHIFT);
-    view_->sun().shadingFlags = (view_->debugView().view == DEBUG_VIEW_TRACE_PRIMARY ? SHADE_FLAG_TRACE_PRIMARY : 0U) |
-                        (settings.sunOnly ? SHADE_FLAG_SUN_ONLY : 0U) |
-                        (settings.noAmbient ? SHADE_FLAG_NO_AMBIENT : 0U) |
-                        (settings.giOnly ? SHADE_FLAG_GI_ONLY : 0U) | (settings.giDebug << SHADE_FLAG_GI_DEBUG_SHIFT);
+                               (settings.noShadowSkip ? SHADOW_FLAG_NO_SKIP : 0U) |
+                               (settings.shadowDebug << SHADOW_FLAG_DEBUG_SHIFT);
+    view_->sun().shadingFlags =
+        (view_->debugView().view == DEBUG_VIEW_TRACE_PRIMARY ? SHADE_FLAG_TRACE_PRIMARY : 0U) |
+        (settings.sunOnly ? SHADE_FLAG_SUN_ONLY : 0U) | (settings.noAmbient ? SHADE_FLAG_NO_AMBIENT : 0U) |
+        (settings.giOnly ? SHADE_FLAG_GI_ONLY : 0U) | (settings.giDebug << SHADE_FLAG_GI_DEBUG_SHIFT);
     view_->sun().shadingFlags |= settings.aoOnly ? SHADE_FLAG_AO_ONLY : 0U;
     view_->sun().shadingFlags |= settings.flatAlbedo ? SHADE_FLAG_FLAT_ALBEDO : 0U;
     view_->sun().shadingFlags |= settings.transparentShadows ? SHADE_FLAG_TRANSPARENT_SHADOWS : 0U;
@@ -156,8 +161,7 @@ void Renderer::configureScene(SceneRuntime& scene, const RenderSettings& setting
 }
 
 void Renderer::renderView(View& view, const FrameContext& frame) {
-    assert(frame.frameIndex != lastViewFrameIndex_ &&
-           "renderView: more than one view per frame is not supported");
+    assert(frame.frameIndex != lastViewFrameIndex_ && "renderView: more than one view per frame is not supported");
     lastViewFrameIndex_ = frame.frameIndex;
     const RenderSettings& settings = *settings_;
 
@@ -196,17 +200,13 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     runtime.tooling.timestampPool = timestampPool_;
     runtime.tooling.timestampBase = timerBase;
     runtime.tooling.cmd = cmd;
-    runtime.tooling.overlay = imguiInited_ && overlayVisible_;
+    runtime.tooling.overlayRecord = (imguiInited_ && overlayVisible_) ? &recordOverlayDraw : nullptr;
     runtime.tooling.swapImage = frame.swapImage;
     runtime.tooling.swapFormat = device_->swapchain().format();
     frame::FrameBlackboard blackboard;
     blackboard.setFallbacks(&view.fallbacks());
     frame::GraphBuilder builder(rgGraph_, blackboard, runtime, extent);
     frameBuilder_(builder, view, *scene_, settings);
-
-    if (imguiInited_ && overlayVisible_) {
-        recordOverlayPass(rgGraph_, builder.outputs().ldr, ldr);
-    }
 
     uint64_t historyKey = 0;
     constexpr uint64_t kDepthClearBit = 1ULL << 0U;
@@ -270,14 +270,14 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
         frameDumped_ = true;
         if (settings.frameDumpPath.empty()) {
             frame::writeFrameDescription(*compiled, key, activeFrameId_, std::cout, &view_->resources(),
-                                          scene_ != nullptr ? &scene_->resources() : nullptr);
+                                         scene_ != nullptr ? &scene_->resources() : nullptr);
         } else {
             std::ofstream out(settings.frameDumpPath);
             if (!out) {
                 std::println(stderr, "frame dump: cannot write '{}'", settings.frameDumpPath);
             } else {
                 frame::writeFrameDescription(*compiled, key, activeFrameId_, out, &view_->resources(),
-                                           scene_ != nullptr ? &scene_->resources() : nullptr);
+                                             scene_ != nullptr ? &scene_->resources() : nullptr);
             }
         }
     }
@@ -317,9 +317,9 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
 
     const frame::FrameOutputs& outputs = builder.outputs();
     slotGraphs_[frame.slot % kFramesInFlight] = compiled;
-    const rg::ExecuteResult result = rgExecutor_.execute(*slotGraphs_[frame.slot % kFramesInFlight], cmd, frame.slot,
-                                                        frame.frameIndex, builder.imports(), &runtime,
-                                                        &runtime.tooling);
+    const rg::ExecuteResult result =
+        rgExecutor_.execute(*slotGraphs_[frame.slot % kFramesInFlight], cmd, frame.slot, frame.frameIndex,
+                            builder.imports(), &runtime, &runtime.tooling);
     if (!slotBusy_[frame.slot % kFramesInFlight]) {
         slotBusy_[frame.slot % kFramesInFlight] = true;
         ++framesInFlight_;
@@ -399,8 +399,8 @@ void Renderer::printGpuTimers() const {
     std::println(
         "gpu-timing: {} frames, whole frame {:.3f} ms, shade_opaque {:.3f} ms, pgi (trace + update) {:.3f} ms, taa "
         "resolve {:.3f} ms, reflection {:.3f} ms (average, {}x{})",
-        gpuSamples_, gpuFrameMs_ / n, gpuShadeMs_ / n, gpuPgiMs_ / n, gpuTaaMs_ / n, gpuReflectionMs_ / n,
-        extent.width, extent.height);
+        gpuSamples_, gpuFrameMs_ / n, gpuShadeMs_ / n, gpuPgiMs_ / n, gpuTaaMs_ / n, gpuReflectionMs_ / n, extent.width,
+        extent.height);
     std::println(
         "gpu-timing: gbuffer chain {:.3f} ms (gen_gbuffer + light cull {:.3f}, scene {:.3f} [cull + visbuffer "
         "draw + hiz]), exposure {:.3f} ms, tail (tonemap + overlay + blit + present) {:.3f} ms",
@@ -435,8 +435,9 @@ void Renderer::printGpuTimers() const {
         std::println("gpu-timing: bloom off (--no-bloom)");
     } else {
         std::println("gpu-timing: bloom {:.3f} ms ({} passes: {} down + {} up over {} mips, mip 0 {}x{}, strength {})",
-                     gpuBloomMs_ / n, 2U * view_->bloom().mipCount() - 1U, view_->bloom().mipCount(), view_->bloom().mipCount() - 1U,
-                     view_->bloom().mipCount(), view_->bloom().mipExtent(0).width, view_->bloom().mipExtent(0).height, settings.bloomStrength);
+                     gpuBloomMs_ / n, 2U * view_->bloom().mipCount() - 1U, view_->bloom().mipCount(),
+                     view_->bloom().mipCount() - 1U, view_->bloom().mipCount(), view_->bloom().mipExtent(0).width,
+                     view_->bloom().mipExtent(0).height, settings.bloomStrength);
     }
     constexpr double kMb = 1.0 / (1024.0 * 1024.0);
     const double netAliasMb =
@@ -452,13 +453,15 @@ void Renderer::printGpuTimers() const {
     std::println("gpu-timing: graph cache: {} entries, {} compile(s)", cache_.size(), cache_.compileCount());
     std::println(
         "gpu-timing: render graph: transient summed {:.2f} MB, peak {:.2f} MB, saved {:.2f} MB (plan {:.2f} MB, net "
-        "{:+.2f} MB); executor transient {:.2f} MB, alias {:.2f} MB in {} block(s); passes {}/{} culled{}",
+        "{:+.2f} MB); executor transient {:.2f} MB, alias {:.2f} MB in {} block(s); "
+        "passes {} executed / {} declared, {} culled{}",
         static_cast<double>(lastGraphReport_.transientSummed) * kMb,
         static_cast<double>(lastGraphReport_.transientPeak) * kMb,
         static_cast<double>(lastGraphReport_.aliasSaved) * kMb,
         static_cast<double>(lastGraphReport_.aliasPlanTotal) * kMb, netAliasMb,
         static_cast<double>(rgExecutor_.transientBytes()) * kMb, static_cast<double>(rgExecutor_.aliasBytes()) * kMb,
         rgExecutor_.aliasBlocks(), lastGraphReport_.passesExecuted, lastGraphReport_.passesDeclared,
+        lastGraphReport_.passesDeclared - lastGraphReport_.passesExecuted,
         culledList.empty() ? "" : " (" + culledList + ")");
 }
 
@@ -487,7 +490,8 @@ auto Renderer::readExposureState(const uint64_t frameIndex) -> AutoExposureState
     }
     const Context& ctx = device_->context();
     const Buffer readback = createBuffer(ctx, sizeof(AutoExposureState), 0, MemKind::Readback);
-    const VkBuffer source = view_->resources().temporalBuffer(frame::view_keys::kExposureState, frame::TemporalRole::Read);
+    const VkBuffer source =
+        view_->resources().temporalBuffer(frame::view_keys::kExposureState, frame::TemporalRole::Read);
     chk(vkDeviceWaitIdle(ctx.device.get()));
     device_->upload().immediateSubmit([&](VkCommandBuffer cmd) {
         const VkBufferCopy copy{.size = sizeof(AutoExposureState)};
@@ -523,6 +527,14 @@ void Renderer::initOverlay() {
     ImGui::CreateContext();
     imguiInited_ = true;
     ImGui::GetIO().IniFilename = nullptr;
+    {
+        float scaleX = 1.0F;
+        float scaleY = 1.0F;
+        glfwGetWindowContentScale(device_->window(), &scaleX, &scaleY);
+        ui::Theme theme;
+        theme.scale = std::max(scaleX, 1.0F);
+        ui::applyTheme(theme);
+    }
     const auto loader = [](const char* name, void* user) {
         return vkGetInstanceProcAddr(static_cast<VkInstance>(user), name);
     };
@@ -569,6 +581,15 @@ void Renderer::updateOverlay(const float smoothedFrameMs) {
     ImGui::SetNextWindowPos({8.0F, 8.0F}, ImGuiCond_Always, {0.0F, 0.0F});
     if (ImGui::Begin("blutmond", nullptr, flags)) {
         const RenderSettings& settings = *settings_;
+        ImGui::TextColored(ImColor(ui::accent()), "blutmond");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", activeFrameId_.c_str());
+        ImGui::SeparatorText("timing");
+
+        ImFont* mono = ui::monoFont();
+        if (mono != nullptr) {
+            ImGui::PushFont(mono, 0.0F);
+        }
         std::string text = std::format("{:.0f} fps | {:.2f} ms", fpsFromMs(smoothedFrameMs_), smoothedFrameMs_);
         if (timestampPool_ != VK_NULL_HANDLE && gpuSamples_ > 0) {
             const double n = static_cast<double>(gpuSamples_);
@@ -593,46 +614,21 @@ void Renderer::updateOverlay(const float smoothedFrameMs) {
             }
         }
         ImGui::TextUnformatted(text.c_str());
+        if (mono != nullptr) {
+            ImGui::PopFont();
+        }
         if (activeGraph_ != nullptr && ImGui::CollapsingHeader("frame")) {
             const rg::GraphStats& stats = activeGraph_->stats();
             ImGui::TextUnformatted(std::format("builder {}", activeFrameId_).c_str());
-            ImGui::TextUnformatted(
-                std::format("key {:016x} {}x{}", activeKey_.structuralHash, activeKey_.width, activeKey_.height)
-                    .c_str());
-            ImGui::TextUnformatted(
-                std::format("passes {}/{} culled {}", stats.passesExecuted, stats.passesDeclared, stats.passesCulled)
-                    .c_str());
-            ImGui::TextUnformatted(
-                std::format("transient {:.2f} MB summed, {:.2f} MB peak",
-                            static_cast<double>(stats.transientBytesSummed) / (1024.0 * 1024.0),
-                            static_cast<double>(stats.transientBytesPeak) / (1024.0 * 1024.0))
-                    .c_str());
+            ImGui::TextUnformatted(std::format("passes {} executed / {} declared, {} culled", stats.passesExecuted,
+                                               stats.passesDeclared, stats.passesCulled)
+                                       .c_str());
+            ImGui::TextUnformatted(std::format("transient {:.2f} MB summed, {:.2f} MB peak",
+                                               static_cast<double>(stats.transientBytesSummed) / (1024.0 * 1024.0),
+                                               static_cast<double>(stats.transientBytesPeak) / (1024.0 * 1024.0))
+                                       .c_str());
         }
     }
     ImGui::End();
     ImGui::Render();
-}
-
-void Renderer::recordOverlayPass(rg::RenderGraph& graph, const rg::TextureHandle ldr, const ScreenImage& ldrImage) {
-    rg::PassUsageVisitor usages;
-    usages.texture(ldr, rg::UsageMode::ReadWrite, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT,
-                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, kColorAll);
-    graph.addPass("imgui_overlay", std::move(usages),
-                  [view = ldrImage.view(), extent = ldrImage.extent()](VkCommandBuffer c, const rg::PassContext&) {
-                      const VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                                            .imageView = view,
-                                                            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                                            .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
-                                                            .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-                      const VkRenderingInfo rendering{.sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                                                      .renderArea = {.extent = extent},
-                                                      .layerCount = 1,
-                                                      .colorAttachmentCount = 1,
-                                                      .pColorAttachments = &color};
-                      vkCmdBeginRendering(c, &rendering);
-                      ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), c);
-                      vkCmdEndRendering(c);
-                  },
-                  {.sideEffect = true});
 }

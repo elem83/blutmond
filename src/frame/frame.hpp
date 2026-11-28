@@ -1,14 +1,14 @@
 #pragma once
 
 #include <cstdint>
+
+#include "gfx/graph.hpp"
+
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
-#include "gfx/graph.hpp"
-
 #include <volk.h>
 
 class View;
@@ -47,7 +47,7 @@ struct ShadingRuntime {
 
 struct GtaoRuntime {
     VkDeviceAddress globals = 0;
-    VkExtent2D extent{};     // working extent (falls back to the declared extent when 0)
+    VkExtent2D extent{};  // working extent (falls back to the declared extent when 0)
     uint32_t scale = 2;
     float radius = 0.6F;
     float falloff = 0.615F;
@@ -126,7 +126,7 @@ struct ToolingRuntime {
     VkQueryPool timestampPool = VK_NULL_HANDLE;
     uint32_t timestampBase = 0;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    bool overlay = false;
+    void (*overlayRecord)(VkCommandBuffer) = nullptr;
     VkImage swapImage = VK_NULL_HANDLE;
     VkFormat swapFormat = VK_FORMAT_UNDEFINED;
 };
@@ -223,14 +223,14 @@ class GraphBuilder {
     auto createTexture(const rg::TextureDesc& desc, std::string name = {}) -> rg::TextureHandle;
     auto createTransient(const rg::TransientDesc& desc) -> rg::TextureHandle;
     auto createBuffer(const rg::BufferDesc& desc, std::string name = {}) -> rg::BufferHandle;
-    auto importTexture(VkImage image, const rg::TextureDesc& desc, ResourceState init = {},
-                       std::string name = {}) -> rg::TextureHandle;
+    auto importTexture(VkImage image, const rg::TextureDesc& desc, ResourceState init = {}, std::string name = {})
+        -> rg::TextureHandle;
     auto importTexture(VkImage image, VkImageView view, const rg::TextureDesc& desc, ResourceState init = {},
                        std::string name = {}) -> rg::TextureHandle;
     auto importTexture(VkImage image, const rg::TextureDesc& desc, const rg::TextureImport& import,
                        ResourceState init = {}, std::string name = {}) -> rg::TextureHandle;
-    auto importBuffer(VkBuffer buffer, const rg::BufferDesc& desc, ResourceState init = {},
-                      std::string name = {}) -> rg::BufferHandle;
+    auto importBuffer(VkBuffer buffer, const rg::BufferDesc& desc, ResourceState init = {}, std::string name = {})
+        -> rg::BufferHandle;
 
     [[nodiscard]] auto imports() const -> const rg::ImportBindings& {
         return imports_;
