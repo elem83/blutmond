@@ -99,11 +99,11 @@ CPMAddPackage("gh:zeux/volk#vulkan-sdk-1.4.313.0")
 target_link_libraries(volk PUBLIC Vulkan::Headers)
 CPMAddPackage("gh:GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator#v3.4.0")
 CPMAddPackage("gh:jkuhlmann/cgltf#v1.13")
-CPMAddPackage("gh:nothings/stb#master")
+CPMAddPackage("gh:nothings/stb#6b5799bae8a1fe3792691ef4b72ae26434c3e799")
 CPMAddPackage("gh:g-truc/glm#1.0.1")
 CPMAddPackage("gh:zeux/meshoptimizer#v0.22")
-CPMAddPackage("gh:spnda/fastgltf#main")
-CPMAddPackage("gh:ocornut/imgui#docking")
+CPMAddPackage("gh:spnda/fastgltf#v1.0.1")
+CPMAddPackage("gh:ocornut/imgui#v1.93.1-docking")
 
 add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
