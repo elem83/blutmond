@@ -205,6 +205,8 @@ float traceFresnelIor(float cosTheta, float ior)
     return f0 * f0 + (1.0 - f0 * f0) * pow(saturate(1.0 - cosTheta), 5.0);
 }
 
+#if !defined(BLUTMOND_RASTER)
+
 struct TraceSurfaceHit {
     float t;
     float3 worldPos;
@@ -427,3 +429,24 @@ TraceResult traceRadiance(GlobalData* g, float3 origin, float3 dir, TraceParams 
     }
     return result;
 }
+
+#else
+
+TraceResult traceRadiance(GlobalData* g, float3 origin, float3 dir, TraceParams p, uint seed)
+{
+    TraceResult result;
+    result.radiance = float3(0.0, 0.0, 0.0);
+    result.hit_distance = -1.0;
+    result.hit_mesh = 0xFFFFFFFFu;
+    result.events = 0u;
+    if ((p.flags & TRACE_SKY) != 0u) {
+        result.radiance = analyticSky(dir, g) * traceSkyScale(g);
+    } else if ((p.flags & TRACE_PGI) != 0u && g->pgi != nullptr) {
+        float3 spec;
+        float confidence;
+        result.radiance = pgiSampleRadiance(g, origin, dir, dir, -dir, dir, false, true, spec, confidence);
+    }
+    return result;
+}
+
+#endif

@@ -328,8 +328,11 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
                       });
     }
 
-    const WriteCommandsPush commandsPush{
-        .head = {meshletsAddr}, .commands = {commandsAddr}, .capacity = capacity, .pass = static_cast<uint>(pass)};
+    const WriteCommandsPush commandsPush{.head = {meshletsAddr},
+                                         .commands = {commandsAddr},
+                                         .capacity = capacity,
+                                         .pass = static_cast<uint>(pass),
+                                         .raster_commands = {commandsAddr + VISBUFFER_RASTER_COMMAND_OFFSET}};
     {
         rg::PassUsageVisitor usages;
         usages.buffer(buffers.meshlets, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);

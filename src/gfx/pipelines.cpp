@@ -16,7 +16,14 @@ auto shaderDir() -> std::filesystem::path {
 }
 
 auto loadShader(const Context& ctx, std::string_view name) -> vkw::ShaderModule {
-    const std::filesystem::path path = shaderDir() / (std::string{name} + ".spv");
+    std::filesystem::path path = shaderDir() / (std::string{name} + ".spv");
+    if (!ctx.features.rayQuery) {
+        std::error_code ec;
+        const std::filesystem::path raster = shaderDir() / (std::string{name} + ".raster.spv");
+        if (std::filesystem::exists(raster, ec)) {
+            path = raster;
+        }
+    }
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) {
         std::println(stderr, "Could not open shader {}", path.string());
@@ -150,6 +157,49 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
         .pNext = &rendering,
         .stageCount = stageCount,
         .pStages = stages.data(),
+        .pViewportState = &fixed.viewport,
+        .pRasterizationState = &fixed.raster,
+        .pMultisampleState = &fixed.msaa,
+        .pDepthStencilState = &depthStencil,
+        .pColorBlendState = &fixed.blend,
+        .pDynamicState = &fixed.dynamic,
+        .layout = bindless.pipelineLayout(),
+    };
+    VkPipeline raw = VK_NULL_HANDLE;
+    chk(vkCreateGraphicsPipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+}
+
+auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* vertEntry,
+                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat,
+                          bool depthWrite) -> vkw::Pipeline {
+    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{stage(VK_SHADER_STAGE_VERTEX_BIT, module, vertEntry),
+                                                                stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry)};
+    FixedState fixed;
+    const VkPipelineVertexInputStateCreateInfo vertexInput{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    const VkPipelineInputAssemblyStateCreateInfo inputAssembly{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    const VkPipelineDepthStencilStateCreateInfo depthStencil{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_TRUE,
+        .depthWriteEnable = depthWrite ? VK_TRUE : VK_FALSE,
+        .depthCompareOp = VK_COMPARE_OP_GREATER,
+    };
+    const VkPipelineRenderingCreateInfo rendering{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &colorFormat,
+        .depthAttachmentFormat = depthFormat,
+    };
+    const VkGraphicsPipelineCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &rendering,
+        .stageCount = static_cast<uint32_t>(stages.size()),
+        .pStages = stages.data(),
+        .pVertexInputState = &vertexInput,
+        .pInputAssemblyState = &inputAssembly,
         .pViewportState = &fixed.viewport,
         .pRasterizationState = &fixed.raster,
         .pMultisampleState = &fixed.msaa,

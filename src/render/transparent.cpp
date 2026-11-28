@@ -86,22 +86,25 @@ Transparent::Transparent(const Context& ctx, Bindless& bindless, VkFormat hdrFor
     for (Buffer& b : draws_) {
         b = createBuffer(ctx, drawListBytes(), kDrawUsage, MemKind::HostSequential);
     }
-    const vkw::ShaderModule module = loadShader(ctx, "forward_glass");
-    for (uint32_t mode = 0; mode < glassPipelines_.size(); ++mode) {
-        MeshPipelineDesc desc{
-            .colorFormat = hdrFormat,
-            .depthFormat = VK_FORMAT_D32_SFLOAT,
-            .depthWrite = false,
-            .colorAttachmentCount = 1,
-        };
-        desc.colorAttachments[0].blend = blendFor(mode);
-        glassPipelines_[mode] = createMeshPipeline(ctx, bindless, module.get(), "glassMesh", "glassFragment", desc);
-        MeshPipelineDesc taa = desc;
-        taa.colorAttachmentCount = 3;
-        taa.colorAttachments[1].format = kGlassVelocityFormat;
-        taa.colorAttachments[2].format = kGlassReactiveFormat;
-        glassPipelinesTaa_[mode] =
-            createMeshPipeline(ctx, bindless, module.get(), "glassMesh", "glassFragmentTaa", taa);
+    meshShaders_ = ctx.features.meshShader;
+    if (meshShaders_) {
+        const vkw::ShaderModule module = loadShader(ctx, "forward_glass");
+        for (uint32_t mode = 0; mode < glassPipelines_.size(); ++mode) {
+            MeshPipelineDesc desc{
+                .colorFormat = hdrFormat,
+                .depthFormat = VK_FORMAT_D32_SFLOAT,
+                .depthWrite = false,
+                .colorAttachmentCount = 1,
+            };
+            desc.colorAttachments[0].blend = blendFor(mode);
+            glassPipelines_[mode] = createMeshPipeline(ctx, bindless, module.get(), "glassMesh", "glassFragment", desc);
+            MeshPipelineDesc taa = desc;
+            taa.colorAttachmentCount = 3;
+            taa.colorAttachments[1].format = kGlassVelocityFormat;
+            taa.colorAttachments[2].format = kGlassReactiveFormat;
+            glassPipelinesTaa_[mode] =
+                createMeshPipeline(ctx, bindless, module.get(), "glassMesh", "glassFragmentTaa", taa);
+        }
     }
     const vkw::ShaderModule transmission = loadShader(ctx, "transmission");
     copyPipeline_ = createComputePipeline(ctx, bindless, transmission.get(), "transmissionCopy", false);
@@ -422,9 +425,13 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
     };
 
     declareChain(sceneColor, false);
-    declareGlass(sceneColor, false);
+    if (meshShaders_) {
+        declareGlass(sceneColor, false);
+    }
     if (twoLayers) {
         declareChain(sceneColorNear, true);
-        declareGlass(sceneColorNear, true);
+        if (meshShaders_) {
+            declareGlass(sceneColorNear, true);
+        }
     }
 }

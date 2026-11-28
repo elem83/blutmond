@@ -52,10 +52,19 @@ Visbuffer::Visbuffer(frame::CreateMode mode, VkExtent2D extent) : ctx_(nullptr),
 }
 
 Visbuffer::Visbuffer(const Context& ctx, Bindless& bindless, VkExtent2D extent) : ctx_(&ctx), bindless_(&bindless) {
-    const vkw::ShaderModule module = loadShader(ctx, "draw_visbuffer");
-    const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat};
-    opaque_ = createMeshPipeline(ctx, bindless, module.get(), "meshMain", "fsOpaque", desc);
-    masked_ = createMeshPipeline(ctx, bindless, module.get(), "meshMain", "fsMasked", desc);
+    raster_ = !ctx.features.meshShader;
+    const vkw::ShaderModule module =
+        loadShader(ctx, raster_ ? "draw_visbuffer_raster" : "draw_visbuffer");
+    if (raster_) {
+        rasterOpaque_ =
+            createRasterPipeline(ctx, bindless, module.get(), "vsMain", "fsOpaque", kVisbufferFormat, kVisDepthFormat);
+        rasterMasked_ =
+            createRasterPipeline(ctx, bindless, module.get(), "vsMain", "fsMasked", kVisbufferFormat, kVisDepthFormat);
+    } else {
+        const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat};
+        opaque_ = createMeshPipeline(ctx, bindless, module.get(), "meshMain", "fsOpaque", desc);
+        masked_ = createMeshPipeline(ctx, bindless, module.get(), "meshMain", "fsMasked", desc);
+    }
     createImages(extent);
 }
 
@@ -122,13 +131,14 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
                    VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, kDepthAll);
     usages.buffer(res.cull.commands, rg::UsageMode::Read, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
                   VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-    usages.buffer(res.cull.meshlets, rg::UsageMode::Read,
-                  VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+    const VkPipelineStageFlags2 geometryStage =
+        raster_ ? VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT : VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT;
+    usages.buffer(res.cull.meshlets, rg::UsageMode::Read, geometryStage | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-    usages.buffer(res.cull.stats, rg::UsageMode::ReadWrite, VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT,
+    usages.buffer(res.cull.stats, rg::UsageMode::ReadWrite, geometryStage,
                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     if (useHiz) {
-        usages.texture(*hiz, rg::UsageMode::Read, VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT,
+        usages.texture(*hiz, rg::UsageMode::Read, geometryStage,
                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
                         .baseMipLevel = 0,
@@ -181,8 +191,10 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
                                               &set, 0, nullptr);
 
                       for (const uint32_t list : {MESHLET_LIST_OPAQUE, MESHLET_LIST_MASKED}) {
-                          vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                            list == MESHLET_LIST_OPAQUE ? opaque_.get() : masked_.get());
+                          const VkPipeline pipeline =
+                              raster_ ? (list == MESHLET_LIST_OPAQUE ? rasterOpaque_.get() : rasterMasked_.get())
+                                      : (list == MESHLET_LIST_OPAQUE ? opaque_.get() : masked_.get());
+                          vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                           VisbufferPush push{.globals = {globals},
                                              .head = {head},
                                              .list = list,
@@ -198,9 +210,15 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
                           }
                           vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push),
                                              &push);
-                          vkCmdDrawMeshTasksIndirectEXT(cmd, commands,
-                                                        CullPasses::commandOffset(static_cast<uint32_t>(pass), list),
-                                                        1, sizeof(VisbufferDrawCommand));
+                          if (raster_) {
+                              vkCmdDrawIndirect(cmd, commands,
+                                                CullPasses::rasterCommandOffset(static_cast<uint32_t>(pass), list), 1,
+                                                sizeof(VkDrawIndirectCommand));
+                          } else {
+                              vkCmdDrawMeshTasksIndirectEXT(
+                                  cmd, commands, CullPasses::commandOffset(static_cast<uint32_t>(pass), list), 1,
+                                  sizeof(VisbufferDrawCommand));
+                          }
                       }
                       vkCmdEndRendering(cmd);
                   });

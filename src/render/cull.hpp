@@ -122,7 +122,11 @@ class CullPasses {
     static constexpr auto commandOffset(uint32_t pass, uint32_t list) -> VkDeviceSize {
         return static_cast<VkDeviceSize>((pass - 1U) * 2U + list) * sizeof(VisbufferDrawCommand);
     }
-    static constexpr VkDeviceSize kCommandBytes = 4 * sizeof(VisbufferDrawCommand);
+    static constexpr auto rasterCommandOffset(uint32_t pass, uint32_t list) -> VkDeviceSize {
+        return VISBUFFER_RASTER_COMMAND_OFFSET +
+               static_cast<VkDeviceSize>((pass - 1U) * 2U + list) * VISBUFFER_RASTER_COMMAND_STRIDE;
+    }
+    static constexpr VkDeviceSize kCommandBytes = 4 * sizeof(VisbufferDrawCommand) + VISBUFFER_RASTER_COMMAND_BYTES;
     // Byte layout of the meshlet buffer (head, instances, list 0, list 1).
     static constexpr VkDeviceSize kMeshletHeadBytes = 64;
     static constexpr VkDeviceSize kInstancesOffset = kMeshletHeadBytes;

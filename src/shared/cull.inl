@@ -26,6 +26,8 @@ static const uint CULL_MESHES_GROUP_SIZE = 64u;             // one thread per me
 static const uint CULL_MESHLETS_GROUP_SIZE = 128u;          // one thread per meshlet of a surviving mesh instance
 static const uint DRAW_LIST_WIDTH = 1024u;                  // VisbufferDrawCommand::x
 static const uint MAX_DISPATCH_GROUPS = 65535u;             // guaranteed minimum of maxComputeWorkGroupCount[0]
+static const uint VISBUFFER_RASTER_COMMAND_OFFSET = 48u;
+static const uint VISBUFFER_RASTER_COMMAND_STRIDE = 16u;
 #else
 constexpr uint MESHLET_INSTANCE_CAPACITY = 1u << 20;
 constexpr uint FIRST_PASS_BITFIELD_WORDS = 1u << 22;
@@ -51,6 +53,9 @@ constexpr uint CULL_MESHES_GROUP_SIZE = 64u;
 constexpr uint CULL_MESHLETS_GROUP_SIZE = 128u;
 constexpr uint DRAW_LIST_WIDTH = 1024u;
 constexpr uint MAX_DISPATCH_GROUPS = 65535u;
+constexpr uint VISBUFFER_RASTER_COMMAND_OFFSET = 48U;
+constexpr uint VISBUFFER_RASTER_COMMAND_STRIDE = 16U;
+constexpr uint VISBUFFER_RASTER_COMMAND_BYTES = 4U * VISBUFFER_RASTER_COMMAND_STRIDE;
 #endif
 
 struct MeshInstance {
@@ -131,6 +136,7 @@ struct WriteCommandsPush {
     BM_PTR(VisbufferDrawCommand) commands;  // [4], slot (pass - 1) * 2 + list
     uint capacity;
     uint pass;  // 1 or 2
+    BM_PTR(uint) raster_commands;
 };
 
 #ifndef __SLANG__
@@ -172,7 +178,8 @@ static_assert(offsetof(CullMeshletsPush, first_pass_bits) == 32);
 static_assert(offsetof(CullMeshletsPush, settings) == 40);
 static_assert(offsetof(CullMeshletsPush, key_bits) == 60);
 static_assert(offsetof(CullMeshletsPush, instance_materials) == 64);
-static_assert(sizeof(WriteCommandsPush) == 24);
+static_assert(sizeof(WriteCommandsPush) == 32);
 static_assert(offsetof(WriteCommandsPush, capacity) == 16);
+static_assert(offsetof(WriteCommandsPush, raster_commands) == 24);
 static_assert(sizeof(CullMeshesPush) <= 128 && sizeof(CullMeshletsPush) <= 128 && sizeof(WriteCommandsPush) <= 128);
 #endif

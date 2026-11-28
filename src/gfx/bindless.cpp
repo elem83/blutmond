@@ -119,7 +119,7 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
     upload.flush();
 
     constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_ALL;
-    const std::array<VkDescriptorSetLayoutBinding, 4> bindings{{
+    std::vector<VkDescriptorSetLayoutBinding> bindings{{
         {.binding = 0,
          .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
          .descriptorCount = sampledCap_,
@@ -132,15 +132,20 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
          .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
          .descriptorCount = storageCap_,
          .stageFlags = kStages},
-        {.binding = 3,
-         .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-         .descriptorCount = kFramesInFlight,
-         .stageFlags = kStages},
     }};
     constexpr VkDescriptorBindingFlags kBindingFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
                                                        VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
                                                        VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
-    const std::array<VkDescriptorBindingFlags, 4> flags{kBindingFlags, kBindingFlags, kBindingFlags, kBindingFlags};
+    std::vector<VkDescriptorBindingFlags> flags(bindings.size(), kBindingFlags);
+    accelerationBinding_ = ctx.features.accelerationStructure &&
+                           ctx.features.descriptorBindingAccelerationStructureUpdateAfterBind;
+    if (accelerationBinding_) {
+        bindings.push_back({.binding = 3,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                            .descriptorCount = kFramesInFlight,
+                            .stageFlags = kStages});
+        flags.push_back(kBindingFlags);
+    }
     const VkDescriptorSetLayoutBindingFlagsCreateInfo flagsCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
         .bindingCount = static_cast<uint32_t>(flags.size()),
@@ -166,12 +171,15 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
     };
     pipelineLayout_ = vkw::create<vkw::PipelineLayout>(device, pipelineLayoutCI, vkCreatePipelineLayout);
 
-    const std::array<VkDescriptorPoolSize, 4> poolSizes{{
+    std::vector<VkDescriptorPoolSize> poolSizes{{
         {.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = sampledCap_},
         {.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = samplerCap_},
         {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = storageCap_},
-        {.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = kFramesInFlight},
     }};
+    if (accelerationBinding_) {
+        poolSizes.push_back({.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                             .descriptorCount = kFramesInFlight});
+    }
     const VkDescriptorPoolCreateInfo poolCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
@@ -256,6 +264,9 @@ auto Bindless::addSampler(VkSampler sampler) -> uint32_t {
 }
 
 void Bindless::setTlas(const uint32_t slot, VkAccelerationStructureKHR tlas) {
+    if (!accelerationBinding_) {
+        return;
+    }
     const VkWriteDescriptorSetAccelerationStructureKHR asInfo{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
         .accelerationStructureCount = 1,

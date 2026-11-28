@@ -243,6 +243,40 @@ foreach(src ${BLUTMOND_SHADER_SOURCES})
         VERBATIM)
     list(APPEND BLUTMOND_SHADER_SPVS ${spv})
 endforeach()
+
+# Raster fallbacks. Shaders that contain ray query code also build without it (BLUTMOND_RASTER), so the pipelines can
+# be created on GPUs without VK_KHR_ray_query (the loader picks these when the feature is absent).
+set(BLUTMOND_RAY_TRACING_SHADERS shade_opaque reflection forward_glass)
+foreach(name ${BLUTMOND_RAY_TRACING_SHADERS})
+    set(src ${CMAKE_SOURCE_DIR}/shaders/${name}.slang)
+    set(spv ${CMAKE_BINARY_DIR}/shaders/${name}.raster.spv)
+    add_custom_command(
+        OUTPUT ${spv}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
+        COMMAND ${SLANGC} ${src} -target spirv -profile spirv_1_6
+                -capability spvMeshShadingEXT -capability spvInt64Atomics -DBLUTMOND_RASTER=1
+                -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders -o ${spv}
+        COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${spv}
+        DEPENDS ${src} ${BLUTMOND_SHADER_INCLUDES}
+        COMMENT "slangc ${name}.slang (raster variant)"
+        VERBATIM)
+    list(APPEND BLUTMOND_SHADER_SPVS ${spv})
+endforeach()
+# The visibility buffer normally draws meshlets with a mesh shader; this variant is a plain vertex/fragment pipeline.
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
+    COMMAND ${SLANGC} ${CMAKE_SOURCE_DIR}/shaders/draw_visbuffer.slang -target spirv -profile spirv_1_6
+            -capability spvInt64Atomics -DBLUTMOND_RASTER=1
+            -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders
+            -o ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
+    COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout
+            ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
+    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/draw_visbuffer.slang ${BLUTMOND_SHADER_INCLUDES}
+    COMMENT "slangc draw_visbuffer.slang (raster variant)"
+    VERBATIM)
+list(APPEND BLUTMOND_SHADER_SPVS ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv)
+
 add_custom_target(blutmond_shaders DEPENDS ${BLUTMOND_SHADER_SPVS})
 add_dependencies(blutmond blutmond_shaders)
 

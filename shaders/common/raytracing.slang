@@ -28,11 +28,53 @@
 #include "bindless.slang"
 #include "../../src/shared/globals.inl"
 
-[[vk::binding(3, 0)]] RaytracingAccelerationStructure sceneTlas[2];
-
 static const float RAY_BIAS_PER_METER = 1.0e-4;
 static const float SHADOW_RAY_MAX_T = 1.0e4;
 static const float RT_ALPHA_MIP = 1.0;
+
+#if defined(BLUTMOND_RASTER)
+
+bool rtMaterialIsTransmissive(const GPUMaterial m)
+{
+    return m.transmission > 0.0 || m.volume_thickness > 0.0;
+}
+
+float3 rtGlassTint(const GPUMaterial m)
+{
+    const float scale = m.transmission > 0.0 ? m.transmission : 1.0;
+    return m.base_color.rgb * scale;
+}
+
+bool rtCandidateBlocks(GlobalData* g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
+{
+    return true;
+}
+
+bool rayShadowHit(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal, out float hitT)
+{
+    hitT = 0.0;
+    return false;
+}
+
+bool rayShadow(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal)
+{
+    return false;
+}
+
+bool sunShadowed(GlobalData* g, float3 worldPos, float3 Ng, float3 L)
+{
+    return false;
+}
+
+float3 rayShadowTransmittance(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal, uint maxLayers,
+                              uint mask = RT_MASK_SHADOW)
+{
+    return float3(1.0);
+}
+
+#else
+
+[[vk::binding(3, 0)]] RaytracingAccelerationStructure sceneTlas[2];
 
 bool rtMaterialIsTransmissive(const GPUMaterial m)
 {
@@ -183,3 +225,5 @@ float3 rayShadowTransmittance(GlobalData* g, float3 origin, float3 dir, float tM
     }
     return t;
 }
+
+#endif

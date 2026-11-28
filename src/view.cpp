@@ -38,10 +38,14 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
     std::memset(emptyInstances_.mapped, 0, sizeof(MeshInstancesHead));
     flushBuffer(ctx, emptyInstances_);
 
-    drawCapacity_ = meshDrawCapacity(queryMeshDrawLimits(ctx));
-    if (drawCapacity_ < MESHLET_INSTANCE_CAPACITY) {
-        std::println(stderr, "mesh shader limits cap the meshlet instance list at {} (of {})", drawCapacity_,
-                     MESHLET_INSTANCE_CAPACITY);
+    if (ctx.features.meshShader) {
+        drawCapacity_ = meshDrawCapacity(queryMeshDrawLimits(ctx));
+        if (drawCapacity_ < MESHLET_INSTANCE_CAPACITY) {
+            std::println(stderr, "mesh shader limits cap the meshlet instance list at {} (of {})", drawCapacity_,
+                         MESHLET_INSTANCE_CAPACITY);
+        }
+    } else {
+        drawCapacity_ = MESHLET_INSTANCE_CAPACITY;
     }
     if (!settings.noAo) {
         gtao_.emplace(ctx, bindless, extent, settings.aoScale);
@@ -50,7 +54,7 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
         reflection_.emplace(ctx, bindless, extent, settings.reflectionScale);
     }
     transparent_.emplace(ctx, bindless, shading_.hdrDesc().format);
-    if (settings.transparentShadows) {
+    if (settings.transparentShadows && ctx.features.rayQuery) {
         transmittance_.emplace(ctx, bindless);
     }
     registerPersistentResources();

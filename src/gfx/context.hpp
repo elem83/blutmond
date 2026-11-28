@@ -47,7 +47,6 @@ struct FeatureSet {
     bool shaderImageInt64Atomics = false;
 };
 
-// Names (identical to the Vulkan feature member names) of required-but-false features. Pure.
 auto missingFeatures(const FeatureSet& features) -> std::vector<std::string>;
 // A FeatureSet with every required feature true and the optional ones false. Pure.
 auto allRequiredFeatures() -> FeatureSet;
@@ -69,6 +68,7 @@ struct Context {
     vkw::VmaAllocatorHandle vma;
     VkPhysicalDeviceProperties2 props{};
     VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{};
+    FeatureSet features{};
     bool headless = false;
 };
 

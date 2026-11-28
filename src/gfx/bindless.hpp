@@ -111,6 +111,7 @@ class Bindless {
     SlotAllocator samplers_;
     SlotAllocator storage_;
     Image fallback_;
+    bool accelerationBinding_ = false;
     vkw::DescriptorSetLayout setLayout_;
     vkw::PipelineLayout pipelineLayout_;
     vkw::DescriptorPool pool_;

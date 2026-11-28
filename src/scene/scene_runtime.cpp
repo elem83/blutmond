@@ -870,7 +870,8 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
                  static_cast<double>(arena.usedBytes) / (1024.0 * 1024.0), arena.freeRuns,
                  static_cast<double>(arena.largestFreeRun) / (1024.0 * 1024.0));
 
-    if ((!settings.noShadows || settings.buildRt) && sceneCounts.scenes > 0) {
+    const bool rayTracingAvailable = ctx_->features.rayQuery && ctx_->features.accelerationStructure;
+    if (rayTracingAvailable && (!settings.noShadows || settings.buildRt) && sceneCounts.scenes > 0) {
         rt_ = std::make_unique<RtScene>(*ctx_, *bindless_, *upload_);
         rt_->build(*collection_);
     }

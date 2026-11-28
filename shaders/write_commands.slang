@@ -25,4 +25,10 @@ void writeCommands(uint3 tid : SV_DispatchThreadID)
     c.y = (count - begin + DRAW_LIST_WIDTH - 1) / DRAW_LIST_WIDTH;
     c.z = 1;
     pc.commands[(pc.pass - 1) * 2 + list] = c;
+
+    uint* raster = pc.raster_commands + ((pc.pass - 1) * 2 + list) * 4u;
+    raster[0] = 3u * MAX_MESHLET_TRIANGLES;
+    raster[1] = count - begin;
+    raster[2] = 0u;
+    raster[3] = 0u;
 }

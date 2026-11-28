@@ -26,10 +26,11 @@ void MeshArena::ensureChunk(const uint32_t chunk) {
         const uint32_t index = static_cast<uint32_t>(chunks_.size());
         const uint64_t capacity = core_.chunkCapacity(index);
         const uint64_t bytes = capacity + core_.alignment();
-        Buffer buffer = createBuffer(*ctx_, bytes,
-                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-                                     MemKind::Device);
+        VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        if (ctx_->features.accelerationStructure) {
+            usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        }
+        Buffer buffer = createBuffer(*ctx_, bytes, usage, MemKind::Device);
         const uint64_t pad = alignUp(buffer.addr, core_.alignment()) - buffer.addr;
         bases_.push_back(buffer.addr + pad);
         pads_.push_back(pad);

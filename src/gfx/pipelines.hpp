@@ -49,3 +49,7 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
 
 auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module,
                               const char* vertEntry, const char* fragEntry, VkFormat colorFormat) -> vkw::Pipeline;
+
+auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* vertEntry,
+                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat,
+                          bool depthWrite = true) -> vkw::Pipeline;

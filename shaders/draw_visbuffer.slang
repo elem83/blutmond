@@ -4,6 +4,75 @@
 
 [[vk::push_constant]] VisbufferPush pc;
 
+#if defined(BLUTMOND_RASTER)
+struct MeshVertex {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    uint triangleId : TEXCOORD1;
+};
+
+struct FragIn {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+    uint triangleId : TEXCOORD1;
+};
+
+[shader("vertex")]
+MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    MeshVertex outv;
+    outv.position = float4(0.0, 0.0, 0.0, 1.0);
+    outv.uv = float2(0.0, 0.0);
+    outv.triangleId = INVALID_TRIANGLE_ID;
+
+    MeshletInstancesHead* head = pc.head;
+    const uint begin = pc.pass == 1 ? 0u : head->pass_begin[pc.list];
+    const uint listIndex = begin + instanceId;
+    if (listIndex >= head->list_count[pc.list]) {
+        return outv;
+    }
+
+    GlobalData* g = pc.globals;
+    const uint instanceIndex = head->lists[pc.list][listIndex];
+    const MeshletInstance mi = head->instances[instanceIndex];
+    const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
+    const Meshlet ml = mesh.meshlets[mi.meshlet_index];
+    const uint triangle = vertexId / 3u;
+    if (triangle >= ml.triangle_count) {
+        return outv;
+    }
+    const uint corner = vertexId % 3u;
+    const uint3 idx = loadTriangleIndices(mesh, ml, triangle);
+    const uint vi = corner == 0u ? idx.x : (corner == 1u ? idx.y : idx.z);
+    const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
+    const float3 world = transformPoint(xf, mesh.positions[vi]);
+    outv.position = mul(g->camera.view_proj, float4(world, 1.0));
+    outv.uv = mesh.uvs != nullptr ? mesh.uvs[vi] : float2(0.0, 0.0);
+    outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
+    return outv;
+}
+
+[shader("fragment")]
+uint fsOpaque(FragIn i) : SV_Target0
+{
+    return i.triangleId;
+}
+
+[shader("fragment")]
+uint fsMasked(FragIn i) : SV_Target0
+{
+    const MeshletInstance mi = pc.head->instances[i.triangleId >> TRIANGLE_ID_BITS];
+    const GPUMaterial m = pc.globals->scene.materials[bmMaterialRow(pc.globals->scene, mi.material_index)];
+    const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
+    const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
+    if (alpha < m.alpha_cutoff) {
+        discard;
+    }
+    return i.triangleId;
+}
+
+#else
+
 struct MeshVertex {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
@@ -130,3 +199,5 @@ uint fsMasked(FragIn i) : SV_Target0
     }
     return i.triangleId;
 }
+
+#endif

@@ -83,6 +83,7 @@ class Transparent final {
     std::array<vkw::Pipeline, 6> glassPipelines_{};
     // Same fragment body, plus the velocity / reactive attachments.
     std::array<vkw::Pipeline, 6> glassPipelinesTaa_{};
+    bool meshShaders_ = false;
     vkw::Sampler sampler_;
     uint32_t samplerSlot_ = 0;
 };

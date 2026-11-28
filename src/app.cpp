@@ -274,8 +274,12 @@ auto App::loadScene() -> bool {
         .noShadows = settings_.noShadows,
         .buildRt = view_.debugView().view == DEBUG_VIEW_TRACE_PRIMARY,
         .debugLights = settings_.debugLights,
-        .transparencyMode = settings_.transparencyMode,
+        .transparencyMode = device_.context().features.meshShader ? settings_.transparencyMode
+                                                                  : TransparencyMode::LegacyCutout,
     };
+    if (!device_.context().features.meshShader && settings_.transparencyMode == TransparencyMode::Forward) {
+        std::println(stderr, "transparency: forward glass needs mesh shaders; using the legacy cutout path");
+    }
     const SceneRuntime::LoadResult result = scene_.load(loadSettings);
     if (result == SceneRuntime::LoadResult::Failed) {
         return false;

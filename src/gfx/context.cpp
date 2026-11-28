@@ -21,9 +21,10 @@ constexpr bool kValidation = false;
 
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
-constexpr std::array<const char*, 5> kRequiredDeviceExtensions{
+constexpr std::array<const char*, 1> kRequiredDeviceExtensions{
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-    VK_EXT_MESH_SHADER_EXTENSION_NAME,
+};
+constexpr std::array<const char*, 3> kRayTracingExtensions{
     VK_KHR_RAY_QUERY_EXTENSION_NAME,
     VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
     VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
@@ -169,7 +170,13 @@ auto hasName(const std::vector<std::string>& names, std::string_view n) -> bool 
 struct DeviceCaps {
     FeatureSet features;
     std::vector<std::string> missingExtensions;
+    bool hasMeshExt = false;
+    bool hasRayQueryExt = false;
+    bool hasAccelerationStructureExt = false;
+    bool hasDeferredHostOperationsExt = false;
     bool imageAtomicExt = false;
+    bool meshSupported = false;
+    bool rayTracingSupported = false;
 };
 
 auto queryDeviceCaps(VkPhysicalDevice phys) -> DeviceCaps {
@@ -180,13 +187,21 @@ auto queryDeviceCaps(VkPhysicalDevice phys) -> DeviceCaps {
             caps.missingExtensions.emplace_back(e);
         }
     }
+    caps.hasMeshExt = hasName(exts, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    caps.hasRayQueryExt = hasName(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+    caps.hasAccelerationStructureExt = hasName(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+    caps.hasDeferredHostOperationsExt = hasName(exts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     caps.imageAtomicExt = hasName(exts, kOptionalImageAtomicExt);
 
     FeatureChain chain;
-    chain.link(hasName(exts, VK_EXT_MESH_SHADER_EXTENSION_NAME), hasName(exts, VK_KHR_RAY_QUERY_EXTENSION_NAME),
-               hasName(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME), caps.imageAtomicExt);
+    chain.link(caps.hasMeshExt, caps.hasRayQueryExt, caps.hasAccelerationStructureExt, caps.imageAtomicExt);
     vkGetPhysicalDeviceFeatures2(phys, &chain.f2);
     caps.features = chain.toSet();
+    caps.meshSupported = caps.hasMeshExt && caps.features.meshShader;
+    caps.rayTracingSupported = caps.hasRayQueryExt && caps.hasAccelerationStructureExt &&
+                               caps.hasDeferredHostOperationsExt && caps.features.rayQuery &&
+                               caps.features.accelerationStructure &&
+                               caps.features.descriptorBindingAccelerationStructureUpdateAfterBind;
     return caps;
 }
 
@@ -253,11 +268,6 @@ auto allRequiredFeatures() -> FeatureSet {
     s.subgroupSizeControl = true;
     s.computeFullSubgroups = true;
     s.shaderDemoteToHelperInvocation = true;
-    s.meshShader = true;
-    s.taskShader = true;
-    s.rayQuery = true;
-    s.accelerationStructure = true;
-    s.descriptorBindingAccelerationStructureUpdateAfterBind = true;
     return s;
 }
 
@@ -287,12 +297,6 @@ auto missingFeatures(const FeatureSet& f) -> std::vector<std::string> {
     need(f.subgroupSizeControl, "subgroupSizeControl");
     need(f.computeFullSubgroups, "computeFullSubgroups");
     need(f.shaderDemoteToHelperInvocation, "shaderDemoteToHelperInvocation");
-    need(f.meshShader, "meshShader");
-    need(f.taskShader, "taskShader");
-    need(f.rayQuery, "rayQuery");
-    need(f.accelerationStructure, "accelerationStructure");
-    need(f.descriptorBindingAccelerationStructureUpdateAfterBind,
-         "descriptorBindingAccelerationStructureUpdateAfterBind");
     return missing;
 }
 
@@ -442,14 +446,6 @@ auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Con
     ctx.phys = chosen;
     ctx.queueFamily = static_cast<uint32_t>(chosenFamily);
 
-    ctx.asProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
-    ctx.props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-    ctx.props.pNext = &ctx.asProps;
-    vkGetPhysicalDeviceProperties2(ctx.phys, &ctx.props);
-    ctx.props.pNext = nullptr;
-    ctx.asProps.pNext = nullptr;
-    std::println("Selected device: {}", &ctx.props.properties.deviceName[0]);
-
     const DeviceCaps caps = queryDeviceCaps(ctx.phys);
     auto missing = missingFeatures(caps.features);
     for (const auto& m : missing) {
@@ -462,14 +458,50 @@ auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Con
         std::exit(1);
     }
 
+    ctx.asProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+    ctx.props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    if (caps.rayTracingSupported) {
+        ctx.props.pNext = &ctx.asProps;
+    }
+    vkGetPhysicalDeviceProperties2(ctx.phys, &ctx.props);
+    ctx.props.pNext = nullptr;
+    ctx.asProps.pNext = nullptr;
+    std::println("Selected device: {}", &ctx.props.properties.deviceName[0]);
+
+    if (!caps.rayTracingSupported) {
+        std::println(stderr,
+                     "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
+                     "reflections fall back to raster / SSR");
+    }
+    if (!caps.meshSupported) {
+        std::println(stderr, "warning: mesh shaders unavailable on this device: using the vertex-shader raster "
+                             "fallback for visibility");
+    }
+
     std::vector<const char*> deviceExtensions(kRequiredDeviceExtensions.begin(), kRequiredDeviceExtensions.end());
+    if (caps.meshSupported) {
+        deviceExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    }
+    if (caps.rayTracingSupported) {
+        deviceExtensions.insert(deviceExtensions.end(), kRayTracingExtensions.begin(), kRayTracingExtensions.end());
+    }
     if (caps.imageAtomicExt) {
         deviceExtensions.push_back(kOptionalImageAtomicExt);
     }
 
     FeatureChain enabled;
-    enabled.link(true, true, true, caps.imageAtomicExt);
-    enabled.fromSet(caps.features);  // every required feature is set here; plus the optional one if present
+    enabled.link(caps.meshSupported, caps.rayTracingSupported, caps.rayTracingSupported, caps.imageAtomicExt);
+    enabled.fromSet(caps.features);
+    ctx.features = caps.features;
+    if (!caps.meshSupported) {
+        ctx.features.meshShader = false;
+        ctx.features.taskShader = false;
+    }
+    if (!caps.rayTracingSupported) {
+        ctx.features.rayQuery = false;
+        ctx.features.accelerationStructure = false;
+        ctx.features.descriptorBindingAccelerationStructureUpdateAfterBind = false;
+    }
 
     const float priority = 1.0F;
     const VkDeviceQueueCreateInfo queueCI{

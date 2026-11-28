@@ -70,5 +70,8 @@ class Visbuffer final : public ScreenResources {
     Bindless* bindless_;
     vkw::Pipeline opaque_;
     vkw::Pipeline masked_;
+    vkw::Pipeline rasterOpaque_;
+    vkw::Pipeline rasterMasked_;
+    bool raster_ = false;
     std::array<uint32_t, 2> depthSlots_{};
 };
