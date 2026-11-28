@@ -20,6 +20,9 @@ static const uint MATERIAL_CLASS_OPAQUE = 0u;
 static const uint MATERIAL_CLASS_MASKED = 1u;
 static const uint MATERIAL_CLASS_TRANSMISSIVE = 2u;
 static const uint MATERIAL_CLASS_BLENDED = 3u;
+static const uint RT_MASK_OPAQUE = 1u;
+static const uint RT_MASK_TRANSMISSIVE = 2u;
+static const uint RT_MASK_SHADOW = 4u;
 #else
 constexpr uint MAX_MESHES = 160000;  // GPUMesh slots: mesh_index = mesh_group * MAX_LODS + lod
 constexpr uint MAX_MATERIALS = 65536;
@@ -37,6 +40,9 @@ constexpr uint MATERIAL_CLASS_OPAQUE = 0u;
 constexpr uint MATERIAL_CLASS_MASKED = 1u;
 constexpr uint MATERIAL_CLASS_TRANSMISSIVE = 2u;
 constexpr uint MATERIAL_CLASS_BLENDED = 3u;
+constexpr uint RT_MASK_OPAQUE = 1u;
+constexpr uint RT_MASK_TRANSMISSIVE = 2u;
+constexpr uint RT_MASK_SHADOW = 4u;
 #endif
 
 struct GPUMaterial {
@@ -100,7 +106,9 @@ inline auto defaultGPUMaterial() -> GPUMaterial {
 
 struct RtInstance {
     uint mesh_index;    // GPUMesh index = mesh group * MAX_LODS
-    uint entity_index;  // combined entity index
+    uint entity_index;
+    uint material_index;
+    uint reserved;
 };
 
 struct GPUScenePointers {
@@ -109,7 +117,17 @@ struct GPUScenePointers {
     BM_PTR(Transform3x4) entity_transforms;
     BM_PTR(uint) entity_mesh_groups;
     BM_PTR(uint) mesh_group_lod_counts;
+    BM_PTR(Transform3x4) entity_prev_transforms;
+    BM_PTR(uint) instance_flags;
+    uint material_count;
+    uint reserved0;
 };
+
+#ifdef __SLANG__
+uint bmMaterialRow(GPUScenePointers scene, uint row) {
+    return row < max(1u, scene.material_count) ? row : 0u;
+}
+#endif
 
 #ifndef __SLANG__
 #include <cstddef>
@@ -152,11 +170,17 @@ static_assert(sizeof(GPUMaterial) == 172 && alignof(GPUMaterial) == 4);
 
 static_assert(offsetof(GPUScenePointers, meshes) == 0);
 static_assert(offsetof(GPUScenePointers, materials) == 8);
+static_assert(offsetof(GPUScenePointers, material_count) == 56);
+static_assert(sizeof(GPUScenePointers) == 64);
 static_assert(offsetof(GPUScenePointers, entity_transforms) == 16);
 static_assert(offsetof(GPUScenePointers, entity_mesh_groups) == 24);
 static_assert(offsetof(GPUScenePointers, mesh_group_lod_counts) == 32);
+static_assert(offsetof(GPUScenePointers, entity_prev_transforms) == 40);
+static_assert(offsetof(GPUScenePointers, instance_flags) == 48);
 static_assert(offsetof(RtInstance, mesh_index) == 0);
 static_assert(offsetof(RtInstance, entity_index) == 4);
-static_assert(sizeof(RtInstance) == 8 && alignof(RtInstance) == 4);
-static_assert(sizeof(GPUScenePointers) == 40 && alignof(GPUScenePointers) == 8);
+static_assert(offsetof(RtInstance, material_index) == 8);
+static_assert(offsetof(RtInstance, reserved) == 12);
+static_assert(sizeof(RtInstance) == 16 && alignof(RtInstance) == 4);
+static_assert(sizeof(GPUScenePointers) == 64 && alignof(GPUScenePointers) == 8);
 #endif

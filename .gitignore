@@ -3,3 +3,4 @@ build/
 out/
 assets/scenes/
 __pycache__/
+cache/

@@ -44,6 +44,7 @@ float3 clipBarycentrics(float4 c0, float4 c1, float4 c2, float2 ndc)
 // Everything a pass needs to know about one visible triangle.
 struct VisTriangle {
     float3 worldPos[3];
+    float3 prevWorldPos[3];
     float4 clip[3];
     float3 normal[3];   // world space, normalised (geometric normal when the mesh has none)
     float2 uv[3];       // 0 when the mesh has no uvs
@@ -51,6 +52,8 @@ struct VisTriangle {
     uint material;
     uint entity;
     uint meshletInstance;
+    bool moved;
+    bool teleport;
 };
 
 VisTriangle loadVisTriangle(GlobalData* g, MeshletInstancesHead* head, uint triangleId, bool needUvs = true)
@@ -62,15 +65,24 @@ VisTriangle loadVisTriangle(GlobalData* g, MeshletInstancesHead* head, uint tria
     const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
     const Meshlet ml = mesh.meshlets[mi.meshlet_index];
     const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
+    const uint instanceFlags = g->scene.instance_flags != nullptr ? g->scene.instance_flags[mi.entity_index] : 0u;
+    const bool moved = (instanceFlags & MESH_INSTANCE_FLAG_MOVED) != 0u;
+    const bool teleport = (instanceFlags & MESH_INSTANCE_FLAG_TELEPORT) != 0u;
+    const Transform3x4 prevXf = (moved || teleport) && g->scene.entity_prev_transforms != nullptr
+                                    ? g->scene.entity_prev_transforms[mi.entity_index]
+                                    : xf;
     const uint3 local = loadTriangleIndices(mesh, ml, tri);
     r.material = mi.material_index;
     r.entity = mi.entity_index;
     r.meshletInstance = instanceIndex;
+    r.moved = moved;
+    r.teleport = teleport;
     const bool hasNormals = mesh.normals != nullptr;
     const bool hasUvs = needUvs && mesh.uvs != nullptr;
     for (uint k = 0; k < 3; ++k) {
         const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + local[k]];
         r.worldPos[k] = transformPoint(xf, mesh.positions[vi]);
+        r.prevWorldPos[k] = moved || teleport ? transformPoint(prevXf, mesh.positions[vi]) : r.worldPos[k];
         r.clip[k] = mul(g->camera.view_proj, float4(r.worldPos[k], 1.0));
         r.normal[k] = hasNormals ? normalize(transformNormal(xf, mesh.normals[vi])) : float3(0.0, 1.0, 0.0);
         r.uv[k] = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);

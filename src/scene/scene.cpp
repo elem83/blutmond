@@ -1,5 +1,7 @@
 #include "scene/scene.hpp"
 
+#include "scene/mesh_arena.hpp"
+
 #include "scene/material_rules.hpp"
 
 #include <chrono>
@@ -140,15 +142,15 @@ auto mipChainBytes(uint32_t width, uint32_t height) -> uint64_t {
     return total;
 }
 
-Scene::Scene(const Context& ctx, Bindless& bindless, UploadContext& upload)
-    : ctx_(&ctx), bindless_(&bindless), upload_(&upload) {}
+Scene::Scene(const Context& ctx, Bindless& bindless, UploadContext& upload, MeshArena& arena)
+    : ctx_(&ctx), bindless_(&bindless), upload_(&upload), arena_(&arena) {}
 
 Scene::~Scene() {
     clear(true);
 }
 
 void Scene::clear(bool shutdown) {
-    if (textureSlots_.empty() && textures_.empty() && lodBuffers_.empty() && meshManifest.addr == 0) {
+    if (textureSlots_.empty() && textures_.empty() && lodRanges_.empty() && meshManifest.addr == 0) {
         return;
     }
     // Nothing may still read what is about to be destroyed. The destructor must not abort.
@@ -165,7 +167,10 @@ void Scene::clear(bool shutdown) {
     bindless_->flushRetired();
     textureSlots_.clear();
     textures_.clear();
-    lodBuffers_.clear();
+    for (const scene::runtime::ArenaCore::Range& range : lodRanges_) {
+        arena_->free(range);
+    }
+    lodRanges_.clear();
     lodCounts_.clear();
     cpuMeshes_.clear();
     cpuMaterials_.clear();
@@ -214,8 +219,8 @@ void Scene::createSamplers() {
     }
 }
 
-void Scene::load(const CpuScene& scene, uint32_t maxTextureSize, const glm::mat4& worldTransform,
-                 const TransparencyMode mode) {
+void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>& lods, uint32_t maxTextureSize,
+                 const glm::mat4& worldTransform, const TransparencyMode mode) {
     clear(false);
     const auto start = Clock::now();
     const SceneLimits limits;
@@ -311,7 +316,7 @@ void Scene::load(const CpuScene& scene, uint32_t maxTextureSize, const glm::mat4
     std::vector<uint8_t> inputLodCounts;
     std::vector<GPUMesh> inputEntries;
     const auto meshStart = Clock::now();
-    loadMeshes(scene, groupLimit.kept, materialCount, inputLodCounts, inputEntries);
+    loadMeshes(scene, lods, groupLimit.kept, materialCount, inputLodCounts, inputEntries);
     counts_.meshSeconds = secondsSince(meshStart);
 
     const GroupRemap remap = buildGroupRemap(inputLodCounts, limits.maxGroups);
@@ -500,60 +505,40 @@ void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::ve
     }
 }
 
-void Scene::loadMeshes(const CpuScene& scene, uint32_t groupCount, uint32_t materialLimit,
-                       std::vector<uint8_t>& lodCounts, std::vector<GPUMesh>& entries) {
+void Scene::loadMeshes(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>& lods, uint32_t groupCount,
+                       uint32_t materialLimit, std::vector<uint8_t>& lodCounts, std::vector<GPUMesh>& entries) {
     lodCounts.assign(groupCount, 0);
     entries.assign(static_cast<size_t>(groupCount) * MAX_LODS, GPUMesh{});
-    ThreadPool pool;
-    const size_t window = pool.size() * 2;
-    struct Pending {
-        uint32_t group;
-        std::future<std::vector<BuiltLod>> result;
-    };
-    std::deque<Pending> pending;
-    uint32_t next = 0;
     uint32_t clampedMaterials = 0;
 
-    auto submitMore = [&] {
-        while (pending.size() < window && next < groupCount) {
-            const uint32_t g = next++;
-            const MeshInput* mesh = &scene.meshGroups[g].mesh;
-            pending.push_back({g, pool.submit([mesh] { return buildMeshLods(*mesh); })});
-        }
-    };
-
-    submitMore();
-    while (!pending.empty()) {
-        Pending job = std::move(pending.front());
-        pending.pop_front();
-        submitMore();
-        const std::vector<BuiltLod> lods = job.result.get();
-        if (lods.empty()) {
-            std::println(stderr, "scene: mesh group {} ('{}') produced no LODs", job.group,
-                         scene.meshGroups[job.group].name);
+    for (uint32_t g = 0; g < groupCount; ++g) {
+        if (g >= lods.size() || lods[g].empty()) {
+            std::println(stderr, "scene: mesh group {} ('{}') produced no LODs", g, scene.meshGroups[g].name);
             continue;
         }
-        if (lods.size() > MAX_LODS) {
-            std::println(stderr, "scene: mesh group {} ('{}') has {} LODs; dropping those beyond {}", job.group,
-                         scene.meshGroups[job.group].name, lods.size(), MAX_LODS);
+        const std::vector<BuiltLod>& groupLods = lods[g];
+        if (groupLods.size() > MAX_LODS) {
+            std::println(stderr, "scene: mesh group {} ('{}') has {} LODs; dropping those beyond {}", g,
+                         scene.meshGroups[g].name, groupLods.size(), MAX_LODS);
         }
-        const uint32_t requested = scene.meshGroups[job.group].materialIndex;
+        const uint32_t requested = scene.meshGroups[g].materialIndex;
         const uint32_t material = clampMaterialIndex(requested, materialLimit);
         if (material != requested) {
             ++clampedMaterials;
         }
-        const size_t lodTotal = std::min<size_t>(lods.size(), MAX_LODS);
-        lodCounts[job.group] = static_cast<uint8_t>(lodTotal);
+        const size_t lodTotal = std::min<size_t>(groupLods.size(), MAX_LODS);
+        lodCounts[g] = static_cast<uint8_t>(lodTotal);
         for (size_t l = 0; l < lodTotal; ++l) {
-            const BuiltLod& lod = lods[l];
-            Buffer blob = createBuffer(*ctx_, lod.blob.size(),
-                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                           VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-                                       MemKind::Device);
-            upload_->uploadBuffer(blob, 0, lod.blob);
-            const VkDeviceAddress base = blob.addr;
+            const BuiltLod& lod = groupLods[l];
+            const auto range = arena_->alloc(lod.blob.size());
+            if (!range) {
+                std::println(stderr, "scene: mesh arena is full; dropping a LOD of group {}", g);
+                break;
+            }
+            arena_->upload(*range, lod.blob);
+            const VkDeviceAddress base = arena_->address(*range);
             const BlasGeometry blas = blasGeometryDesc(lod);  // the positions / primitive sections the BLAS build reads
-            GPUMesh& out = entries[(static_cast<size_t>(job.group) * MAX_LODS) + l];
+            GPUMesh& out = entries[(static_cast<size_t>(g) * MAX_LODS) + l];
             out = {.material_index = material,
                    .meshlet_count = lod.meshletCount,
                    .vertex_count = lod.vertexCount,
@@ -577,7 +562,7 @@ void Scene::loadMeshes(const CpuScene& scene, uint32_t groupCount, uint32_t mate
                 counts_.trianglesLod0 += lod.triangleCount;
             }
             ++counts_.meshLods;
-            lodBuffers_.push_back(std::move(blob));
+            lodRanges_.push_back(*range);
         }
     }
     if (clampedMaterials != 0) {

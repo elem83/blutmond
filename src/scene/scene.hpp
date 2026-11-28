@@ -7,6 +7,7 @@
 #include "gfx/resources.hpp"
 #include "scene/gltf_loader.hpp"
 #include "scene/material_rules.hpp"
+#include "scene/runtime/arena_core.hpp"
 #include "scene/scene_limits.hpp"
 #include "shared/globals.inl"
 #include "shared/scene.inl"
@@ -35,6 +36,8 @@ struct InstanceUpload {
     uint32_t maxMeshletsPerMesh = 0;  // CullRgInputs::maxMeshletsPerMesh (0 when empty)
 };
 
+class MeshArena;
+
 class Scene {
    public:
     struct Counts {
@@ -56,14 +59,15 @@ class Scene {
         double totalSeconds = 0.0;
     };
 
-    Scene(const Context& ctx, Bindless& bindless, UploadContext& upload);
+    Scene(const Context& ctx, Bindless& bindless, UploadContext& upload, MeshArena& arena);
     ~Scene();
     Scene(const Scene&) = delete;
     auto operator=(const Scene&) -> Scene& = delete;
     Scene(Scene&&) = delete;
     auto operator=(Scene&&) -> Scene& = delete;
 
-    void load(const CpuScene& scene, uint32_t maxTextureSize = 2048, const glm::mat4& worldTransform = glm::mat4{1.0F},
+    void load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>& lods, uint32_t maxTextureSize = 2048,
+              const glm::mat4& worldTransform = glm::mat4{1.0F},
               TransparencyMode mode = TransparencyMode::LegacyCutout);
 
     // Device buffers (valid after load()). Index = mesh_group * MAX_LODS + lod / material / entity.
@@ -101,16 +105,17 @@ class Scene {
     void clear(bool shutdown);
     void createSamplers();
     void loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::vector<uint32_t>& slotOf);
-    void loadMeshes(const CpuScene& scene, uint32_t groupCount, uint32_t materialLimit, std::vector<uint8_t>& lodCounts,
-                    std::vector<GPUMesh>& entries);
+    void loadMeshes(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>& lods, uint32_t groupCount,
+                    uint32_t materialLimit, std::vector<uint8_t>& lodCounts, std::vector<GPUMesh>& entries);
 
     const Context* ctx_;
     Bindless* bindless_;
     UploadContext* upload_;
+    MeshArena* arena_;
     Counts counts_;
     std::vector<Image> textures_;         // kept alive: bindless slots point at them
     std::vector<uint32_t> textureSlots_;  // slots handed out by Bindless (for retirement in clear())
-    std::vector<Buffer> lodBuffers_;
+    std::vector<scene::runtime::ArenaCore::Range> lodRanges_;
     std::vector<uint8_t> lodCounts_;
     std::vector<GPUMesh> cpuMeshes_;
     std::vector<GPUMaterial> cpuMaterials_;

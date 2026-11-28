@@ -7,6 +7,7 @@
 #include "gfx/resources.hpp"
 #include "scene/gltf_loader.hpp"
 #include "scene/material_rules.hpp"
+#include "scene/mesh_arena.hpp"
 #include "scene/scene.hpp"
 #include "shared/globals.inl"
 #include "shared/scene.inl"
@@ -15,7 +16,9 @@
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 class SceneCollection {
@@ -51,13 +54,8 @@ class SceneCollection {
     SceneCollection(SceneCollection&&) = delete;
     auto operator=(SceneCollection&&) -> SceneCollection& = delete;
 
-    auto addGltfScene(const std::filesystem::path& path, uint32_t maxTextureSize = 2048,
-                      const glm::mat4& worldTransform = glm::mat4{1.0F},
-                      TransparencyMode mode = TransparencyMode::LegacyCutout) -> int;
-
-    // Adds an already-loaded CpuScene. Returns the scene index.
-    auto addScene(const CpuScene& cpuScene, uint32_t maxTextureSize = 2048,
-                  const glm::mat4& worldTransform = glm::mat4{1.0F},
+    auto addScene(const CpuScene& cpuScene, const std::vector<std::vector<BuiltLod>>& lods,
+                  uint32_t maxTextureSize = 2048, const glm::mat4& worldTransform = glm::mat4{1.0F},
                   TransparencyMode mode = TransparencyMode::LegacyCutout) -> int;
 
     // Removes a scene (no-op when out of range) and rebuilds the combined manifests.
@@ -73,6 +71,9 @@ class SceneCollection {
     auto getScene(size_t index) const -> const SceneEntry& {
         return scenes_[index];
     }
+
+    void beginFrame(uint64_t frameIndex);
+    auto meshArenaStats() const -> scene::runtime::ArenaCore::Stats;
 
     auto instanceSource() const -> InstanceSource;
     auto gpuScenePointers() const -> GPUScenePointers;
@@ -90,6 +91,7 @@ class SceneCollection {
     const Context* ctx_;
     Bindless* bindless_;
     UploadContext* upload_;
+    MeshArena arena_;
     std::vector<SceneEntry> scenes_;
 
     // Combined manifests + CPU copies (indices are scene-concatenated, see the header comment).

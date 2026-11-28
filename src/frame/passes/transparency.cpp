@@ -17,9 +17,10 @@ void transparencyPass(GraphBuilder& builder, View& view, Scene& scene, const Ren
     const VkExtent2D extent = builder.extent();
     const uint32_t slot = builder.runtime().frameSlot;
     uint32_t drawCount = 0;
-    if (SceneCollection* collection = scene.collection(); collection != nullptr) {
-        drawCount = transparent->prepare(*collection, view.camera().info(static_cast<float>(extent.width) /
-                                                                       static_cast<float>(extent.height)),
+    if (scene.collection() != nullptr) {
+        drawCount = transparent->prepare(scene.instanceSource(),
+                                         view.camera().info(static_cast<float>(extent.width) /
+                                                            static_cast<float>(extent.height)),
                                          slot, settings.lodThreshold, static_cast<float>(extent.height));
     }
     auto& runtime = builder.runtime();

@@ -8,6 +8,7 @@
 #include "lights.slang"
 #include "exposure_math.slang"
 #include "../../src/shared/globals.inl"
+#include "../../src/shared/cull.inl"
 
 static const uint TRACE_SKY = 1u;
 static const uint TRACE_PGI = 2u;
@@ -223,7 +224,7 @@ bool traceTriangleHit(GlobalData* g, float3 origin, float3 dir, float tMax, out 
     ray.TMin = 0.0;
     ray.TMax = tMax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(sceneTlas, RAY_FLAG_NONE, 0xFF, ray);
+    q.TraceRayInline(sceneTlas[g->frame_index & 1u], RAY_FLAG_NONE, RT_MASK_OPAQUE | RT_MASK_TRANSMISSIVE, ray);
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
@@ -317,7 +318,10 @@ bool traceTriangleHit(GlobalData* g, float3 origin, float3 dir, float tMax, out 
     hit.geo.uvDdy = float2(0.0, 0.0);
     hit.geo.tangent = tangent;
     hit.geo.bitangent = bitangent;
-    hit.geo.materialIndex = mesh.material_index;
+    const uint resolvedMaterial = hit.instance.material_index != MESH_INSTANCE_MATERIAL_USE_MESH
+                                      ? hit.instance.material_index
+                                      : mesh.material_index;
+    hit.geo.materialIndex = bmMaterialRow(g->scene, resolvedMaterial);
     hit.geo.entityIndex = hit.instance.entity_index;
     hit.geo.backFacing = hit.backFacing;
     return true;

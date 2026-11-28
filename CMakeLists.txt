@@ -176,6 +176,13 @@ add_library(blutmond_frames STATIC ${BLUTMOND_FRAME_SOURCES})
 blutmond_warnings(blutmond_frames)
 target_link_libraries(blutmond_frames PUBLIC blutmond_rendergraph blutmond_runtime)
 
+add_library(blutmond_scene_cpu STATIC
+    src/scene/runtime/runtime_core.cpp
+    src/scene/runtime/arena_core.cpp)
+blutmond_warnings(blutmond_scene_cpu)
+target_include_directories(blutmond_scene_cpu PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(blutmond_scene_cpu PUBLIC blutmond_core)
+
 # scene: CPU/GPU scene loading, the scene collection and its ray tracing / lights data.
 file(GLOB BLUTMOND_SCENE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/scene/*.cpp)
 add_library(blutmond_scene STATIC ${BLUTMOND_SCENE_SOURCES})
@@ -184,7 +191,7 @@ blutmond_pch(blutmond_scene)
 target_include_directories(blutmond_scene SYSTEM PUBLIC
     ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR})
 target_link_libraries(blutmond_scene PUBLIC
-    blutmond_renderer meshoptimizer fastgltf)
+    blutmond_renderer meshoptimizer fastgltf blutmond_scene_cpu)
 
 # app: window / device orchestration, views, the renderer driver and the CLI.
 add_executable(blutmond
@@ -238,5 +245,4 @@ foreach(src ${BLUTMOND_SHADER_SOURCES})
 endforeach()
 add_custom_target(blutmond_shaders DEPENDS ${BLUTMOND_SHADER_SPVS})
 add_dependencies(blutmond blutmond_shaders)
-
 

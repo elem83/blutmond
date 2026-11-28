@@ -70,3 +70,13 @@ float2 reprojectionVelocityH(float4 world, float4x4 viewProj, float4x4 prevViewP
     }
     return (cur.xy / cur.w - prev.xy / prev.w) * 0.5 * size;
 }
+
+float2 reprojectionVelocityPrevH(float4 world, float4 prevWorld, float4x4 viewProj, float4x4 prevViewProj, float2 size)
+{
+    const float4 cur = mul(viewProj, world);
+    const float4 prev = mul(prevViewProj, prevWorld);
+    if (!(prev.w > TAA_MIN_CLIP_W) || !(cur.w > TAA_MIN_CLIP_W)) {
+        return float2(TAA_INVALID_VELOCITY, TAA_INVALID_VELOCITY);
+    }
+    return (cur.xy / cur.w - prev.xy / prev.w) * 0.5 * size;
+}

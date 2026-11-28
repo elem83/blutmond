@@ -10,10 +10,20 @@
 #include "render/lights.hpp"
 #include "render/pgi.hpp"
 #include "render/shadow_sun.hpp"
+#include "scene/asset_cache.hpp"
 #include "scene/camera.hpp"
 #include "scene/rt_scene.hpp"
+#include "scene/thread_pool.hpp"
+#include "scene/runtime/handles.hpp"
+#include "scene/runtime/runtime_core.hpp"
+#include "scene/runtime/scene_asset.hpp"
 #include "scene/scene_collection.hpp"
+#include "shared/types.inl"
 
+#include <array>
+#include <expected>
+#include <filesystem>
+#include <future>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -23,12 +33,25 @@
 
 // RenderSettings projects onto this scene-layer subset.
 struct RenderSettings;
+struct SunSettings;
+
+struct EnvironmentValues {
+    std::optional<float> sunElevation;
+    std::optional<float> sunAzimuth;
+    std::optional<float> ambient;
+    std::optional<float> exposure;
+};
+
+inline constexpr const char* kDefaultScenePath = "assets/scenes/intel-sponza/scene.gltf";
 
 struct SceneLoadSettings {
     std::string scene;                   // --scene <path | name>
     std::vector<std::string> sceneAdds;  // --scene-add / repeated --scene / "a+b"
     bool sponzaAddons = false;           // --sponza-addons
     uint32_t maxTextureSize = 2048;
+    bool useAssetCache = true;
+    bool rebuildAssetCache = false;
+    std::filesystem::path assetCacheDir = "cache/assets";
     bool noShadows = false;    // --no-shadows: skip the RtScene
     bool buildRt = false;      // build the RtScene even with noShadows (the DEBUG_VIEW_TRACE_PRIMARY raster-match test)
     uint32_t debugLights = 0;  // --debug-lights N
@@ -108,17 +131,141 @@ class SceneRuntime {
     }
     auto counts() const -> SceneCollection::Counts;
 
+    auto assets() -> scene::runtime::SlotTable<scene::runtime::SceneAsset, scene::runtime::AssetHandle>& {
+        return assets_;
+    }
+    auto assets() const -> const scene::runtime::SlotTable<scene::runtime::SceneAsset, scene::runtime::AssetHandle>& {
+        return assets_;
+    }
+    auto asset(scene::runtime::AssetHandle handle) -> scene::runtime::SceneAsset* {
+        return assets_.tryGet(handle);
+    }
+    auto asset(scene::runtime::AssetHandle handle) const -> const scene::runtime::SceneAsset* {
+        return assets_.tryGet(handle);
+    }
+    auto assetCount() const -> size_t {
+        return assets_.size();
+    }
+
+    auto loadAsset(const std::filesystem::path& path, const glm::mat4& world = glm::mat4{1.0F})
+        -> scene::runtime::AssetHandle;
+    auto unloadAsset(scene::runtime::AssetHandle handle) -> bool;
+    auto assetState(scene::runtime::AssetHandle handle) const -> std::optional<scene::runtime::AssetState>;
+    void waitForAssets();
+    auto runtimeEpoch() const -> uint32_t {
+        return runtimeEpoch_;
+    }
+    auto takeSceneResourceChange() -> bool {
+        const bool changed = sceneResourcesChanged_;
+        sceneResourcesChanged_ = false;
+        return changed;
+    }
+
+    auto meshHandle(uint32_t combinedGroup) -> scene::runtime::MeshHandle;
+    auto materialHandle(uint32_t materialRow) -> scene::runtime::MaterialHandle;
+    auto spawn(scene::runtime::MeshHandle mesh, std::optional<scene::runtime::MaterialHandle> material,
+               const glm::mat4& world, bool teleport = false) -> scene::runtime::InstanceHandle;
+    void despawn(scene::runtime::InstanceHandle handle);
+    void setTransform(scene::runtime::InstanceHandle handle, const glm::mat4& world, bool teleport = false);
+    void setMaterial(scene::runtime::InstanceHandle handle, scene::runtime::MaterialHandle material);
+    void setVisible(scene::runtime::InstanceHandle handle, bool visible);
+    void setCastShadows(scene::runtime::InstanceHandle handle, bool castShadows);
+    auto addLight(const GpuLight& light) -> scene::runtime::LightHandle;
+    void updateLight(scene::runtime::LightHandle handle, const GpuLight& light);
+    void removeLight(scene::runtime::LightHandle handle);
+    void setSun(const EnvironmentValues& values);
+    void setEnvironment(const EnvironmentValues& values);
+    void applyEnvironment(SunSettings& sun) const;
+    auto commandStats() const -> const scene::runtime::CommandStats& {
+        return core_.stats();
+    }
+
+    void beginFrame(uint32_t frameSlot, uint64_t frameIndex);
+
+    auto instanceSource() -> InstanceSource;
+    auto buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold = 1.0F,
+                        float viewportHeight = 1080.0F) -> InstanceUpload;
+    auto gpuScenePointers() const -> GPUScenePointers;
+    auto instanceMaterialAddress() const -> VkDeviceAddress {
+        return instanceMaterials_.addr;
+    }
+
    private:
+    struct LoadedAsset {
+        CpuScene cpu;
+        std::vector<std::vector<BuiltLod>> lods;
+        scene::cache::Stats stats;
+    };
+    struct AssetJob {
+        scene::runtime::AssetHandle handle{};
+        std::filesystem::path path;
+        std::future<std::expected<LoadedAsset, std::string>> result;
+    };
+    auto addAsset(std::filesystem::path path, CpuScene cpu, bool builtin) -> scene::runtime::AssetHandle;
+    void submitAssetJob(scene::runtime::AssetHandle handle, std::filesystem::path path, bool builtin);
+    void drainAssets(bool wait);
+    auto rebuildFromAssets() -> LoadResult;
+    void initRuntimeFromCollection();
+    void ensureInstanceCapacity(uint32_t needed);
+    void uploadInstanceArrays();
+    void registerInstanceResources();
+    void collectRetired(uint64_t frameIndex);
+    void retireBuffer(Buffer&& buffer);
+
+    struct MeshRecord {
+        uint32_t group = 0;
+    };
+    struct MaterialRecord {
+        uint32_t row = 0;
+    };
+    struct Retired {
+        uint64_t frame = 0;
+        std::move_only_function<void()> release;
+    };
+
+    scene::runtime::RuntimeCore core_;
+    scene::runtime::SlotTable<MeshRecord, scene::runtime::MeshHandle> meshTable_;
+    scene::runtime::SlotTable<MaterialRecord, scene::runtime::MaterialHandle> materialTable_;
+    std::vector<Buffer> instanceRing_;
+    Buffer entityTransforms_;
+    Buffer entityMeshGroups_;
+    Buffer entityPrevTransforms_;
+    Buffer instanceMaterials_;
+    Buffer instanceFlags_;
+    std::vector<Transform3x4> entityTransformsCpu_;
+    std::vector<uint32_t> entityMeshGroupsCpu_;
+    std::vector<Transform3x4> entityPrevTransformsCpu_;
+    std::vector<uint32_t> instanceMaterialsCpu_;
+    std::vector<uint32_t> instanceFlagsCpu_;
+    uint32_t instanceCapacity_ = 0;
+    std::vector<glm::mat4> packedWorlds_;
+    std::vector<uint32_t> packedGroups_;
+    std::vector<float> packedRadii_;
+    std::vector<uint32_t> packedSlots_;
+    std::vector<uint32_t> packedMaterials_;
+    std::vector<uint32_t> packedFlags_;
+    std::vector<Retired> retired_;
+    uint32_t frameSlot_ = 0;
+    uint64_t frameIndex_ = 0;
+    EnvironmentValues environment_;
+
     const Context* ctx_ = nullptr;
     Bindless* bindless_ = nullptr;
     UploadContext* upload_ = nullptr;
     bool declareMode_ = false;
     frame::SceneFrameCaps caps_{};
+    SceneLoadSettings lastSettings_{};
+    std::unique_ptr<ThreadPool> pool_;
+    std::vector<AssetJob> assetJobs_;
+    uint32_t runtimeEpoch_ = 0;
+    bool assetsDirty_ = false;
+    bool sceneResourcesChanged_ = false;
     std::unique_ptr<SceneCollection> collection_;
     std::unique_ptr<RtScene> rt_;
     std::unique_ptr<LightsPool> lights_;
     std::unique_ptr<Pgi> pgi_;
     std::unique_ptr<ShadowSun> shadow_;
+    scene::runtime::SlotTable<scene::runtime::SceneAsset, scene::runtime::AssetHandle> assets_;
     frame::FrameResources resources_{frame::ResourceScope::Scene};
     std::optional<CameraPathBounds> bounds_;
     std::string label_;

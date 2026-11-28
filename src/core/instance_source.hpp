@@ -14,4 +14,7 @@ struct InstanceSource {
     std::span<const uint8_t> lodCounts;      // per group
     std::span<const GPUMaterial> materials;  // CPU copy of the material manifest
     std::span<const float> entityRadiusScale;
+    std::span<const uint32_t> entityIndex;
+    std::span<const uint32_t> entityMaterial;
+    std::span<const uint32_t> entityFlags;
 };

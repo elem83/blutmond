@@ -48,7 +48,11 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
             entityIndex = inst.entity_index;
             inGroupIndex = inst.in_mesh_group_index;
             meshInstanceIndex = arg.x;
-            materialIndex = meshes[meshIndex].material_index;
+            const uint overrideMaterial =
+                pc.instance_materials != nullptr ? pc.instance_materials[entityIndex] : MESH_INSTANCE_MATERIAL_USE_MESH;
+            materialIndex = overrideMaterial != MESH_INSTANCE_MATERIAL_USE_MESH ? overrideMaterial
+                                                                                : meshes[meshIndex].material_index;
+            materialIndex = bmMaterialRow(g->scene, materialIndex);
             masked = (inst.flags & MESH_INSTANCE_FLAG_ALPHA_MASKED) != 0;
 
             const uint64_t key64 = uint64_t(arg.x) * uint64_t(pc.key_stride) + uint64_t(meshletIndex);

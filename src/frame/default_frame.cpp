@@ -28,7 +28,6 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     const uint32_t debugView =
         debugViewSettings.view == DEBUG_VIEW_TRACE_PRIMARY ? DEBUG_VIEW_FINAL : debugViewSettings.view;
     ScreenImage& ldr = view.ldr();
-    SceneCollection* collection = scene.collection();
     RtScene* rt = scene.rt();
     LightsPool* lights = &scene.lights();
 
@@ -49,9 +48,10 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         .prevViewProjUnjittered = view.havePrevCamera ? view.prevViewProjUnjittered : unjitteredInfo.view_proj,
         .sharpen = taaOn ? settings.taaSharpen : 0.0F,
         .debug = taaOn ? settings.taaDebug : 0U};
-    const GPUScenePointers pointers = collection ? collection->gpuScenePointers() : GPUScenePointers{};
+    const GPUScenePointers pointers = scene.gpuScenePointers();
     const bool haveTlas = rt != nullptr && rt->hasTlas();
     SunSettings& sun = view.sun();
+    scene.applyEnvironment(sun);
     sun.enableShadows = haveTlas && !settings.noShadows;
     const bool useShadowChain =
         !settings.noShadows && scene.shadow() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
@@ -70,8 +70,9 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     sun.lightsMask = lightsFrame.lightsMask;
     sun.lightCount = lightsFrame.count;
     if (haveTlas && scene.rt() != nullptr) {
-        sun.rtInstances = scene.rt()->rtInstances(static_cast<uint32_t>(frameIndex));
-        sun.rtInstanceCount = scene.rt()->rtInstanceCount();
+        const TlasRuntime& tlas = scene.rt()->tlasRuntime(slot);
+        sun.rtInstances = tlas.rtInstances;
+        sun.rtInstanceCount = tlas.rtInstanceCount;
     } else {
         sun.rtInstances = 0;
         sun.rtInstanceCount = 0;
@@ -82,9 +83,9 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
                        {extent.width, extent.height}, static_cast<uint32_t>(frameIndex), debugView,
                        view.cull().statsBuffer().addr, view.hiz().info(), sun, &taaFrame));
     const InstanceUpload instances =
-        collection ? collection->buildInstances(cameraInfo, slot, settings.lodThreshold,
-                                                static_cast<float>(extent.height))
-                   : InstanceUpload{.head = view.emptyInstances().addr};
+        scene.collection() != nullptr
+            ? scene.buildInstances(cameraInfo, slot, settings.lodThreshold, static_cast<float>(extent.height))
+            : InstanceUpload{.head = view.emptyInstances().addr};
 
     const bool showHiz = debugView == DEBUG_VIEW_HIZ_MIP;
     const auto writeTimestamp = [&](const uint32_t index) {
@@ -139,8 +140,22 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     runtime.scene.globals = globals;
     runtime.scene.meshInstances = instances.head;
     runtime.scene.meshletInstancesHead = view.cull().meshletInstancesHead();
+    runtime.scene.instanceMaterials = scene.instanceMaterialAddress();
+    runtime.scene.meshInstanceCount = instances.count;
+    runtime.scene.maxMeshletsPerMesh = instances.maxMeshletsPerMesh;
     runtime.scene.cullSettings = settings.cullSettings | (settings.noHiz ? 0U : CULL_SETTING_HIZ);
     runtime.scene.drawCapacity = view.drawCapacity();
+    if (haveTlas && scene.rt() != nullptr) {
+        const TlasRuntime& tlas = scene.rt()->tlasRuntime(slot);
+        runtime.scene.tlas = tlas.tlas;
+        runtime.scene.tlasScratch = tlas.scratch;
+        runtime.scene.tlasInstances = tlas.instances;
+        runtime.scene.tlasInstanceCount = tlas.primitiveCount;
+        runtime.scene.tlasBuild = tlas.build;
+        runtime.scene.tlasUpdate = tlas.update;
+        runtime.scene.rtInstances = tlas.rtInstances;
+        runtime.scene.rtInstanceCount = tlas.rtInstanceCount;
+    }
     runtime.shading.globals = globals;
     runtime.shading.extent = extent;
     runtime.shading.aoScale = std::max(settings.aoScale, 1U);

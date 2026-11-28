@@ -43,6 +43,8 @@ class App {
     void onResize();
     void applyScheduledChanges();
     void applyToggle(const std::string& name);
+    void applyMutationTestStep();
+    void applyAssetTestStep();
 
     RenderSettings settings_;
     Device device_;
@@ -64,4 +66,9 @@ class App {
     std::set<std::pair<uint64_t, std::string>> togglesDone_;  // (frame index, name); survives failed acquisitions
     std::unordered_map<std::string, float> toggleOriginal_;
     std::unordered_map<std::string, bool> toggleOn_;
+    scene::runtime::AssetHandle assetTestHandle_{};
+    bool assetTestLoaded_ = false;
+    std::vector<scene::runtime::InstanceHandle> mutationInstances_;
+    uint32_t runtimeEpoch_ = 0;
+    std::vector<scene::runtime::LightHandle> mutationLights_;
 };

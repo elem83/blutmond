@@ -42,6 +42,9 @@ class LightsPool {
 
     // Per frame, before makeGlobalData: this frame's ring slot addresses (SunSettings).
     auto prepare(uint32_t ringSlot) -> LightsFrame;
+    auto count() const -> uint32_t {
+        return count_;
+    }
 
     void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, VkDeviceAddress globals);
     // Byte size of one ring slot, for the registry entry (the same in declare and device mode).

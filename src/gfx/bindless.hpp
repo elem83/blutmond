@@ -27,6 +27,9 @@ class SlotAllocator {
     auto retiredCount() const -> size_t {
         return retired_.size();
     }
+    [[nodiscard]] auto isActive(uint32_t slot) const -> bool {
+        return slot < cap_ && used_[slot] && !retiredFlag_[slot];
+    }
 
    private:
     struct Retired {
@@ -62,8 +65,7 @@ class Bindless {
     void removeStorage(uint32_t storageIdx);
     // Samplers are never freed. When full, logs an error and returns 0 (the first sampler).
     auto addSampler(VkSampler sampler) -> uint32_t;
-    // Writes binding 3. Until called the binding stays unwritten (partially bound).
-    void setTlas(VkAccelerationStructureKHR tlas);
+    void setTlas(uint32_t slot, VkAccelerationStructureKHR tlas);
     void remove(uint32_t sampledIdx);
 
     void advanceFrame(uint64_t frame);

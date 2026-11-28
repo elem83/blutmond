@@ -132,10 +132,14 @@ auto Transparent::drawSlot(uint32_t index) const -> frame::ResourceSlot {
 
 auto Transparent::prepare(const SceneCollection& collection, const CameraInfo& camera, uint32_t slot,
                           float lodThreshold, float viewportHeight) -> uint32_t {
+    return prepare(collection.instanceSource(), camera, slot, lodThreshold, viewportHeight);
+}
+
+auto Transparent::prepare(const InstanceSource& source, const CameraInfo& camera, uint32_t slot,
+                          float lodThreshold, float viewportHeight) -> uint32_t {
     if (ctx_ == nullptr) {
         return 0;
     }
-    const InstanceSource source = collection.instanceSource();
     std::vector<TransparentCandidate> candidates;
     const size_t entityCount = std::min(source.entityGroups.size(), source.entityWorld.size());
     std::array<float, MAX_LODS> errors{};
@@ -155,10 +159,14 @@ auto Transparent::prepare(const SceneCollection& collection, const CameraInfo& c
         const uint32_t lod = selectLod(source.meshes[base].aabb, source.entityWorld[e], camera,
                                        std::span<const float>{errors.data(), lodCount}, lodThreshold, viewportHeight);
         const GPUMesh& mesh = source.meshes[base + lod];
-        if (mesh.meshlet_count == 0 || mesh.material_index >= source.materials.size()) {
+        const uint materialIndex =
+            (e < source.entityMaterial.size() && source.entityMaterial[e] != MESH_INSTANCE_MATERIAL_USE_MESH)
+                ? source.entityMaterial[e]
+                : mesh.material_index;
+        if (mesh.meshlet_count == 0 || materialIndex >= source.materials.size()) {
             continue;
         }
-        const GPUMaterial& material = source.materials[mesh.material_index];
+        const GPUMaterial& material = source.materials[materialIndex];
         if (material.material_class != MATERIAL_CLASS_TRANSMISSIVE &&
             material.material_class != MATERIAL_CLASS_BLENDED) {
             continue;
@@ -171,7 +179,7 @@ auto Transparent::prepare(const SceneCollection& collection, const CameraInfo& c
                               .centre = centre,
                               .radius = mesh.bounding_sphere.radius * scale,
                               .meshIndex = static_cast<uint32_t>(base + lod),
-                              .materialIndex = mesh.material_index,
+                              .materialIndex = materialIndex,
                               .meshletCount = mesh.meshlet_count,
                               .blendMode = material.blend_mode});
     }

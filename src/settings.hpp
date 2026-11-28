@@ -69,6 +69,10 @@ struct RenderSettings {
                               // detail (the flicker tool)
     bool noAmbient = false;   // --no-ambient: the sky ambient placeholder term is left out
     bool noShadows = false;       // --no-shadows: the sun is unoccluded (GlobalData::enable_shadows = 0)
+    uint32_t assetTest = 0;
+    bool useAssetCache = true;
+    bool rebuildAssetCache = false;
+    std::string assetCacheDir = "cache/assets";
     bool hardShadows = false;     // --hard-shadows: one hard ray per pixel traced by the shading pass (no penumbra, no
                                   // shadow passes); --soft-shadows is an accepted no-op
     bool shadowTemporal = false;  // --shadow-temporal: the old temporal accumulation + a-trous chain instead of the
@@ -95,6 +99,7 @@ struct RenderSettings {
     // Probe GI.
     bool noGi = false;  // --no-gi (alias --no-pgi): no probes at all, the analytic ambient is used (no PGI passes run)
     uint32_t debugLights = 0;  // --debug-lights N: [0, MAX_LIGHTS] synthesized lights instead of the imported ones
+    uint32_t mutateTest = 0;
     bool giOnly = false;       // --gi-only: only the indirect diffuse light (probe GI x albedo) is shown
     uint32_t giDebug = 0;  // --gi-debug N: probe GI diagnostic colours, 1 = cascade x confidence, 2 = probe states (red
                            // inside geometry, green stale, blue usable), 3 = confidence

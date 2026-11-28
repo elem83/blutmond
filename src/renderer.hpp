@@ -54,6 +54,9 @@ class Renderer {
     }
     auto sun() -> SunSettings&;
     auto hizMipCount() const -> uint32_t;
+    auto compileCount() const -> uint32_t {
+        return cache_.compileCount();
+    }
     void setOverlayVisible(bool visible) {
         overlayVisible_ = visible;
     }
@@ -87,6 +90,7 @@ class Renderer {
     RenderSettings lastSettings_{};
     VkExtent2D lastExtent_{};
     bool haveLastSettings_ = false;
+    uint64_t lastViewFrameIndex_ = UINT64_MAX;
 
     // Byte/lifetime report of the last compiled frame, printed with the GPU timings.
     struct GraphReport {

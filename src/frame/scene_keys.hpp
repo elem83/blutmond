@@ -15,6 +15,25 @@ struct Lights {
     static constexpr std::string_view name = "lights";
 };
 
+struct EntityTransforms {
+    static constexpr std::string_view name = "scene.entity_transforms";
+};
+struct EntityMeshGroups {
+    static constexpr std::string_view name = "scene.entity_mesh_groups";
+};
+struct EntityPrevTransforms {
+    static constexpr std::string_view name = "scene.entity_prev_transforms";
+};
+struct InstanceMaterials {
+    static constexpr std::string_view name = "scene.instance_materials";
+};
+struct InstanceFlags {
+    static constexpr std::string_view name = "scene.instance_flags";
+};
+struct Instances {
+    static constexpr std::string_view name = "scene.instances";
+};
+
 struct PgiIrradiance {
     static constexpr std::string_view name = "pgi.irradiance";
 };
@@ -51,6 +70,12 @@ struct ShadowFilteredB {
 inline constexpr Tlas kTlas{};
 inline constexpr TlasScratch kTlasScratch{};
 inline constexpr Lights kLights{};
+inline constexpr EntityTransforms kEntityTransforms{};
+inline constexpr EntityMeshGroups kEntityMeshGroups{};
+inline constexpr EntityPrevTransforms kEntityPrevTransforms{};
+inline constexpr InstanceMaterials kInstanceMaterials{};
+inline constexpr InstanceFlags kInstanceFlags{};
+inline constexpr Instances kInstances{};
 inline constexpr PgiIrradiance kPgiIrradiance{};
 inline constexpr PgiVisibility kPgiVisibility{};
 inline constexpr PgiGiHalf kPgiGiHalf{};

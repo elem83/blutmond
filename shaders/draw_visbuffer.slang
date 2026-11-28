@@ -45,7 +45,7 @@ void meshMain(uint lane : SV_GroupIndex,
     const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
     const Meshlet ml = mesh.meshlets[mi.meshlet_index];
     const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
-    const uint materialFlags = g->scene.materials[mi.material_index].flags;
+    const uint materialFlags = g->scene.materials[bmMaterialRow(g->scene, mi.material_index)].flags;
     const bool hasUvs = mesh.uvs != nullptr;
 
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
@@ -122,7 +122,7 @@ uint fsOpaque(FragIn i) : SV_Target0
 uint fsMasked(FragIn i) : SV_Target0
 {
     const MeshletInstance mi = pc.head->instances[i.triangleId >> TRIANGLE_ID_BITS];
-    const GPUMaterial m = pc.globals->scene.materials[mi.material_index];
+    const GPUMaterial m = pc.globals->scene.materials[bmMaterialRow(pc.globals->scene, mi.material_index)];
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
     if (alpha < m.alpha_cutoff) {

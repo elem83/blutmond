@@ -1,5 +1,6 @@
 #include "renderer.hpp"
 
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -155,6 +156,9 @@ void Renderer::configureScene(SceneRuntime& scene, const RenderSettings& setting
 }
 
 void Renderer::renderView(View& view, const FrameContext& frame) {
+    assert(frame.frameIndex != lastViewFrameIndex_ &&
+           "renderView: more than one view per frame is not supported");
+    lastViewFrameIndex_ = frame.frameIndex;
     const RenderSettings& settings = *settings_;
 
     updateOverlay(frame.smoothedFrameMs);
@@ -177,6 +181,17 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     runtime.sceneResources = scene_ != nullptr ? &scene_->resources() : nullptr;
     if (scene_ != nullptr) {
         scene_->resources().setFrameSlot(frame.slot);
+        scene_->beginFrame(frame.slot, frame.frameIndex);
+        if (scene_->takeSceneResourceChange()) {
+            cache_.clear();
+            activeGraph_.reset();
+            for (auto& graph : slotGraphs_) {
+                graph.reset();
+            }
+            slotBusy_.fill(false);
+            framesInFlight_ = 0;
+            activeKey_ = {};
+        }
     }
     runtime.tooling.timestampPool = timestampPool_;
     runtime.tooling.timestampBase = timerBase;
@@ -197,6 +212,7 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     constexpr uint64_t kDepthClearBit = 1ULL << 0U;
     constexpr uint64_t kPgiClearBit = 1ULL << 1U;
     constexpr uint64_t kOverlayBit = 1ULL << 2U;  // the overlay pass exists only while the overlay is visible
+    constexpr uint64_t kLiveLightsBit = 1ULL << 3U;
     // The clear of a never written previous depth is decided from the registry's tracked layout.
     if (view_->resources().layout(frame::view_keys::kDepthParity, frame::TemporalRole::Read) ==
         VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -208,8 +224,12 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     if (imguiInited_ && overlayVisible_) {
         historyKey |= kOverlayBit;
     }
+    if (scene_ != nullptr && scene_->lights().count() > 0) {
+        historyKey |= kLiveLightsBit;
+    }
     uint64_t keyHash = frame::structuralHash(activeFrameId_, scene_->caps(), settings) ^
-                       (historyKey * 0x9e3779b97f4a7c15ULL);
+                       (historyKey * 0x9e3779b97f4a7c15ULL) ^
+                       (static_cast<uint64_t>(frame.slot % kFramesInFlight) * 0xd6e8feb86659fd93ULL);
     const frame::FrameKey key{activeFrameId_, keyHash, extent.width, extent.height};
     const bool extentChanged = extent.width != lastExtent_.width || extent.height != lastExtent_.height;
     lastExtent_ = extent;

@@ -105,6 +105,10 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.noAmbient = true;
         } else if (arg == "--no-shadows") {
             opts.noShadows = true;
+        } else if (arg == "--no-cache") {
+            opts.useAssetCache = false;
+        } else if (arg == "--rebuild-cache") {
+            opts.rebuildAssetCache = true;
         } else if (arg == "--soft-shadows") {
         } else if (arg == "--hard-shadows") {
             opts.hardShadows = true;
@@ -238,7 +242,8 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.reloadAt.push_back(frame);
         } else if (arg == "--scene" || arg == "--scene-add" || arg == "--frame" || arg == "--screenshot" ||
                    arg == "--frames" ||
-                   arg == "--debug-view" || arg == "--max-texture-size" || arg == "--hiz-mip" ||
+                   arg == "--debug-view" || arg == "--max-texture-size" || arg == "--cache-dir" ||
+                   arg == "--hiz-mip" ||
                    arg == "--cull-settings" || arg == "--lod-threshold" || arg == "--sun-elevation" ||
                    arg == "--sun-azimuth" || arg == "--camera-pitch" || arg == "--camera-yaw" ||
                    arg == "--camera-pos" || arg == "--exposure-comp" || arg == "--shot" || arg == "--size" ||
@@ -246,7 +251,7 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                    arg == "--shadow-scale" || arg == "--shadow-debug" || arg == "--sun-angle" ||
                    arg == "--taa-sharpen" || arg == "--bloom-strength" || arg == "--taa-debug" || arg == "--pgi" ||
                    arg == "--gi-debug" || arg == "--gi-probes" || arg == "--ao-quality" || arg == "--ao-radius" ||
-                   arg == "--debug-lights" || arg == "--ao-falloff" || arg == "--ao-power" || arg == "--ao-thin" ||
+                   arg == "--debug-lights" || arg == "--mutate-test" || arg == "--asset-test" || arg == "--ao-falloff" || arg == "--ao-power" || arg == "--ao-thin" ||
                    arg == "--ao-denoise" || arg == "--ao-scale" || arg == "--glass-layers" ||
                    arg == "--glass-events" ||
                    arg == "--flicker" || arg == "--flicker-warmup" ||
@@ -607,6 +612,10 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                 if (opts.debugLights > MAX_LIGHTS) {
                     return std::unexpected(std::format("{}: must be in [0, {}]", arg, MAX_LIGHTS));
                 }
+            } else if (arg == "--mutate-test") {
+                if (auto r = parseNumber(arg, *v, opts.mutateTest); !r) {
+                    return std::unexpected(r.error());
+                }
             } else if (arg == "--pgi") {
                 if (auto err = pgi::parseTune(*v, opts.pgi)) {
                     return std::unexpected(*err);
@@ -627,6 +636,12 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                     return std::unexpected(std::format("{}: width and height must be in [1, 16384]", arg));
                 }
                 opts.size = wh;
+            } else if (arg == "--asset-test") {
+                if (auto r = parseNumber(arg, *v, opts.assetTest); !r) {
+                    return std::unexpected(r.error());
+                }
+            } else if (arg == "--cache-dir") {
+                opts.assetCacheDir = *v;
             } else if (arg == "--max-texture-size") {
                 if (auto r = parseNumber(arg, *v, opts.maxTextureSize); !r) {
                     return std::unexpected(r.error());

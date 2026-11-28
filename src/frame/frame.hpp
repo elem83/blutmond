@@ -92,8 +92,19 @@ struct SceneChainRuntime {
     VkDeviceAddress globals = 0;
     VkDeviceAddress meshInstances = 0;
     VkDeviceAddress meshletInstancesHead = 0;
+    VkDeviceAddress instanceMaterials = 0;
+    uint32_t meshInstanceCount = 0;
+    uint32_t maxMeshletsPerMesh = 0;
     uint32_t cullSettings = 0;
     uint32_t drawCapacity = 0;
+    VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
+    VkDeviceAddress tlasScratch = 0;
+    VkDeviceAddress tlasInstances = 0;
+    uint32_t tlasInstanceCount = 0;
+    bool tlasBuild = false;
+    bool tlasUpdate = false;
+    VkDeviceAddress rtInstances = 0;
+    uint32_t rtInstanceCount = 0;
 };
 
 struct ReflectionRuntime {

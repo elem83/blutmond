@@ -36,8 +36,16 @@ void genGbuffer(uint3 tid : SV_DispatchThreadID)
     const TriangleGeometry geo = visgeo_triangle_data(id, g, pc.head, float2(px) + 0.5, false);
     normalsImg[pc.normals_full_slot][px] = packOct(geo.worldNormal);
     geomNormalImg[pc.geom_normal_full_slot][px] = packOct(geo.geometricNormal);
-    velocityImg[pc.velocity_slot][px] =
-        reprojectionVelocityH(float4(geo.worldPos, 1.0), g->view_proj_unjittered, g->prev_view_proj_unjittered, size);
+    if (geo.teleport) {
+        velocityImg[pc.velocity_slot][px] = float2(TAA_INVALID_VELOCITY, TAA_INVALID_VELOCITY);
+    } else if (geo.moved) {
+        velocityImg[pc.velocity_slot][px] =
+            reprojectionVelocityPrevH(float4(geo.worldPos, 1.0), float4(geo.prevWorldPos, 1.0),
+                                      g->view_proj_unjittered, g->prev_view_proj_unjittered, size);
+    } else {
+        velocityImg[pc.velocity_slot][px] =
+            reprojectionVelocityH(float4(geo.worldPos, 1.0), g->view_proj_unjittered, g->prev_view_proj_unjittered, size);
+    }
 }
 
 [shader("compute")]

@@ -1,4 +1,5 @@
 #pragma once
+#include "core/instance_source.hpp"
 #include "frame/frame.hpp"
 #include "render/glass_layers.hpp"
 
@@ -63,6 +64,8 @@ class Transparent final {
     auto drawSlot(uint32_t index) const -> frame::ResourceSlot;
 
     auto prepare(const SceneCollection& collection, const CameraInfo& camera, uint32_t slot, float lodThreshold,
+                 float viewportHeight) -> uint32_t;
+    auto prepare(const InstanceSource& source, const CameraInfo& camera, uint32_t slot, float lodThreshold,
                  float viewportHeight) -> uint32_t;
 
     void record(rg::RenderGraph& graph, const TransparentRgInputs& in, VkDeviceAddress globals, VkExtent2D extent);

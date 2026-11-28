@@ -48,7 +48,7 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         ray.TMin = 0.0;
         ray.TMax = 1.0e4;
         RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(sceneTlas, RAY_FLAG_NONE, 0xFF, ray);
+        q.TraceRayInline(sceneTlas[g->frame_index & 1u], RAY_FLAG_NONE, 0xFF, ray);
         while (q.Proceed()) {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                 if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) {
@@ -68,7 +68,7 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             const uint prim = q.CommittedPrimitiveIndex();
             const float2 bary = q.CommittedTriangleBarycentrics();
             const GPUMesh mesh = g->scene.meshes[meshIndex];
-            const GPUMaterial m = g->scene.materials[mesh.material_index];
+            const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, mesh.material_index)];
             const uint i0 = mesh.primitive_indices[3 * prim + 0];
             const uint i1 = mesh.primitive_indices[3 * prim + 1];
             const uint i2 = mesh.primitive_indices[3 * prim + 2];

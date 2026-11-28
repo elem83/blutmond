@@ -6,6 +6,9 @@ static const uint MESHLET_INSTANCE_CAPACITY = 1u << 20;     // MeshletInstancesH
 static const uint FIRST_PASS_BITFIELD_WORDS = 1u << 22;     // uints in the first-pass bitfield (2^27 bits)
 static const uint MESH_INSTANCE_FLAG_ALPHA_MASKED = 1u;
 static const uint MESH_INSTANCE_FLAG_TRANSPARENT = 2u;  // excluded from the opaque cull; drawn by the glass pass
+static const uint MESH_INSTANCE_FLAG_MOVED = 4u;
+static const uint MESH_INSTANCE_FLAG_TELEPORT = 8u;
+static const uint MESH_INSTANCE_MATERIAL_USE_MESH = 0xFFFFFFFFu;
 static const uint CULL_SETTING_DISABLE_CULLING = 1u;        // every instance / meshlet is accepted (selftests)
 static const uint CULL_SETTING_HIZ = 2u;                    // HiZ occlusion tests (meshes, meshlets, large triangles in pass 2)
 static const uint CULL_SETTING_TEST_PASS1_ODD = 4u;         // selftests: pass 1 accepts only odd meshlet indices (pass 2 gets the rest)
@@ -28,6 +31,9 @@ constexpr uint MESHLET_INSTANCE_CAPACITY = 1u << 20;
 constexpr uint FIRST_PASS_BITFIELD_WORDS = 1u << 22;
 constexpr uint MESH_INSTANCE_FLAG_ALPHA_MASKED = 1u;
 constexpr uint MESH_INSTANCE_FLAG_TRANSPARENT = 2u;
+constexpr uint MESH_INSTANCE_FLAG_MOVED = 4u;
+constexpr uint MESH_INSTANCE_FLAG_TELEPORT = 8u;
+constexpr uint MESH_INSTANCE_MATERIAL_USE_MESH = 0xFFFFFFFFU;
 constexpr uint CULL_SETTING_DISABLE_CULLING = 1u;
 constexpr uint CULL_SETTING_HIZ = 2u;
 constexpr uint CULL_SETTING_TEST_PASS1_ODD = 4u;
@@ -117,6 +123,7 @@ struct CullMeshletsPush {
     uint args_capacity;
     uint key_stride;      // first-pass bit of (mesh instance i, meshlet m) = i * key_stride + m
     uint key_bits;        // bits available in first_pass_bits; keys beyond are not tracked
+    BM_PTR(uint) instance_materials;
 };
 
 struct WriteCommandsPush {
@@ -160,10 +167,11 @@ static_assert(sizeof(VisbufferDrawCommand) == 12 && alignof(VisbufferDrawCommand
 static_assert(sizeof(CullMeshesPush) == 48);
 static_assert(offsetof(CullMeshesPush, settings) == 32);
 static_assert(offsetof(CullMeshesPush, args_capacity) == 40);
-static_assert(sizeof(CullMeshletsPush) == 64);
+static_assert(sizeof(CullMeshletsPush) == 72);
 static_assert(offsetof(CullMeshletsPush, first_pass_bits) == 32);
 static_assert(offsetof(CullMeshletsPush, settings) == 40);
 static_assert(offsetof(CullMeshletsPush, key_bits) == 60);
+static_assert(offsetof(CullMeshletsPush, instance_materials) == 64);
 static_assert(sizeof(WriteCommandsPush) == 24);
 static_assert(offsetof(WriteCommandsPush, capacity) == 16);
 static_assert(sizeof(CullMeshesPush) <= 128 && sizeof(CullMeshletsPush) <= 128 && sizeof(WriteCommandsPush) <= 128);

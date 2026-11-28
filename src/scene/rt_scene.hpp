@@ -12,6 +12,7 @@
 #include "vkwrapper.hpp"
 
 #include <array>
+#include <optional>
 #include <span>
 #include <vector>
 #include <volk.h>
@@ -40,6 +41,17 @@ struct RtRgTlasTargets {
     rg::BufferHandle scratch{};
 };
 
+struct TlasRuntime {
+    VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
+    VkDeviceAddress scratch = 0;
+    VkDeviceAddress instances = 0;
+    uint32_t primitiveCount = 0;
+    VkDeviceAddress rtInstances = 0;
+    uint32_t rtInstanceCount = 0;
+    bool build = false;
+    bool update = false;
+};
+
 class RtScene {
    public:
     struct Stats {
@@ -54,6 +66,9 @@ class RtScene {
         uint64_t tlasBytes = 0;
         uint64_t tlasScratchBytes = 0;
         double tlasSeconds = 0.0;  // the initial build (wall clock incl. the wait)
+        uint32_t tlasBuilds = 0;
+        uint32_t tlasUpdates = 0;
+        uint32_t tlasGrowths = 0;
     };
 
     RtScene(const Context& ctx, Bindless& bindless, UploadContext& upload);
@@ -80,18 +95,28 @@ class RtScene {
     }
 
     auto recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& targets, uint32_t frameIndex) -> bool;
+    void prepareTlas(const InstanceSource& source, uint32_t frameSlot, uint64_t frameIndex);
+    auto tlasRuntime(uint32_t frameSlot) const -> const TlasRuntime& {
+        return tlasRuntime_[frameSlot % kFramesInFlight];
+    }
+    auto tlasRegistryDirty() const -> bool {
+        return registryDirty_;
+    }
+    void clearTlasRegistryDirty() {
+        registryDirty_ = false;
+    }
     auto hasTlas() const -> bool {
-        return static_cast<bool>(tlas_);
+        return static_cast<bool>(tlas_[0]);
     }
-    auto tlas() const -> VkAccelerationStructureKHR {
-        return tlas_.get();
+    auto tlas(uint32_t frameSlot) const -> VkAccelerationStructureKHR {
+        return tlas_[frameSlot % kFramesInFlight].get();
     }
-    auto tlasStorageBuffer() const -> const Buffer& {
-        return tlasBuffer_;
+    auto tlasStorageBuffer(uint32_t frameSlot) const -> const Buffer& {
+        return tlasBuffers_[frameSlot % kFramesInFlight];
     }
     // The build scratch buffer (device local, written by the AS build).
-    auto tlasScratchBuffer() const -> const Buffer& {
-        return tlasScratch_;
+    auto tlasScratchBuffer(uint32_t frameSlot) const -> const Buffer& {
+        return tlasScratch_[frameSlot % kFramesInFlight];
     }
     auto rtInstances(uint32_t frameIndex) const -> VkDeviceAddress {
         return rtInstanceBuffers_[frameIndex % kFramesInFlight].addr;
@@ -99,25 +124,35 @@ class RtScene {
     auto rtInstanceCount() const -> uint32_t {
         return tlasInstanceCount_;
     }
-    auto tlasState() const -> const ResourceState& {
-        return tlasState_;
+    auto tlasState(uint32_t frameSlot) const -> const ResourceState& {
+        return tlasStates_[frameSlot % kFramesInFlight];
     }
-    auto scratchState() const -> const ResourceState& {
-        return scratchState_;
+    auto scratchState(uint32_t frameSlot) const -> const ResourceState& {
+        return scratchStates_[frameSlot % kFramesInFlight];
     }
     auto stats() const -> const Stats& {
         return stats_;
     }
 
    private:
-    void commitTlas(const rg::FinalStates& states, rg::BufferHandle tlas);
-    void commitScratch(const rg::FinalStates& states, rg::BufferHandle scratch);
+    void commitTlas(uint32_t frameSlot, const rg::FinalStates& states, rg::BufferHandle tlas);
+    void commitScratch(uint32_t frameSlot, const rg::FinalStates& states, rg::BufferHandle scratch);
     void buildBlasFromSource(const InstanceSource& source, bool compact);
     void fillInstances(std::span<VkAccelerationStructureInstanceKHR> out, size_t& count) const;
     void fillInstances(const SceneCollection& collection, std::span<VkAccelerationStructureInstanceKHR> out,
                        size_t& count) const;
     void fillRtInstances(std::span<RtInstance> out, size_t& count) const;
     void fillRtInstances(const SceneCollection& collection, std::span<RtInstance> out, size_t& count) const;
+    void fillTlasData(const InstanceSource& source, std::vector<VkAccelerationStructureInstanceKHR>& instances,
+                      std::vector<RtInstance>& table) const;
+    void growTlas(uint32_t required, uint64_t frameIndex, bool allowUpdate);
+    void collectTlasRetired(uint64_t frameIndex);
+
+    struct RetiredTlas {
+        uint64_t frame = 0;
+        Buffer buffer;
+        std::optional<vkw::AccelerationStructure> as;
+    };
 
     const Context* ctx_;
     Bindless* bindless_;
@@ -129,14 +164,23 @@ class RtScene {
     std::vector<Buffer> blasStorage_;
     std::vector<vkw::AccelerationStructure> blas_;
     std::vector<VkDeviceAddress> blasAddress_;  // per mesh group, 0 = no BLAS
-    Buffer tlasBuffer_;
-    vkw::AccelerationStructure tlas_;
-    Buffer tlasScratch_;
-    VkDeviceAddress tlasScratchAddress_ = 0;  // tlasScratch_ rounded up to the scratch offset alignment
+    std::array<Buffer, kFramesInFlight> tlasBuffers_;
+    std::array<vkw::AccelerationStructure, kFramesInFlight> tlas_;
+    std::array<Buffer, kFramesInFlight> tlasScratch_;
+    std::array<VkDeviceAddress, kFramesInFlight> tlasScratchAddresses_{};
     std::array<Buffer, kFramesInFlight> instanceBuffers_;
     std::array<Buffer, kFramesInFlight> rtInstanceBuffers_;
     uint32_t tlasInstanceCount_ = 0;
-    ResourceState tlasState_;
-    ResourceState scratchState_;
+    std::array<ResourceState, kFramesInFlight> tlasStates_{};
+    std::array<ResourceState, kFramesInFlight> scratchStates_{};
     bool dirty_ = false;
+    std::array<TlasRuntime, kFramesInFlight> tlasRuntime_{};
+    std::vector<RetiredTlas> tlasRetired_;
+    std::array<std::vector<RtInstance>, kFramesInFlight> lastTable_;
+    std::array<std::vector<VkAccelerationStructureInstanceKHR>, kFramesInFlight> lastInstances_;
+    uint32_t tlasCapacity_ = 0;
+    bool updatable_ = false;
+    std::array<uint32_t, kFramesInFlight> consecutiveUpdates_{};
+    bool registryDirty_ = false;
+    std::array<bool, kFramesInFlight> forceFullBuild_{};
 };

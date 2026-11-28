@@ -4,6 +4,7 @@
 
 struct TriangleGeometry {
     float3 worldPos;
+    float3 prevWorldPos;
     float3 worldNormal;      // interpolated vertex normal, normalised, facing the viewer (flipped for back faces)
     float3 geometricNormal;  // face normal (from the winding), normalised, facing the viewer
     float2 uv;
@@ -14,6 +15,8 @@ struct TriangleGeometry {
     uint materialIndex;
     uint entityIndex;
     bool backFacing;         // the camera sees the back of the triangle
+    bool moved;
+    bool teleport;
 };
 
 float2 visgeo_pixel_to_ndc(GlobalData* g, float2 pixelCenter)
@@ -69,6 +72,9 @@ TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData* g, MeshletIns
 
     TriangleGeometry r;
     r.worldPos = visgeo_blend3(t.worldPos[0], t.worldPos[1], t.worldPos[2], b);
+    r.prevWorldPos = visgeo_blend3(t.prevWorldPos[0], t.prevWorldPos[1], t.prevWorldPos[2], b);
+    r.moved = t.moved;
+    r.teleport = t.teleport;
     r.uv = visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], b);
     r.uvDdx = visgeo_sanitize_gradient(visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], bx) - r.uv);
     r.uvDdy = visgeo_sanitize_gradient(visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], by) - r.uv);
@@ -151,7 +157,7 @@ struct SurfaceSample {
 
 SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
 {
-    const GPUMaterial m = g->scene.materials[geo.materialIndex];
+    const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, geo.materialIndex)];
     const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
 
     SurfaceSample r;
@@ -228,7 +234,7 @@ SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
 
 SurfaceSample evalSurfaceRT(GlobalData* g, TriangleGeometry geo)
 {
-    const GPUMaterial m = g->scene.materials[geo.materialIndex];
+    const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, geo.materialIndex)];
     const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
 
     SurfaceSample r;

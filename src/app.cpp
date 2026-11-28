@@ -9,6 +9,7 @@
 #include "render/shadow_math.hpp"
 
 #include <GLFW/glfw3.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <format>
 #include <print>
@@ -160,6 +161,68 @@ void App::applyToggle(const std::string& name) {
     std::println("toggle: frame {} '{}'", framesRendered_, name);
 }
 
+void App::applyMutationTestStep() {
+    const scene::runtime::MeshHandle mesh = scene_.meshHandle(0);
+    if (!scene::runtime::isValidHandle(mesh)) {
+        return;
+    }
+    for (size_t i = 0; i < mutationInstances_.size(); ++i) {
+        const float x = static_cast<float>(i % 16U) * 0.25F;
+        const float z = static_cast<float>(framesRendered_ % 40U) * 0.05F;
+        scene_.setTransform(mutationInstances_[i], glm::translate(glm::mat4{1.0F}, glm::vec3{x, 0.0F, z}));
+    }
+    if ((framesRendered_ % 3U) == 0U) {
+        const auto handle = scene_.spawn(mesh, std::nullopt,
+                                         glm::translate(glm::mat4{1.0F}, glm::vec3{2.0F, 0.0F, 2.0F}));
+        if (scene::runtime::isValidHandle(handle)) {
+            mutationInstances_.push_back(handle);
+        }
+    }
+    if (mutationInstances_.size() > 64U) {
+        scene_.despawn(mutationInstances_.front());
+        mutationInstances_.erase(mutationInstances_.begin());
+    }
+    if (!mutationInstances_.empty() && (framesRendered_ % 11U) == 0U) {
+        const scene::runtime::MaterialHandle material = scene_.materialHandle(0);
+        if (scene::runtime::isValidHandle(material)) {
+            scene_.setMaterial(mutationInstances_.front(), material);
+        }
+    }
+    if (!mutationInstances_.empty() && (framesRendered_ % 13U) == 0U) {
+        const bool visible = ((framesRendered_ / 13U) % 2U) == 0U;
+        scene_.setVisible(mutationInstances_.front(), visible);
+        scene_.setCastShadows(mutationInstances_.front(), visible);
+    }
+    if ((framesRendered_ % 7U) == 0U && mutationLights_.size() < 8U) {
+        GpuLight light{};
+        light.position = {0.0F, 3.0F, 0.0F};
+        light.color = {1.0F, 0.85F, 0.7F};
+        light.intensity = 20.0F;
+        light.radius = 6.0F;
+        const auto handle = scene_.addLight(light);
+        if (scene::runtime::isValidHandle(handle)) {
+            mutationLights_.push_back(handle);
+        }
+    }
+}
+
+void App::applyAssetTestStep() {
+    if (settings_.assetTest == 0) {
+        return;
+    }
+    if (framesRendered_ == 2 && !assetTestLoaded_) {
+        assetTestHandle_ = scene_.loadAsset(
+            kDefaultScenePath, glm::translate(glm::mat4{1.0F}, glm::vec3{6.0F, 0.0F, 3.0F}));
+        assetTestLoaded_ = true;
+        scene_.waitForAssets();
+        std::println("asset-test: load requested at frame {} (handle {})", framesRendered_, assetTestHandle_.index);
+    } else if (framesRendered_ == settings_.assetTest && assetTestLoaded_) {
+        const bool ok = scene_.unloadAsset(assetTestHandle_);
+        std::println("asset-test: unload at frame {} -> {}", framesRendered_, ok ? "ok" : "failed");
+        assetTestLoaded_ = false;
+    }
+}
+
 void App::applyScheduledChanges() {
     for (const uint32_t frame : settings_.reloadAt) {
         if (frame != framesRendered_ || reloadsDone_.contains(frame)) {
@@ -175,7 +238,7 @@ void App::applyScheduledChanges() {
     if (settings_.resizeAt && *settings_.resizeAt == framesRendered_ && !resized_) {
         resized_ = true;
         const VkExtent2D current = device_.swapchain().extent();
-        const VkExtent2D next{std::max(64U, current.width / 2U), std::max(64U, current.height / 2U)};
+        const VkExtent2D next{.width=std::max(64U, current.width / 2U), .height=std::max(64U, current.height / 2U)};
         std::println("resize: frame {} {}x{} -> {}x{}", framesRendered_, current.width, current.height, next.width,
                      next.height);
         device_.requestResize(next);
@@ -205,6 +268,9 @@ auto App::loadScene() -> bool {
         .sceneAdds = settings_.sceneAdds,
         .sponzaAddons = settings_.sponzaAddons,
         .maxTextureSize = settings_.maxTextureSize,
+        .useAssetCache = settings_.useAssetCache,
+        .rebuildAssetCache = settings_.rebuildAssetCache,
+        .assetCacheDir = settings_.assetCacheDir,
         .noShadows = settings_.noShadows,
         .buildRt = view_.debugView().view == DEBUG_VIEW_TRACE_PRIMARY,
         .debugLights = settings_.debugLights,
@@ -274,6 +340,15 @@ auto App::run() -> int {
         }
         view_.updateCamera(dt, time, settings_, device_.window(), mouseCaptured_);
         applyScheduledChanges();
+        if (scene_.runtimeEpoch() != runtimeEpoch_) {
+            runtimeEpoch_ = scene_.runtimeEpoch();
+            mutationInstances_.clear();
+            mutationLights_.clear();
+        }
+        if (settings_.mutateTest != 0 && framesRendered_ < settings_.mutateTest) {
+            applyMutationTestStep();
+        }
+        applyAssetTestStep();
 
         if (renderFrame()) {
             ++rendered;
@@ -295,6 +370,16 @@ auto App::run() -> int {
     }
 
     device_.waitIdle();
+    if (settings_.mutateTest != 0) {
+        const scene::runtime::CommandStats& stats = scene_.commandStats();
+        std::println("mutation-test: frames={} compiles={} applied={} stale={} over={}", framesRendered_,
+                     renderer_.compileCount(), stats.applied, stats.droppedStale, stats.droppedOverLimit);
+        if (const RtScene* rt = scene_.rt(); rt != nullptr) {
+            const RtScene::Stats& rs = rt->stats();
+            std::println("mutation-test: tlas builds={} updates={} growths={} live={}", rs.tlasBuilds,
+                         rs.tlasUpdates, rs.tlasGrowths, rs.tlasInstances);
+        }
+    }
     if (settings_.gpuTiming) {
         renderer_.printGpuTimers();
         renderer_.printExposure(framesRendered_);

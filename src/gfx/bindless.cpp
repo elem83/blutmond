@@ -134,7 +134,7 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
          .stageFlags = kStages},
         {.binding = 3,
          .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-         .descriptorCount = 1,
+         .descriptorCount = kFramesInFlight,
          .stageFlags = kStages},
     }};
     constexpr VkDescriptorBindingFlags kBindingFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
@@ -170,7 +170,7 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
         {.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = sampledCap_},
         {.type = VK_DESCRIPTOR_TYPE_SAMPLER, .descriptorCount = samplerCap_},
         {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = storageCap_},
-        {.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = 1},
+        {.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = kFramesInFlight},
     }};
     const VkDescriptorPoolCreateInfo poolCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -255,7 +255,7 @@ auto Bindless::addSampler(VkSampler sampler) -> uint32_t {
     return *slot;
 }
 
-void Bindless::setTlas(VkAccelerationStructureKHR tlas) {
+void Bindless::setTlas(const uint32_t slot, VkAccelerationStructureKHR tlas) {
     const VkWriteDescriptorSetAccelerationStructureKHR asInfo{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
         .accelerationStructureCount = 1,
@@ -266,7 +266,7 @@ void Bindless::setTlas(VkAccelerationStructureKHR tlas) {
         .pNext = &asInfo,
         .dstSet = set_,
         .dstBinding = 3,
-        .dstArrayElement = 0,
+        .dstArrayElement = slot % kFramesInFlight,
         .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
     };
@@ -274,6 +274,9 @@ void Bindless::setTlas(VkAccelerationStructureKHR tlas) {
 }
 
 void Bindless::remove(uint32_t sampledIdx) {
+    if (sampledIdx != 0 && sampled_.isActive(sampledIdx)) {
+        writeSampled(sampledIdx, fallback_.view.get());
+    }
     sampled_.retire(sampledIdx, currentFrame_);  // slot 0 / invalid / already retired: ignored
 }
 

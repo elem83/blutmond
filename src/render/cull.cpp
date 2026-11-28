@@ -86,12 +86,17 @@ auto buildMeshInstances(const InstanceSource& source, const CameraInfo& camera, 
         if (mesh.meshlet_count == 0) {
             continue;
         }
-        const bool masked = mesh.material_index < source.materials.size() &&
-                            (source.materials[mesh.material_index].flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0;
-        const bool transparent = mesh.material_index < source.materials.size() &&
-                                 (source.materials[mesh.material_index].material_class == MATERIAL_CLASS_TRANSMISSIVE ||
-                                  source.materials[mesh.material_index].material_class == MATERIAL_CLASS_BLENDED);
-        out.push_back({.entity_index = static_cast<uint>(e),
+        const uint materialIndex =
+            (e < source.entityMaterial.size() && source.entityMaterial[e] != MESH_INSTANCE_MATERIAL_USE_MESH)
+                ? source.entityMaterial[e]
+                : mesh.material_index;
+        const bool masked = materialIndex < source.materials.size() &&
+                            (source.materials[materialIndex].flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0;
+        const bool transparent = materialIndex < source.materials.size() &&
+                                 (source.materials[materialIndex].material_class == MATERIAL_CLASS_TRANSMISSIVE ||
+                                  source.materials[materialIndex].material_class == MATERIAL_CLASS_BLENDED);
+        out.push_back({.entity_index = e < source.entityIndex.size() ? source.entityIndex[e]
+                                                                    : static_cast<uint>(e),
                        .mesh_index = static_cast<uint>(base + lod),
                        .in_mesh_group_index = lod,
                        .flags = (masked ? MESH_INSTANCE_FLAG_ALPHA_MASKED : 0U) |
@@ -253,12 +258,14 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
         graph.addPass(pass == 1 ? "cull_meshes" : "cull_meshes_pass2", std::move(usages),
                       [this, meshesPush, meshGroups](VkCommandBuffer cmd, const rg::PassContext& ctx) {
                           CullMeshesPush pc = meshesPush;
+                          uint32_t groups = meshGroups;
                           if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                               pc.globals = {rt->scene.globals};
                               pc.mesh_instances = {rt->scene.meshInstances};
                               pc.settings = rt->scene.cullSettings;
+                              groups = (rt->scene.meshInstanceCount + CULL_MESHES_GROUP_SIZE - 1) / CULL_MESHES_GROUP_SIZE;
                           }
-                          pushAndDispatch(cmd, *bindless_, cullMeshes_.get(), pc, meshGroups);
+                          pushAndDispatch(cmd, *bindless_, cullMeshes_.get(), pc, groups);
                       });
     }
 
@@ -294,12 +301,24 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
             usages.buffer(handle, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
         graph.addPass(pass == 1 ? "cull_meshlets" : "cull_meshlets_pass2", std::move(usages),
-                      [this, meshletsPush](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      [this, meshletsPush, pass](VkCommandBuffer cmd, const rg::PassContext& ctx) {
                           CullMeshletsPush pc = meshletsPush;
                           if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                               pc.globals = {rt->scene.globals};
                               pc.mesh_instances = {rt->scene.meshInstances};
+                              pc.instance_materials = {rt->scene.instanceMaterials};
                               pc.settings = rt->scene.cullSettings;
+                              const uint32_t strideNow = std::max(1U, rt->scene.maxMeshletsPerMesh);
+                              const uint64_t bitsNow = static_cast<uint64_t>(rt->scene.meshInstanceCount) * strideNow;
+                              pc.key_stride = strideNow;
+                              if (bitsNow > kBitsAvailable) {
+                                  if (pass == 2) {
+                                      return;
+                                  }
+                                  pc.key_bits = 0;
+                              } else {
+                                  pc.key_bits = static_cast<uint32_t>(bitsNow);
+                              }
                           }
                           bindBindless(cmd, *bindless_);
                           vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullMeshlets_.get());

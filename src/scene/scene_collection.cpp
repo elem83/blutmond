@@ -20,30 +20,25 @@ constexpr size_t kInstanceHeadBytes = sizeof(MeshInstancesHead);
 }  // namespace
 
 SceneCollection::SceneCollection(const Context& ctx, Bindless& bindless, UploadContext& upload)
-    : ctx_(&ctx), bindless_(&bindless), upload_(&upload) {}
+    : ctx_(&ctx), bindless_(&bindless), upload_(&upload), arena_(ctx, upload) {}
+
+void SceneCollection::beginFrame(const uint64_t frameIndex) {
+    arena_.beginFrame(frameIndex);
+}
+
+auto SceneCollection::meshArenaStats() const -> scene::runtime::ArenaCore::Stats {
+    return arena_.stats();
+}
 
 SceneCollection::~SceneCollection() = default;
 
-auto SceneCollection::addGltfScene(const std::filesystem::path& path, uint32_t maxTextureSize,
-                                   const glm::mat4& worldTransform, const TransparencyMode mode) -> int {
-    auto cpu = loadGltf(path);
-    if (!cpu) {
-        std::println(stderr, "scene_collection: failed to load '{}': {}", path.string(), cpu.error());
-        return -1;
-    }
-    const int index = addScene(*cpu, maxTextureSize, worldTransform, mode);
-    if (index >= 0) {
-        scenes_[static_cast<size_t>(index)].path = path;
-    }
-    return index;
-}
-
-auto SceneCollection::addScene(const CpuScene& cpuScene, uint32_t maxTextureSize, const glm::mat4& worldTransform,
+auto SceneCollection::addScene(const CpuScene& cpuScene, const std::vector<std::vector<BuiltLod>>& lods,
+                               uint32_t maxTextureSize, const glm::mat4& worldTransform,
                                const TransparencyMode mode) -> int {
-    auto scene = std::make_unique<Scene>(*ctx_, *bindless_, *upload_);
-    scene->load(cpuScene, maxTextureSize, worldTransform, mode);
-    scenes_.push_back(
-        SceneEntry{.scene = std::move(scene), .worldTransform = worldTransform, .path = {}, .enabled = true});
+    auto scene = std::make_unique<Scene>(*ctx_, *bindless_, *upload_, arena_);
+    scene->load(cpuScene, lods, maxTextureSize, worldTransform, mode);
+    scenes_.push_back(SceneEntry{.scene = std::move(scene), .worldTransform = worldTransform, .path = {},
+                                 .enabled = true});
     rebuildCombinedBuffers();
     return static_cast<int>(scenes_.size()) - 1;
 }
@@ -77,7 +72,8 @@ auto SceneCollection::gpuScenePointers() const -> GPUScenePointers {
             .materials = {combinedMaterialManifest_.addr},
             .entity_transforms = {combinedEntityTransforms_.addr},
             .entity_mesh_groups = {combinedEntityMeshGroups_.addr},
-            .mesh_group_lod_counts = {combinedMeshGroupLodCounts_.addr}};
+            .mesh_group_lod_counts = {combinedMeshGroupLodCounts_.addr},
+            .material_count = static_cast<uint32_t>(std::max<size_t>(combinedMaterials_.size(), 1))};
 }
 
 auto SceneCollection::buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold,
@@ -165,21 +161,22 @@ auto SceneCollection::counts() const -> Counts {
 }
 
 void SceneCollection::rebuildCombinedBuffers() {
-    chk(vkDeviceWaitIdle(ctx_->device.get()));
     struct Input {
         const SceneEntry* entry;
         InstanceSource src;
+        uint32_t sceneIndex = 0;
     };
     std::vector<Input> inputs;
     inputs.reserve(scenes_.size());
     size_t totalGroups = 0;
     size_t totalMaterials = 0;
     size_t totalEntities = 0;
-    for (const SceneEntry& entry : scenes_) {
+    for (uint32_t sceneIndex = 0; sceneIndex < scenes_.size(); ++sceneIndex) {
+        const SceneEntry& entry = scenes_[sceneIndex];
         if (!entry.enabled || !entry.scene) {
             continue;
         }
-        inputs.push_back({&entry, entry.scene->instanceSource()});
+        inputs.push_back({&entry, entry.scene->instanceSource(), sceneIndex});
         totalGroups += inputs.back().src.lodCounts.size();
         totalMaterials += inputs.back().src.materials.size();
         totalEntities += inputs.back().src.entityGroups.size();
