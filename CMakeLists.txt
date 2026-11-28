@@ -92,6 +92,7 @@ endfunction()
 include(cmake/CPM.cmake)
 set(CPM_SOURCE_CACHE "$ENV{HOME}/.cache/CPM" CACHE PATH "")
 set(VOLK_PULL_IN_VULKAN OFF CACHE BOOL "" FORCE)
+set(CMAKE_DISABLE_FIND_PACKAGE_simdjson TRUE CACHE BOOL "" FORCE)
 
 CPMAddPackage("gh:glfw/glfw#3.4")
 CPMAddPackage("gh:KhronosGroup/Vulkan-Headers#v1.4.313")
