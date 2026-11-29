@@ -1,8 +1,8 @@
 #include "gfx/pipelines.hpp"
 
-#include <algorithm>
 #include <cstdint>
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <print>
@@ -11,8 +11,25 @@
 
 using vkw::chk;
 
+namespace {
+
+auto shaderDirOverride() -> std::filesystem::path& {
+    static std::filesystem::path dir;
+    return dir;
+}
+
+}  // namespace
+
 auto shaderDir() -> std::filesystem::path {
+    const std::filesystem::path& override = shaderDirOverride();
+    if (!override.empty()) {
+        return override;
+    }
     return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "shaders";
+}
+
+void setShaderDir(std::filesystem::path dir) {
+    shaderDirOverride() = std::move(dir);
 }
 
 auto loadShader(const Context& ctx, std::string_view name) -> vkw::ShaderModule {
@@ -127,13 +144,13 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
     stages[stageCount++] = stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry);
 
     FixedState fixed;
-    const uint32_t attachmentCount =
-        std::clamp(desc.colorAttachmentCount, 1U, kMaxMeshColorAttachments);
+    const uint32_t attachmentCount = std::clamp(desc.colorAttachmentCount, 1U, kMaxMeshColorAttachments);
     std::array<VkFormat, kMaxMeshColorAttachments> colorFormats{};
     std::array<VkPipelineColorBlendAttachmentState, kMaxMeshColorAttachments> blendAttachments{};
     for (uint32_t i = 0; i < attachmentCount; ++i) {
         const ColorAttachmentDesc& a = desc.colorAttachments[i];
-        colorFormats[i] = a.format != VK_FORMAT_UNDEFINED ? a.format : (i == 0 ? desc.colorFormat : VK_FORMAT_UNDEFINED);
+        colorFormats[i] =
+            a.format != VK_FORMAT_UNDEFINED ? a.format : (i == 0 ? desc.colorFormat : VK_FORMAT_UNDEFINED);
         blendAttachments[i] = blendState(a.blend);
     }
     fixed.blend.attachmentCount = attachmentCount;
@@ -171,8 +188,8 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
 }
 
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* vertEntry,
-                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat,
-                          bool depthWrite) -> vkw::Pipeline {
+                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat, bool depthWrite)
+    -> vkw::Pipeline {
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{stage(VK_SHADER_STAGE_VERTEX_BIT, module, vertEntry),
                                                                 stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry)};
     FixedState fixed;

@@ -7,6 +7,7 @@
 #include "vkwrapper.hpp"
 
 #include <memory>
+#include <optional>
 #include <vector>
 #include <volk.h>
 
@@ -16,6 +17,7 @@ struct RenderSettings;
 class Device {
    public:
     explicit Device(const RenderSettings& settings);
+    Device(const RenderSettings& settings, const std::optional<ContextConfig>& adopt);
     ~Device();
     Device(const Device&) = delete;
     auto operator=(const Device&) -> Device& = delete;
@@ -29,10 +31,16 @@ class Device {
         return ctx_;
     }
     auto swapchain() -> Swapchain& {
-        return swapchain_;
+        return *swapchain_;
     }
     auto swapchain() const -> const Swapchain& {
-        return swapchain_;
+        return *swapchain_;
+    }
+    auto hasSwapchain() const -> bool {
+        return swapchain_ != nullptr;
+    }
+    auto extent() const -> VkExtent2D {
+        return swapchain_ ? swapchain_->extent() : headlessExtent_;
     }
     auto frames() -> FrameRing& {
         return frames_;
@@ -79,7 +87,7 @@ class Device {
     std::unique_ptr<vkw::GlfwGuard> glfw_;  // null when headless
     vkw::Window window_;                    // null when headless
     Context ctx_;
-    Swapchain swapchain_;
+    std::unique_ptr<Swapchain> swapchain_;  // null on an adopted context: the host presents
     FrameRing frames_;
     UploadContext upload_;
     Bindless bindless_;

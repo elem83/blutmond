@@ -32,8 +32,6 @@ using vkw::chk;
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kAcquireWaitStage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-
 void imguiCheckVkResult(VkResult err) {
     if (err == VK_SUCCESS) {
         return;
@@ -44,20 +42,6 @@ void imguiCheckVkResult(VkResult err) {
 
 void recordOverlayDraw(VkCommandBuffer cmd) {
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
-}
-
-auto rgTextureDesc(const ImageDesc& desc) -> rg::TextureDesc {
-    rg::TextureDesc out;
-    out.size = rg::SizeSpec::absolute(desc.extent.width, desc.extent.height);
-    out.format = desc.format;
-    out.mipLevels = desc.mips;
-    out.arrayLayers = desc.layers;
-    out.samples = desc.samples;
-    out.usage = desc.usage;
-    out.aspect = aspectOf(desc.format);
-    out.flags = desc.flags;
-    out.tiling = desc.tiling;
-    return out;
 }
 
 }  // namespace
@@ -146,6 +130,25 @@ auto Renderer::hizMipCount() const -> uint32_t {
     return view_->hiz().mipCount();
 }
 
+void Renderer::setFrameBuilder(std::string_view id) {
+    const frame::FrameBuilder builder = frame::findFrame(id);
+    if (builder == nullptr) {
+        std::println(stderr, "renderer: unknown frame builder '{}'", id);
+        return;
+    }
+    frameBuilderId_ = std::string{id};
+    for (auto& [viewId, state] : viewStates_) {
+        (void)viewId;
+        state.activeFrameId = frameBuilderId_;
+        state.builder = builder;
+        state.activeKey = {};
+        state.activeGraph.reset();
+        for (auto& graph : state.slotGraphs) {
+            graph.reset();
+        }
+    }
+}
+
 auto Renderer::viewState(const View* primary) -> ViewState& {
     const View& view = primary != nullptr ? *primary : *view_;
     for (auto& [id, state] : viewStates_) {
@@ -154,12 +157,16 @@ auto Renderer::viewState(const View* primary) -> ViewState& {
         }
     }
     ViewState state;
-    const auto resolved = frame::resolveFrameId(settings_->frameId, settings_->scene);
-    if (!resolved) {
-        std::println(stderr, "{}", resolved.error());
-        std::exit(1);
+    if (!frameBuilderId_.empty()) {
+        state.activeFrameId = frameBuilderId_;
+    } else {
+        const auto resolved = frame::resolveFrameId(settings_->frameId, settings_->scene);
+        if (!resolved) {
+            std::println(stderr, "{}", resolved.error());
+            std::exit(1);
+        }
+        state.activeFrameId = *resolved;
     }
-    state.activeFrameId = *resolved;
     state.builder = frame::findFrame(state.activeFrameId);
     if (state.builder == nullptr) {
         std::println(stderr, "frame builder registration failed: '{}'", state.activeFrameId);
@@ -220,8 +227,6 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
         vkCmdResetQueryPool(cmd, timestampPool_, timerBase, kTimestampsPerFrame);
         vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestampPool_, timerBase);
     }
-
-    ScreenImage& ldr = view.ldr();
 
     frame::FrameRuntime& runtime = view.runtime();
     runtime.frameIndex = frame.frameIndex;

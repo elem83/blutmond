@@ -40,6 +40,8 @@ struct RenderSettings {
     bool cameraPath = false;
     bool validationStrict = false;
     bool headless = false;
+    bool adoptOwnDevice = false;
+    bool panelTest = false;
     bool deterministic =
         false;  // --deterministic: fixed 1/60 s step and frame-index camera time (no wall clock); parity runs
     int debugView = 0;
@@ -68,7 +70,7 @@ struct RenderSettings {
     bool flatAlbedo = false;  // --flat-albedo: every surface gets albedo 0.5 (no metalness): lighting only, no texture
                               // detail (the flicker tool)
     bool noAmbient = false;   // --no-ambient: the sky ambient placeholder term is left out
-    bool noShadows = false;       // --no-shadows: the sun is unoccluded (GlobalData::enable_shadows = 0)
+    bool noShadows = false;   // --no-shadows: the sun is unoccluded (GlobalData::enable_shadows = 0)
     uint32_t assetTest = 0;
     bool useAssetCache = true;
     bool rebuildAssetCache = false;
@@ -100,7 +102,7 @@ struct RenderSettings {
     bool noGi = false;  // --no-gi (alias --no-pgi): no probes at all, the analytic ambient is used (no PGI passes run)
     uint32_t debugLights = 0;  // --debug-lights N: [0, MAX_LIGHTS] synthesized lights instead of the imported ones
     uint32_t mutateTest = 0;
-    bool giOnly = false;       // --gi-only: only the indirect diffuse light (probe GI x albedo) is shown
+    bool giOnly = false;   // --gi-only: only the indirect diffuse light (probe GI x albedo) is shown
     uint32_t giDebug = 0;  // --gi-debug N: probe GI diagnostic colours, 1 = cascade x confidence, 2 = probe states (red
                            // inside geometry, green stale, blue usable), 3 = confidence
     std::optional<uint32_t> giProbes;  // --gi-probes C: overlay of the probes of cascade C on the final image
@@ -120,7 +122,7 @@ struct RenderSettings {
     float aoThin = kGtaoDefaultThinOccluder;     // --ao-thin T: thin occluder compensation, [0, 0.7]
     uint32_t aoDenoise = kGtaoDefaultDenoise;    // --ao-denoise N: passes of the edge aware spatial denoiser, [0, 3]
     uint32_t aoScale = kGtaoDefaultScale;        // --ao-scale N: working resolution divisor, 1 (full) or 2 (half)
-    bool taa = true;          // jitter + resolve, on by default (glass aliasing is the visible reason); --no-taa opts out
+    bool taa = true;  // jitter + resolve, on by default (glass aliasing is the visible reason); --no-taa opts out
     uint32_t taaSamples = 8;  // --taa-samples N: length of the Halton(2, 3) jitter sequence, [1, 64] (1 = no jitter)
     float taaSharpen =
         kTaaDefaultSharpen;  // --taa-sharpen S: strength [0, 1] of the CAS-like sharpen of the resolved image (0 = off)
@@ -153,19 +155,19 @@ struct RenderSettings {
         0.0F};  // --camera-drift x,y,z: world velocity of the flicker camera (units per second); all zero: 1.5 forward
     float cameraSpinDegPerSec = 0.0F;  // --camera-spin D: yaw rate of the flicker camera in degrees per second
     std::optional<std::array<uint32_t, 2>> size;  // --size WxH: render size of a headless run (default 1280x720)
-    bool gpuTiming = false;  // --gpu-timing: print the average GPU time of the frame and of the shading pass at exit
-                             // (timestamp queries)
-    bool rgDump = false;     // --rg-dump: print the full compiled render graph once (resources, lifetimes, bytes,
-                             // culled passes)
-    bool rgAlias = false;    // --rg-alias: let the executor bind transients to shared alias blocks
-    bool frameDump = false;      // --frame-dump [path]: write the structural frame description once
-    std::string frameDumpPath;   // empty = stdout
-    bool dryRun = false;         // --dry-run: compile/dump the frame in declare mode without a device
-    std::vector<ToggleSpec> toggles;  // --toggle <name>@<frame> (repeatable)
-    uint32_t toggleEvery = 0;        // --toggle-every <n>: toggle toggleName every n frames
-    std::string toggleName;          // --toggle-name <name>
-    std::optional<uint32_t> resizeAt;   // --resize-at <frame>: one headless resize to half the initial extent
-    std::vector<uint32_t> reloadAt;     // --reload-at <frame> (repeatable): reload the scene/clear histories
+    bool gpuTiming = false;     // --gpu-timing: print the average GPU time of the frame and of the shading pass at exit
+                                // (timestamp queries)
+    bool rgDump = false;        // --rg-dump: print the full compiled render graph once (resources, lifetimes, bytes,
+                                // culled passes)
+    bool rgAlias = false;       // --rg-alias: let the executor bind transients to shared alias blocks
+    bool frameDump = false;     // --frame-dump [path]: write the structural frame description once
+    std::string frameDumpPath;  // empty = stdout
+    bool dryRun = false;        // --dry-run: compile/dump the frame in declare mode without a device
+    std::vector<ToggleSpec> toggles;   // --toggle <name>@<frame> (repeatable)
+    uint32_t toggleEvery = 0;          // --toggle-every <n>: toggle toggleName every n frames
+    std::string toggleName;            // --toggle-name <name>
+    std::optional<uint32_t> resizeAt;  // --resize-at <frame>: one headless resize to half the initial extent
+    std::vector<uint32_t> reloadAt;    // --reload-at <frame> (repeatable): reload the scene/clear histories
     QualityTier tier = QualityTier::Raster;
     TransparencyMode transparencyMode = TransparencyMode::LegacyCutout;
     bool reflectionDenoise = true;
@@ -177,7 +179,8 @@ struct RenderSettings {
     uint32_t reflectionRays = 2;
     uint32_t ssrSteps = 32;
     uint32_t maxTransmissiveEvents = 2;  // --glass-events <n>: transmissive surfaces the RT refraction ray may pass
-    uint32_t maxGlassLayers = 2;  // --glass-layers <n>: glass volumes a shadow ray may cross (one closed pane = 1 volume)
+    uint32_t maxGlassLayers =
+        2;  // --glass-layers <n>: glass volumes a shadow ray may cross (one closed pane = 1 volume)
     bool clearcoatDualLobe = true;
     bool glassReflection = true;  // --no-glass-reflection: trace the glass specular lobe instead of the probe estimate
     float reflectionBlend = 0.1F;

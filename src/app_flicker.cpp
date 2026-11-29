@@ -85,7 +85,7 @@ auto App::runFlicker() -> int {
     const uint32_t warmup = settings_.flickerWarmup;
     const uint32_t move = settings_.flickerMove;
     const uint32_t frozen = settings_.flickerFrozen;
-    const VkExtent2D extent = device_.swapchain().extent();
+    const VkExtent2D extent = device_.extent();
     const uint32_t w = extent.width;
     const uint32_t h = extent.height;
     const float thr = settings_.flickerThreshold;

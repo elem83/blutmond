@@ -59,13 +59,19 @@ struct DeviceGlfwCallbacks {
     }
 };
 
-Device::Device(const RenderSettings& settings)
-    : glfw_(initGlfw(settings)),
-      window_(createWindow(settings)),
-      ctx_(
-          createContext({.validationStrict = settings.validationStrict, .headless = settings.headless}, window_.get())),
-      swapchain_(ctx_, window_.get(), initialSize(window_.get(), settings).width,
-                 initialSize(window_.get(), settings).height),
+Device::Device(const RenderSettings& settings) : Device(settings, std::nullopt) {}
+
+Device::Device(const RenderSettings& settings, const std::optional<ContextConfig>& adopt)
+    : glfw_(adopt ? nullptr : initGlfw(settings)),
+      window_(adopt ? vkw::Window{} : createWindow(settings)),
+      ctx_(adopt ? createContext(*adopt, nullptr)
+                 : createContext({.validationStrict = settings.validationStrict,
+                                  .headless = settings.headless,
+                                  .needSwapchain = true},
+                                 window_.get())),
+      swapchain_(adopt ? nullptr
+                       : std::make_unique<Swapchain>(ctx_, window_.get(), initialSize(window_.get(), settings).width,
+                                                     initialSize(window_.get(), settings).height)),
       frames_(ctx_),
       upload_(ctx_),
       bindless_(ctx_, upload_) {
@@ -120,6 +126,11 @@ void Device::requestResize(VkExtent2D extent) {
 }
 
 auto Device::onResize() -> bool {
+    if (!swapchain_) {
+        framebufferResized_ = false;
+        swapchainOutOfDate_ = false;
+        return true;
+    }
     if (window_) {
         int w = 0;
         int h = 0;
@@ -132,14 +143,14 @@ auto Device::onResize() -> bool {
             return false;  // window closed while paused
         }
         waitIdle();
-        swapchain_.recreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+        swapchain_->recreate(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
     } else {
         waitIdle();
-        swapchain_.recreate(headlessExtent_.width, headlessExtent_.height);
+        swapchain_->recreate(headlessExtent_.width, headlessExtent_.height);
     }
     bindless_.flushRetired();  // device is idle (waited above)
     for (ScreenResources* r : screenResources_) {
-        r->resize(swapchain_.extent());
+        r->resize(swapchain_->extent());
     }
     framebufferResized_ = false;
     swapchainOutOfDate_ = false;

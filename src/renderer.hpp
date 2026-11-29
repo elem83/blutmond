@@ -14,6 +14,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <volk.h>
 
@@ -58,6 +59,7 @@ class Renderer {
     auto operator=(Renderer&&) -> Renderer& = delete;
 
     void registerScreenResources(View& view);
+    void setFrameBuilder(std::string_view id);
     // must match the View it configures.
     void configureScene(SceneRuntime& scene, const RenderSettings& settings, VkExtent2D extent);
 
@@ -137,6 +139,7 @@ class Renderer {
     bool rgDumped_ = false;
     bool frameDumped_ = false;
     bool rgAliasReported_ = false;
+    std::string frameBuilderId_;
     static void reportAliasPlan(const rg::CompiledGraph& graph);
 
     bool imguiInited_ = false;

@@ -1,0 +1,34 @@
+#pragma once
+
+#include <cstdint>
+
+#include "gfx/context.hpp"
+#include "vkwrapper.hpp"
+
+#include <string>
+#include <vector>
+#include <volk.h>
+
+struct DeviceCaps {
+    FeatureSet features;
+    std::vector<std::string> missingExtensions;
+    bool hasMeshExt = false;
+    bool hasRayQueryExt = false;
+    bool hasAccelerationStructureExt = false;
+    bool hasDeferredHostOperationsExt = false;
+    bool imageAtomicExt = false;
+    bool meshSupported = false;
+    bool rayTracingSupported = false;
+};
+
+struct EnabledDevice {
+    vkw::Device device;
+    FeatureSet features;
+};
+
+auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain) -> DeviceCaps;
+
+auto createDeviceFromCaps(VkPhysicalDevice phys, uint32_t queueFamily, const DeviceCaps& caps, bool needSwapchain)
+    -> EnabledDevice;
+
+auto findQueueFamily(VkInstance instance, VkPhysicalDevice phys, bool needPresent) -> int64_t;

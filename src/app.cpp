@@ -2,40 +2,51 @@
 
 #include <chrono>
 #include <cmath>
-#include <cstring>
 
 #include "render/globals.hpp"
 #include "render/overlay_math.hpp"
 #include "render/shadow_math.hpp"
 
 #include <GLFW/glfw3.h>
-#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <format>
+#include <glm/gtc/matrix_transform.hpp>
 #include <print>
-#include <stb_image_write.h>
 #include <string>
 #include <vector>
-#include <volk.h>
 
 using vkw::chk;
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kAcquireWaitStage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+constexpr VkExtent2D kPanelInitial{640, 360};
+constexpr VkExtent2D kPanelResized{800, 450};
+constexpr uint64_t kPanelResizeFrame = 31;
 
-auto rendererEnv(Device& device) -> RendererEnv {
-    return RendererEnv{
-        .context = &device.context(),
-        .bindless = &device.bindless(),
-        .upload = &device.upload(),
-        .window = device.window(),
-        .swapchainImages = static_cast<uint32_t>(device.swapchain().images().size()),
-        .registerScreen =
-            [](void* user, ScreenResources* resources) {
-                static_cast<Device*>(user)->registerScreenResources(resources);
-            },
-        .user = &device,
+auto panelEnv(Device& device, blutmond::ViewResources& resources) -> blutmond::RendererEnv {
+    blutmond::RendererEnv env = blutmond::envFor(device);
+    env.registerScreen = &blutmond::ViewResources::addScreen;
+    env.user = &resources;
+    return env;
+}
+
+auto adoptHost(const RenderSettings& settings) -> std::optional<HostDevice> {
+    if (!settings.adoptOwnDevice) {
+        return std::nullopt;
+    }
+    return createHostDevice(settings.validationStrict);
+}
+
+auto adoptContextConfig(const RenderSettings& settings, const HostDevice& host) -> ContextConfig {
+    return ContextConfig{
+        .validationStrict = settings.validationStrict,
+        .headless = true,
+        .needSwapchain = false,
+        .instance = host.instance.get(),
+        .phys = host.phys,
+        .device = host.device.get(),
+        .queue = host.queue,
+        .queueFamily = host.queueFamily,
     };
 }
 
@@ -43,13 +54,43 @@ auto rendererEnv(Device& device) -> RendererEnv {
 
 App::App(RenderSettings settings)
     : settings_(std::move(settings)),
-      device_(settings_),
+      host_(adoptHost(settings_)),
+      adopt_(host_ ? std::optional<ContextConfig>{adoptContextConfig(settings_, *host_)} : std::nullopt),
+      device_(settings_, adopt_),
       scene_(device_.context(), device_.bindless(), device_.upload()),
-      view_(device_.context(), device_.bindless(), device_.upload(), settings_, device_.swapchain().extent()),
-      renderer_(rendererEnv(device_), view_, settings_) {
+      view_(device_.context(), device_.bindless(), device_.upload(), settings_,
+            settings_.panelTest ? kPanelInitial : device_.extent()),
+      viewResources_(settings_.panelTest ? std::optional<blutmond::ViewResources>{std::in_place, view_} : std::nullopt),
+      renderer_(settings_.panelTest ? panelEnv(device_, *viewResources_) : blutmond::envFor(device_), view_,
+                settings_) {
     applyViewSettings(settings_, view_);
-    device_.registerScreenResources(&view_.ldr());
-    renderer_.registerScreenResources(view_);
+    if (settings_.panelTest) {
+        renderer_.registerScreenResources(view_);
+        const VkExtent2D extent = view_.extent();
+        panelTarget_ = createImage(device_.context(),
+                                   ImageDesc{.format = kLdrFormat,
+                                             .extent = {.width = extent.width, .height = extent.height, .depth = 1},
+                                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+        std::println("panel-test: device {}x{}, view {}x{}, target {}x{} (1:1, no scaling)", device_.extent().width,
+                     device_.extent().height, extent.width, extent.height, panelTarget_.desc.extent.width,
+                     panelTarget_.desc.extent.height);
+        if (extent.width != kPanelInitial.width || extent.height != kPanelInitial.height) {
+            std::println(stderr, "panel-test: expected a {}x{} view, got {}x{}", kPanelInitial.width,
+                         kPanelInitial.height, extent.width, extent.height);
+            panelTestFailed_ = true;
+        }
+    } else {
+        blutmond::registerView(device_, renderer_, view_);
+        if (!device_.hasSwapchain()) {
+            const VkExtent2D extent = device_.extent();
+            adoptedTarget_ = createImage(
+                device_.context(), ImageDesc{.format = kLdrFormat,
+                                             .extent = {.width = extent.width, .height = extent.height, .depth = 1},
+                                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+        }
+    }
 }
 
 App::~App() = default;
@@ -187,8 +228,8 @@ void App::applyMutationTestStep() {
         scene_.setTransform(mutationInstances_[i], glm::translate(glm::mat4{1.0F}, glm::vec3{x, 0.0F, z}));
     }
     if ((framesRendered_ % 3U) == 0U) {
-        const auto handle = scene_.spawn(mesh, std::nullopt,
-                                         glm::translate(glm::mat4{1.0F}, glm::vec3{2.0F, 0.0F, 2.0F}));
+        const auto handle =
+            scene_.spawn(mesh, std::nullopt, glm::translate(glm::mat4{1.0F}, glm::vec3{2.0F, 0.0F, 2.0F}));
         if (scene::runtime::isValidHandle(handle)) {
             mutationInstances_.push_back(handle);
         }
@@ -226,8 +267,8 @@ void App::applyAssetTestStep() {
         return;
     }
     if (framesRendered_ == 2 && !assetTestLoaded_) {
-        assetTestHandle_ = scene_.loadAsset(
-            kDefaultScenePath, glm::translate(glm::mat4{1.0F}, glm::vec3{6.0F, 0.0F, 3.0F}));
+        assetTestHandle_ =
+            scene_.loadAsset(kDefaultScenePath, glm::translate(glm::mat4{1.0F}, glm::vec3{6.0F, 0.0F, 3.0F}));
         assetTestLoaded_ = true;
         scene_.waitForAssets();
         std::println("asset-test: load requested at frame {} (handle {})", framesRendered_, assetTestHandle_.index);
@@ -250,16 +291,20 @@ void App::applyScheduledChanges() {
             std::println(stderr, "reload: scene load failed at frame {}", framesRendered_);
         }
     }
-    if (settings_.resizeAt && *settings_.resizeAt == framesRendered_ && !resized_) {
+    if (settings_.panelTest && !panelResized_ && framesRendered_ == kPanelResizeFrame) {
+        panelResized_ = true;
+        resizePanel(kPanelResized);
+    }
+    if (!settings_.panelTest && settings_.resizeAt && *settings_.resizeAt == framesRendered_ && !resized_) {
         resized_ = true;
-        const VkExtent2D current = device_.swapchain().extent();
-        const VkExtent2D next{.width=std::max(64U, current.width / 2U), .height=std::max(64U, current.height / 2U)};
+        const VkExtent2D current = device_.extent();
+        const VkExtent2D next{.width = std::max(64U, current.width / 2U), .height = std::max(64U, current.height / 2U)};
         std::println("resize: frame {} {}x{} -> {}x{}", framesRendered_, current.width, current.height, next.width,
                      next.height);
         device_.requestResize(next);
         onResize();
-        std::println("resize: swapchain {}x{}, hiz {} mips", device_.swapchain().extent().width,
-                     device_.swapchain().extent().height, view_.hiz().mipCount());
+        std::println("resize: swapchain {}x{}, hiz {} mips", device_.extent().width, device_.extent().height,
+                     view_.hiz().mipCount());
     }
     for (const ToggleSpec& toggle : settings_.toggles) {
         const auto key = std::make_pair(static_cast<uint64_t>(framesRendered_), toggle.name);
@@ -289,8 +334,8 @@ auto App::loadScene() -> bool {
         .noShadows = settings_.noShadows,
         .buildRt = view_.debugView().view == DEBUG_VIEW_TRACE_PRIMARY,
         .debugLights = settings_.debugLights,
-        .transparencyMode = device_.context().features.meshShader ? settings_.transparencyMode
-                                                                  : TransparencyMode::LegacyCutout,
+        .transparencyMode =
+            device_.context().features.meshShader ? settings_.transparencyMode : TransparencyMode::LegacyCutout,
     };
     if (!device_.context().features.meshShader && settings_.transparencyMode == TransparencyMode::Forward) {
         std::println(stderr, "transparency: forward glass needs mesh shaders; using the legacy cutout path");
@@ -306,7 +351,7 @@ auto App::loadScene() -> bool {
     } else {
         view_.resetPath();
     }
-    renderer_.configureScene(scene_, settings_, device_.swapchain().extent());
+    renderer_.configureScene(scene_, settings_, view_.extent());
     return true;
 }
 
@@ -317,7 +362,8 @@ auto App::run() -> int {
     if (!loadScene()) {
         return 1;
     }
-    const uint32_t maxFrames = settings_.frames > 0 ? settings_.frames : (settings_.headless ? 1U : 0U);
+    const uint32_t maxFrames =
+        settings_.frames > 0 ? settings_.frames : (device_.window() == nullptr ? (settings_.panelTest ? 60U : 1U) : 0U);
     uint64_t rendered = 0;
     const auto startTime = std::chrono::steady_clock::now();
     auto last = startTime;
@@ -376,8 +422,7 @@ auto App::run() -> int {
                 const std::filesystem::path path(settings_.screenshot);
                 const std::string stem = path.stem().string();
                 const std::string ext = path.extension().empty() ? ".png" : path.extension().string();
-                const std::filesystem::path seq =
-                    path.parent_path() / std::format("{}_{:04}{}", stem, rendered, ext);
+                const std::filesystem::path seq = path.parent_path() / std::format("{}_{:04}{}", stem, rendered, ext);
                 if (!saveScreenshot(view_.ldr(), seq)) {
                     return 1;
                 }
@@ -395,8 +440,8 @@ auto App::run() -> int {
                      renderer_.compileCount(), stats.applied, stats.droppedStale, stats.droppedOverLimit);
         if (const RtScene* rt = scene_.rt(); rt != nullptr) {
             const RtScene::Stats& rs = rt->stats();
-            std::println("mutation-test: tlas builds={} updates={} growths={} live={}", rs.tlasBuilds,
-                         rs.tlasUpdates, rs.tlasGrowths, rs.tlasInstances);
+            std::println("mutation-test: tlas builds={} updates={} growths={} live={}", rs.tlasBuilds, rs.tlasUpdates,
+                         rs.tlasGrowths, rs.tlasInstances);
         }
     }
     if (settings_.gpuTiming) {
@@ -412,25 +457,71 @@ auto App::run() -> int {
             return 1;
         }
     }
+    if (settings_.panelTest) {
+        const VkExtent2D extent = view_.extent();
+        const bool resized = extent.width == kPanelResized.width && extent.height == kPanelResized.height;
+        const bool settled = panelCompilesSettled_ != 0 && renderer_.compileCount() == panelCompilesSettled_;
+        if (!settled) {
+            std::println(stderr, "panel-test: the cache compiled after the new extent settled ({} -> {})",
+                         panelCompilesSettled_, renderer_.compileCount());
+            panelTestFailed_ = true;
+        }
+        std::println("panel-test: final view {}x{}, target {}x{} at {}x{}: {}", extent.width, extent.height,
+                     panelTarget_.desc.extent.width, panelTarget_.desc.extent.height, kPanelResized.width,
+                     kPanelResized.height, (resized && !panelTestFailed_) ? "PASS" : "FAIL");
+        if (!resized || panelTestFailed_) {
+            return 1;
+        }
+    }
     return 0;
 }
 
 auto App::renderFrame() -> bool {
-    const Frame frame = device_.frames().current();
+    if (settings_.panelTest) {
+        const VkExtent2D viewExtent = view_.extent();
+        if (panelTarget_.desc.extent.width != viewExtent.width ||
+            panelTarget_.desc.extent.height != viewExtent.height) {
+            std::println(stderr, "panel-test: target {}x{} does not match view {}x{} (the blit would scale)",
+                         panelTarget_.desc.extent.width, panelTarget_.desc.extent.height, viewExtent.width,
+                         viewExtent.height);
+            panelTestFailed_ = true;
+        }
+        const bool rendered =
+            renderOffscreenFrame(blutmond::imageTarget(panelTarget_.handle(), kLdrFormat, viewExtent));
+        if (panelCompileCheckPending_) {
+            panelCompileCheckPending_ = false;
+            const uint32_t compiles = renderer_.compileCount();
+            const bool once = compiles == panelCompilesBefore_ + 1;
+            std::println("panel-test: {} compile on the resize frame ({} -> {})",
+                         once ? "exactly one" : "NOT exactly one", panelCompilesBefore_, compiles);
+            panelTestFailed_ = panelTestFailed_ || !once;
+        }
+        if (framesRendered_ == kPanelResizeFrame + 4) {
+            panelCompilesSettled_ = renderer_.compileCount();
+            std::println("panel-test: new extent settled after {} compile(s); no further recompiles",
+                         panelCompilesSettled_ - panelCompilesBefore_);
+        }
+        return rendered;
+    }
+    if (!device_.hasSwapchain()) {
+        return renderAdoptedFrame();
+    }
+    const blutmond::FrameStatus status =
+        blutmond::renderSwapchainFrame(device_, renderer_, view_, framesRendered_, view_.frameDt(), smoothedFrameMs_);
+    if (status != blutmond::FrameStatus::Rendered) {
+        return false;
+    }
+    ++framesRendered_;
+    return true;
+}
+
+auto App::renderOffscreenFrame(const RenderTarget& target) -> bool {
+    const ::Frame frame = device_.frames().current();
     const VkDevice vkDevice = device_.context().device.get();
 
     chk(vkWaitForFences(vkDevice, 1, &frame.fence, VK_TRUE, UINT64_MAX));
     device_.bindless().advanceFrame(framesRendered_);
     renderer_.collectGpuTimers(device_.frames().index(), framesRendered_);
-
-    const Swapchain::Acquired acquired = device_.swapchain().acquire(frame.imageAvailable);
-    if (acquired.result == VK_ERROR_OUT_OF_DATE_KHR) {
-        device_.markSwapchainOutOfDate();
-        return false;
-    }
-    if (acquired.result == VK_SUBOPTIMAL_KHR) {
-        device_.markSwapchainOutOfDate();
-    }
 
     chk(vkResetFences(vkDevice, 1, &frame.fence));
     chk(vkResetCommandBuffer(frame.cmd, 0));
@@ -443,89 +534,62 @@ auto App::renderFrame() -> bool {
         .frameIndex = framesRendered_,
         .dt = view_.frameDt(),
         .cmd = frame.cmd,
-        .target = swapchainTarget(device_.swapchain().images()[acquired.index], device_.swapchain().format(),
-                                  device_.swapchain().extent()),
+        .target = target,
         .smoothedFrameMs = smoothedFrameMs_,
     };
     renderer_.renderView(view_, frameContext);
 
     chk(vkEndCommandBuffer(frame.cmd));
 
-    const VkSemaphoreSubmitInfo wait{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                                     .semaphore = frame.imageAvailable,
-                                     .stageMask = kAcquireWaitStage};
-    const VkSemaphoreSubmitInfo signal{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                                       .semaphore = device_.swapchain().renderFinished(acquired.index),
-                                       .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
     const VkCommandBufferSubmitInfo cmdInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
                                             .commandBuffer = frame.cmd};
     const VkSubmitInfo2 submit{
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-        .waitSemaphoreInfoCount = 1,
-        .pWaitSemaphoreInfos = &wait,
         .commandBufferInfoCount = 1,
         .pCommandBufferInfos = &cmdInfo,
-        .signalSemaphoreInfoCount = 1,
-        .pSignalSemaphoreInfos = &signal,
     };
     chk(vkQueueSubmit2(device_.context().queue, 1, &submit, frame.fence));
-
-    const VkResult presented = device_.swapchain().present(device_.context().queue, acquired.index);
-    if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
-        device_.markSwapchainOutOfDate();
-    }
 
     device_.frames().advance();
     ++framesRendered_;
     return true;
 }
 
-auto App::readLdr(const ScreenImage& ldr, std::vector<uint8_t>& rgba) -> bool {
-    if (view_.ldrState().layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) {
-        std::println(stderr, "readback: no frame has been rendered into the LDR target yet");
-        return false;
-    }
-    const VkImage image = ldr.handle();
-    const VkImageLayout layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    const VkExtent2D extent = ldr.extent();
-    const Context& ctx = device_.context();
-    chk(vkDeviceWaitIdle(ctx.device.get()));
-    const VkDeviceSize size = static_cast<VkDeviceSize>(extent.width) * extent.height * 4;
-    if (!ldrReadback_ || ldrReadback_->size != size) {
-        ldrReadback_ = createBuffer(ctx, size, 0, MemKind::Readback);
-    }
-    const Buffer& readback = *ldrReadback_;
+auto App::renderAdoptedFrame() -> bool {
+    const VkExtent2D extent = device_.extent();
+    return renderOffscreenFrame(blutmond::imageTarget(adoptedTarget_.handle(), adoptedTarget_.desc.format, extent));
+}
 
-    device_.upload().immediateSubmit([&](VkCommandBuffer cmd) {
-        const VkBufferImageCopy copy{
-            .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                 .mipLevel = 0,
-                                 .baseArrayLayer = 0,
-                                 .layerCount = 1},
-            .imageExtent = {.width = extent.width, .height = extent.height, .depth = 1},
-        };
-        vkCmdCopyImageToBuffer(cmd, image, layout, readback.handle(), 1, &copy);
-        const VkBufferMemoryBarrier2 toHost{
-            .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-            .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-            .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
-            .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .buffer = readback.handle(),
-            .offset = 0,
-            .size = VK_WHOLE_SIZE,
-        };
-        const VkDependencyInfo dep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                                   .bufferMemoryBarrierCount = 1,
-                                   .pBufferMemoryBarriers = &toHost};
-        vkCmdPipelineBarrier2(cmd, &dep);
-    });
-    invalidateBuffer(ctx, readback);
-    rgba.resize(static_cast<size_t>(size));
-    std::memcpy(rgba.data(), readback.mapped, rgba.size());
-    return true;
+void App::resizePanel(const VkExtent2D extent) {
+    const VkExtent2D before = view_.extent();
+    device_.waitIdle();
+    panelTarget_ =
+        createImage(device_.context(), ImageDesc{.format = kLdrFormat,
+                                                 .extent = {.width = extent.width, .height = extent.height, .depth = 1},
+                                                 .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+    panelCompilesBefore_ = renderer_.compileCount();
+    device_.bindless().flushRetired();  // device is idle (waited above)
+    viewResources_->resize(extent);
+    scene_.afterResize();
+    const VkExtent2D after = view_.extent();
+    std::println("panel-test: resize at frame {}: view {}x{} -> {}x{}, target {}x{}", framesRendered_, before.width,
+                 before.height, after.width, after.height, panelTarget_.desc.extent.width,
+                 panelTarget_.desc.extent.height);
+    if (after.width != extent.width || after.height != extent.height ||
+        panelTarget_.desc.extent.width != extent.width || panelTarget_.desc.extent.height != extent.height) {
+        std::println(stderr, "panel-test: resize did not reach {}x{}", extent.width, extent.height);
+        panelTestFailed_ = true;
+    }
+    panelCompileCheckPending_ = true;
+}
+
+auto App::readLdr(const ScreenImage& ldr, std::vector<uint8_t>& rgba) -> bool {
+    if (!ldrReadback_) {
+        ldrReadback_.emplace(device_.context());
+    }
+    return ldrReadback_->read(device_.upload(), ldr.handle(), view_.ldrState().layout, ldr.extent(),
+                              ldr.image().desc.format, rgba);
 }
 
 auto App::saveScreenshot(const ScreenImage& ldr, const std::filesystem::path& path) -> bool {
@@ -533,21 +597,10 @@ auto App::saveScreenshot(const ScreenImage& ldr, const std::filesystem::path& pa
     if (!readLdr(ldr, rgba)) {
         return false;
     }
-    const VkExtent2D extent = ldr.extent();
-    std::error_code ec;
-    if (path.has_parent_path()) {
-        std::filesystem::create_directories(path.parent_path(), ec);
-        if (ec) {
-            std::println(stderr, "screenshot: cannot create {}: {}", path.parent_path().string(), ec.message());
-            return false;
-        }
-    }
-    const int ok = stbi_write_png(path.string().c_str(), static_cast<int>(extent.width),
-                                  static_cast<int>(extent.height), 4, rgba.data(), static_cast<int>(extent.width * 4));
-    if (ok == 0) {
-        std::println(stderr, "screenshot: failed to write {}", path.string());
+    if (!blutmond::writePng(path, ldr.extent(), rgba)) {
         return false;
     }
+    const VkExtent2D extent = ldr.extent();
     std::println("screenshot: wrote {} ({}x{})", path.string(), extent.width, extent.height);
     return true;
 }

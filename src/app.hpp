@@ -2,16 +2,13 @@
 // Owns the frame loop; rendering lives in Renderer::renderView.
 #include <cstdint>
 
-#include "device.hpp"
-#include "renderer.hpp"
-#include "scene/scene_runtime.hpp"
-#include "settings.hpp"
-#include "view.hpp"
+#include "blutmond.hpp"
+#include "gfx/host_device.hpp"
 
 #include <array>
-#include <set>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -35,6 +32,9 @@ class App {
 
    private:
     auto renderFrame() -> bool;
+    auto renderOffscreenFrame(const RenderTarget& target) -> bool;
+    auto renderAdoptedFrame() -> bool;
+    void resizePanel(VkExtent2D extent);
     // Flicker measurement (--flicker <dir>).
     auto runFlicker() -> int;
     // False only when an explicitly requested scene cannot be loaded.
@@ -47,10 +47,15 @@ class App {
     void applyAssetTestStep();
 
     RenderSettings settings_;
+    std::optional<HostDevice> host_;
+    std::optional<ContextConfig> adopt_;
     Device device_;
     SceneRuntime scene_;
     View view_;
+    std::optional<blutmond::ViewResources> viewResources_;
     Renderer renderer_;
+    Image adoptedTarget_;  // never read back by the demo
+    Image panelTarget_;
 
     std::array<bool, 10> digitDown_{};
     std::array<bool, 2> bracketDown_{};
@@ -59,7 +64,7 @@ class App {
     bool f1Down_ = false;
     float smoothedFrameMs_ = 0.0F;
     bool haveFrameMs_ = false;
-    std::optional<Buffer> ldrReadback_;
+    std::optional<blutmond::ImageReadback> ldrReadback_;
     uint64_t framesRendered_ = 0;
     bool resized_ = false;
     std::unordered_set<uint32_t> reloadsDone_;
@@ -71,4 +76,9 @@ class App {
     std::vector<scene::runtime::InstanceHandle> mutationInstances_;
     uint32_t runtimeEpoch_ = 0;
     std::vector<scene::runtime::LightHandle> mutationLights_;
+    bool panelResized_ = false;
+    bool panelCompileCheckPending_ = false;
+    bool panelTestFailed_ = false;
+    uint32_t panelCompilesBefore_ = 0;
+    uint32_t panelCompilesSettled_ = 0;
 };

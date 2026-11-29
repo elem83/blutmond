@@ -50,7 +50,7 @@ struct FeatureSet {
 auto missingFeatures(const FeatureSet& features) -> std::vector<std::string>;
 // A FeatureSet with every required feature true and the optional ones false. Pure.
 auto allRequiredFeatures() -> FeatureSet;
-auto checkFeatures(VkPhysicalDevice phys) -> std::vector<std::string>;
+auto checkFeatures(VkPhysicalDevice phys, bool needSwapchain = true) -> std::vector<std::string>;
 
 // State shared with the validation callback; heap allocated so its address is stable across moves.
 struct DebugState {
@@ -76,6 +76,13 @@ struct Context {
 struct ContextConfig {
     bool validationStrict = false;
     bool headless = false;
+    bool needSwapchain = false;  // false: the host presents, so VK_KHR_swapchain is not required
+
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice phys = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueue queue = VK_NULL_HANDLE;
+    uint32_t queueFamily = 0;
 };
 
 auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context;

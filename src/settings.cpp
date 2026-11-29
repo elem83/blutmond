@@ -64,9 +64,8 @@ auto parseVec3(std::string_view flag, std::string_view text) -> std::expected<st
 }
 
 auto isToggleName(std::string_view name) -> bool {
-    return name == "taa" || name == "gtao" || name == "bloom" || name == "shadows" || name == "pgi" ||
-           name == "hiz" || name == "cull" || name == "exposure" || name == "debug-view" ||
-           name == "bloom-strength";
+    return name == "taa" || name == "gtao" || name == "bloom" || name == "shadows" || name == "pgi" || name == "hiz" ||
+           name == "cull" || name == "exposure" || name == "debug-view" || name == "bloom-strength";
 }
 
 }  // namespace
@@ -93,6 +92,10 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.validationStrict = true;
         } else if (arg == "--headless") {
             opts.headless = true;
+        } else if (arg == "--adopt-own-device") {
+            opts.adoptOwnDevice = true;
+        } else if (arg == "--panel-test") {
+            opts.panelTest = true;
         } else if (arg == "--deterministic") {
             opts.deterministic = true;
         } else if (arg == "--no-hiz") {
@@ -241,26 +244,24 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             }
             opts.reloadAt.push_back(frame);
         } else if (arg == "--scene" || arg == "--scene-add" || arg == "--frame" || arg == "--screenshot" ||
-                   arg == "--frames" ||
-                   arg == "--debug-view" || arg == "--max-texture-size" || arg == "--cache-dir" ||
-                   arg == "--hiz-mip" ||
-                   arg == "--cull-settings" || arg == "--lod-threshold" || arg == "--sun-elevation" ||
-                   arg == "--sun-azimuth" || arg == "--camera-pitch" || arg == "--camera-yaw" ||
-                   arg == "--camera-pos" || arg == "--exposure-comp" || arg == "--shot" || arg == "--size" ||
-                   arg == "--taa-samples" || arg == "--shadow-rays" || arg == "--shadow-filter" ||
+                   arg == "--frames" || arg == "--debug-view" || arg == "--max-texture-size" || arg == "--cache-dir" ||
+                   arg == "--hiz-mip" || arg == "--cull-settings" || arg == "--lod-threshold" ||
+                   arg == "--sun-elevation" || arg == "--sun-azimuth" || arg == "--camera-pitch" ||
+                   arg == "--camera-yaw" || arg == "--camera-pos" || arg == "--exposure-comp" || arg == "--shot" ||
+                   arg == "--size" || arg == "--taa-samples" || arg == "--shadow-rays" || arg == "--shadow-filter" ||
                    arg == "--shadow-scale" || arg == "--shadow-debug" || arg == "--sun-angle" ||
                    arg == "--taa-sharpen" || arg == "--bloom-strength" || arg == "--taa-debug" || arg == "--pgi" ||
                    arg == "--gi-debug" || arg == "--gi-probes" || arg == "--ao-quality" || arg == "--ao-radius" ||
-                   arg == "--debug-lights" || arg == "--mutate-test" || arg == "--asset-test" || arg == "--ao-falloff" || arg == "--ao-power" || arg == "--ao-thin" ||
-                   arg == "--ao-denoise" || arg == "--ao-scale" || arg == "--glass-layers" ||
-                   arg == "--glass-events" ||
-                   arg == "--flicker" || arg == "--flicker-warmup" ||
-                   arg == "--flicker-move" || arg == "--flicker-frozen" || arg == "--flicker-hold" ||
-                   arg == "--flicker-window" || arg == "--flicker-threshold" || arg == "--flicker-dark" ||
-                   arg == "--fixed-exposure" || arg == "--camera-drift" || arg == "--camera-spin" ||
-                   arg == "--tier" || arg == "--reflection-scale" || arg == "--reflection-roughness-cut" ||
-                   arg == "--reflection-rays" || arg == "--reflection-blend" || arg == "--ssr-steps" ||
-                   arg == "--transparency" || arg == "--leak-tolerance" || arg == "--screenshot-every") {
+                   arg == "--debug-lights" || arg == "--mutate-test" || arg == "--asset-test" ||
+                   arg == "--ao-falloff" || arg == "--ao-power" || arg == "--ao-thin" || arg == "--ao-denoise" ||
+                   arg == "--ao-scale" || arg == "--glass-layers" || arg == "--glass-events" || arg == "--flicker" ||
+                   arg == "--flicker-warmup" || arg == "--flicker-move" || arg == "--flicker-frozen" ||
+                   arg == "--flicker-hold" || arg == "--flicker-window" || arg == "--flicker-threshold" ||
+                   arg == "--flicker-dark" || arg == "--fixed-exposure" || arg == "--camera-drift" ||
+                   arg == "--camera-spin" || arg == "--tier" || arg == "--reflection-scale" ||
+                   arg == "--reflection-roughness-cut" || arg == "--reflection-rays" || arg == "--reflection-blend" ||
+                   arg == "--ssr-steps" || arg == "--transparency" || arg == "--leak-tolerance" ||
+                   arg == "--screenshot-every") {
             auto v = value();
             if (!v) {
                 return std::unexpected(v.error());
@@ -424,7 +425,8 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                 if (auto r = parseNumber(arg, *v, opts.reflectionBlend); !r) {
                     return std::unexpected(r.error());
                 }
-                if (!std::isfinite(opts.reflectionBlend) || opts.reflectionBlend < 0.0F || opts.reflectionBlend > 1.0F) {
+                if (!std::isfinite(opts.reflectionBlend) || opts.reflectionBlend < 0.0F ||
+                    opts.reflectionBlend > 1.0F) {
                     return std::unexpected(std::format("{}: '{}' is not in [0, 1]", arg, *v));
                 }
             } else if (arg == "--ssr-steps") {
@@ -669,6 +671,15 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
     }
     if (!opts.flickerDir.empty() && !opts.size) {
         opts.size = std::array<uint32_t, 2>{960, 540};
+    }
+    if (opts.panelTest) {
+        if (!opts.flickerDir.empty()) {
+            return std::unexpected("--panel-test: not supported with --flicker");
+        }
+        opts.headless = true;
+        if (!opts.size) {
+            opts.size = std::array<uint32_t, 2>{1920, 1080};
+        }
     }
     if (const auto shot = findShot(opts.shot)) {
         applyShot(*shot, opts.cameraPos, opts.cameraYawDeg, opts.cameraPitchDeg, opts.sunElevationDeg,

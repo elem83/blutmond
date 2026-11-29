@@ -1,14 +1,18 @@
 #include "gfx/context.hpp"
 
 #include <cstdlib>
-#include <cstring>
+
+#include "gfx/device_creation.hpp"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
 #include <format>
+#include <memory>
 #include <print>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include <volk.h>
 
 namespace {
@@ -21,9 +25,6 @@ constexpr bool kValidation = false;
 
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
-constexpr std::array<const char*, 1> kRequiredDeviceExtensions{
-    VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-};
 constexpr std::array<const char*, 3> kRayTracingExtensions{
     VK_KHR_RAY_QUERY_EXTENSION_NAME,
     VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
@@ -150,6 +151,14 @@ struct FeatureChain {
     }
 };
 
+auto requiredDeviceExtensions(bool needSwapchain) -> std::vector<const char*> {
+    std::vector<const char*> extensions;
+    if (needSwapchain) {
+        extensions.emplace_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
+    return extensions;
+}
+
 auto enumerateDeviceExtensions(VkPhysicalDevice phys) -> std::vector<std::string> {
     uint32_t count = 0;
     vkw::chk(vkEnumerateDeviceExtensionProperties(phys, nullptr, &count, nullptr));
@@ -167,22 +176,12 @@ auto hasName(const std::vector<std::string>& names, std::string_view n) -> bool 
     return std::ranges::find(names, n) != names.end();
 }
 
-struct DeviceCaps {
-    FeatureSet features;
-    std::vector<std::string> missingExtensions;
-    bool hasMeshExt = false;
-    bool hasRayQueryExt = false;
-    bool hasAccelerationStructureExt = false;
-    bool hasDeferredHostOperationsExt = false;
-    bool imageAtomicExt = false;
-    bool meshSupported = false;
-    bool rayTracingSupported = false;
-};
+}  // namespace
 
-auto queryDeviceCaps(VkPhysicalDevice phys) -> DeviceCaps {
+auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain) -> DeviceCaps {
     const auto exts = enumerateDeviceExtensions(phys);
     DeviceCaps caps;
-    for (const char* e : kRequiredDeviceExtensions) {
+    for (const char* e : requiredDeviceExtensions(needSwapchain)) {
         if (!hasName(exts, e)) {
             caps.missingExtensions.emplace_back(e);
         }
@@ -204,6 +203,55 @@ auto queryDeviceCaps(VkPhysicalDevice phys) -> DeviceCaps {
                                caps.features.descriptorBindingAccelerationStructureUpdateAfterBind;
     return caps;
 }
+
+auto createDeviceFromCaps(VkPhysicalDevice phys, uint32_t queueFamily, const DeviceCaps& caps, bool needSwapchain)
+    -> EnabledDevice {
+    std::vector<const char*> deviceExtensions = requiredDeviceExtensions(needSwapchain);
+    if (caps.meshSupported) {
+        deviceExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    }
+    if (caps.rayTracingSupported) {
+        deviceExtensions.insert(deviceExtensions.end(), kRayTracingExtensions.begin(), kRayTracingExtensions.end());
+    }
+    if (caps.imageAtomicExt) {
+        deviceExtensions.push_back(kOptionalImageAtomicExt);
+    }
+
+    FeatureChain enabled;
+    enabled.link(caps.meshSupported, caps.rayTracingSupported, caps.rayTracingSupported, caps.imageAtomicExt);
+    enabled.fromSet(caps.features);
+    FeatureSet features = caps.features;
+    if (!caps.meshSupported) {
+        features.meshShader = false;
+        features.taskShader = false;
+    }
+    if (!caps.rayTracingSupported) {
+        features.rayQuery = false;
+        features.accelerationStructure = false;
+        features.descriptorBindingAccelerationStructureUpdateAfterBind = false;
+    }
+
+    const float priority = 1.0F;
+    const VkDeviceQueueCreateInfo queueCI{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = queueFamily,
+        .queueCount = 1,
+        .pQueuePriorities = &priority,
+    };
+    const VkDeviceCreateInfo deviceCI{
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .pNext = &enabled.f2,
+        .queueCreateInfoCount = 1,
+        .pQueueCreateInfos = &queueCI,
+        .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
+        .ppEnabledExtensionNames = deviceExtensions.data(),
+    };
+    VkDevice raw = VK_NULL_HANDLE;
+    vkw::chk(vkCreateDevice(phys, &deviceCI, nullptr, &raw));
+    return EnabledDevice{.device = vkw::Device{raw}, .features = features};
+}
+
+namespace {
 
 auto hasInstanceExtension(const std::vector<VkExtensionProperties>& exts, std::string_view name) -> bool {
     return std::ranges::any_of(
@@ -227,6 +275,8 @@ auto enumerateInstanceExtensions(const char* layer) -> std::vector<VkExtensionPr
     std::exit(1);
 }
 
+}  // namespace
+
 auto findQueueFamily(VkInstance instance, VkPhysicalDevice phys, bool needPresent) -> int64_t {
     uint32_t count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(phys, &count, nullptr);
@@ -244,8 +294,6 @@ auto findQueueFamily(VkInstance instance, VkPhysicalDevice phys, bool needPresen
     }
     return -1;
 }
-
-}  // namespace
 
 auto allRequiredFeatures() -> FeatureSet {
     FeatureSet s;
@@ -300,14 +348,14 @@ auto missingFeatures(const FeatureSet& f) -> std::vector<std::string> {
     return missing;
 }
 
-auto checkFeatures(VkPhysicalDevice phys) -> std::vector<std::string> {
-    const DeviceCaps caps = queryDeviceCaps(phys);
+auto checkFeatures(VkPhysicalDevice phys, const bool needSwapchain) -> std::vector<std::string> {
+    const DeviceCaps caps = queryDeviceCaps(phys, needSwapchain);
     auto missing = missingFeatures(caps.features);
     missing.insert(missing.end(), caps.missingExtensions.begin(), caps.missingExtensions.end());
     return missing;
 }
 
-auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context {
+auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context {
     Context ctx;
     ctx.headless = windowOrNull == nullptr;
 
@@ -446,7 +494,7 @@ auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Con
     ctx.phys = chosen;
     ctx.queueFamily = static_cast<uint32_t>(chosenFamily);
 
-    const DeviceCaps caps = queryDeviceCaps(ctx.phys);
+    const DeviceCaps caps = queryDeviceCaps(ctx.phys, config.needSwapchain);
     auto missing = missingFeatures(caps.features);
     for (const auto& m : missing) {
         std::println(stderr, "missing GPU feature: {}", m);
@@ -474,51 +522,14 @@ auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Con
                      "reflections fall back to raster / SSR");
     }
     if (!caps.meshSupported) {
-        std::println(stderr, "warning: mesh shaders unavailable on this device: using the vertex-shader raster "
-                             "fallback for visibility");
+        std::println(stderr,
+                     "warning: mesh shaders unavailable on this device: using the vertex-shader raster "
+                     "fallback for visibility");
     }
 
-    std::vector<const char*> deviceExtensions(kRequiredDeviceExtensions.begin(), kRequiredDeviceExtensions.end());
-    if (caps.meshSupported) {
-        deviceExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
-    }
-    if (caps.rayTracingSupported) {
-        deviceExtensions.insert(deviceExtensions.end(), kRayTracingExtensions.begin(), kRayTracingExtensions.end());
-    }
-    if (caps.imageAtomicExt) {
-        deviceExtensions.push_back(kOptionalImageAtomicExt);
-    }
-
-    FeatureChain enabled;
-    enabled.link(caps.meshSupported, caps.rayTracingSupported, caps.rayTracingSupported, caps.imageAtomicExt);
-    enabled.fromSet(caps.features);
-    ctx.features = caps.features;
-    if (!caps.meshSupported) {
-        ctx.features.meshShader = false;
-        ctx.features.taskShader = false;
-    }
-    if (!caps.rayTracingSupported) {
-        ctx.features.rayQuery = false;
-        ctx.features.accelerationStructure = false;
-        ctx.features.descriptorBindingAccelerationStructureUpdateAfterBind = false;
-    }
-
-    const float priority = 1.0F;
-    const VkDeviceQueueCreateInfo queueCI{
-        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
-        .queueFamilyIndex = ctx.queueFamily,
-        .queueCount = 1,
-        .pQueuePriorities = &priority,
-    };
-    const VkDeviceCreateInfo deviceCI{
-        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-        .pNext = &enabled.f2,
-        .queueCreateInfoCount = 1,
-        .pQueueCreateInfos = &queueCI,
-        .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
-        .ppEnabledExtensionNames = deviceExtensions.data(),
-    };
-    ctx.device = vkw::create<vkw::Device>(ctx.phys, deviceCI, vkCreateDevice);
+    EnabledDevice created = createDeviceFromCaps(ctx.phys, ctx.queueFamily, caps, config.needSwapchain);
+    ctx.device = std::move(created.device);
+    ctx.features = created.features;
     volkLoadDevice(ctx.device.get());
     vkGetDeviceQueue(ctx.device.get(), ctx.queueFamily, 0, &ctx.queue);
 
@@ -537,4 +548,188 @@ auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Con
     ctx.vma = vkw::VmaAllocatorHandle{allocator};
 
     return ctx;
+}
+
+namespace {
+
+auto probeDescriptorIndexing(VkDevice device) -> VkResult {
+    const VkDescriptorSetLayoutBinding binding{
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_ALL,
+    };
+    constexpr VkDescriptorBindingFlags kBindingFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+                                                       VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
+                                                       VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+    const VkDescriptorSetLayoutBindingFlagsCreateInfo flagsCI{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+        .bindingCount = 1,
+        .pBindingFlags = &kBindingFlags,
+    };
+    const VkDescriptorSetLayoutCreateInfo layoutCI{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = &flagsCI,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
+        .bindingCount = 1,
+        .pBindings = &binding,
+    };
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    const VkResult result = vkCreateDescriptorSetLayout(device, &layoutCI, nullptr, &layout);
+    if (result == VK_SUCCESS) {
+        vkDestroyDescriptorSetLayout(device, layout, nullptr);
+    }
+    return result;
+}
+
+}  // namespace
+
+auto adoptContext(const ContextConfig& config) -> Context {
+    Context ctx;
+    ctx.headless = config.headless;
+    ctx.phys = config.phys;
+    ctx.queueFamily = config.queueFamily;
+    ctx.instance = vkw::Instance{config.instance, vkw::InstanceDeleter{.own = false}};
+    ctx.device = vkw::Device{config.device, vkw::DeviceDeleter{.own = false}};
+
+    vkw::chk(volkInitialize() == VK_SUCCESS);
+    if (const uint32_t apiVersion = volkGetInstanceVersion(); apiVersion < VK_API_VERSION_1_3) {
+        fatal(std::format("Vulkan 1.3 required, the adopted instance reports {}.{}", VK_API_VERSION_MAJOR(apiVersion),
+                          VK_API_VERSION_MINOR(apiVersion)));
+    }
+    volkLoadInstance(config.instance);
+
+    const auto missing = checkFeatures(config.phys, config.needSwapchain);
+    for (const auto& m : missing) {
+        std::println(stderr, "missing GPU feature or extension: {}", m);
+    }
+    if (!missing.empty()) {
+        fatal("adopt: the adopted physical device does not have every feature blutmond requires");
+    }
+
+    uint32_t familyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(config.phys, &familyCount, nullptr);
+    if (config.queueFamily >= familyCount) {
+        fatal(std::format("adopt: queue family {} does not exist on the adopted device ({} families)",
+                          config.queueFamily, familyCount));
+    }
+    std::vector<VkQueueFamilyProperties> families(familyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(config.phys, &familyCount, families.data());
+    constexpr VkQueueFlags kWanted = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
+    if ((families[config.queueFamily].queueFlags & kWanted) != kWanted) {
+        fatal(std::format("adopt: queue family {} lacks graphics + compute + transfer", config.queueFamily));
+    }
+
+    volkLoadDevice(ctx.device.get());
+    VkQueue queue = VK_NULL_HANDLE;
+    vkGetDeviceQueue(ctx.device.get(), config.queueFamily, 0, &queue);
+    if (queue == VK_NULL_HANDLE) {
+        fatal(
+            std::format("adopt: vkGetDeviceQueue returned no queue for family {} (the host may have created the "
+                        "device with queueCount 0 for it)",
+                        config.queueFamily));
+    }
+    if (config.queue != VK_NULL_HANDLE && queue != config.queue) {
+        fatal("adopt: config.queue is not the queue vkGetDeviceQueue returns for config.queueFamily");
+    }
+    ctx.queue = queue;
+
+    VmaAllocatorCreateInfo allocatorCI{
+        .flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT,
+        .physicalDevice = ctx.phys,
+        .device = ctx.device.get(),
+        .instance = ctx.instance.get(),
+        .vulkanApiVersion = VK_API_VERSION_1_3,
+    };
+    VmaVulkanFunctions vkFunctions{};
+    vkw::chk(vmaImportVulkanFunctionsFromVolk(&allocatorCI, &vkFunctions));
+    allocatorCI.pVulkanFunctions = &vkFunctions;
+    VmaAllocator allocator = VK_NULL_HANDLE;
+    vkw::chk(vmaCreateAllocator(&allocatorCI, &allocator));
+    ctx.vma = vkw::VmaAllocatorHandle{allocator};
+
+    if (const VkResult probed = probeDescriptorIndexing(ctx.device.get()); probed != VK_SUCCESS) {
+        fatal(
+            std::format("adopt: the adopted device was not created with the descriptor-indexing feature "
+                        "group (runtimeDescriptorArray, descriptorBindingPartiallyBound, "
+                        "descriptorBindingSampledImageUpdateAfterBind, "
+                        "descriptorBindingStorageImageUpdateAfterBind, "
+                        "descriptorBindingUpdateUnusedWhilePending); vkCreateDescriptorSetLayout returned "
+                        "{}. Enable allRequiredFeatures() at vkCreateDevice.",
+                        static_cast<int>(probed)));
+    }
+
+    ctx.debugState = std::make_unique<DebugState>();
+    ctx.debugState->strict = config.validationStrict;
+    if (config.validationStrict && !kValidation) {
+        std::println(stderr, "warning: --validation-strict has no effect in a build without BLUTMOND_VALIDATION");
+    }
+    if ((kValidation || config.validationStrict) && vkCreateDebugUtilsMessengerEXT != nullptr) {
+        const VkDebugUtilsMessengerCreateInfoEXT debugInfo{
+            .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+            .messageSeverity =
+                VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+            .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                           VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+            .pfnUserCallback = debugCallback,
+            .pUserData = ctx.debugState.get(),
+        };
+        ctx.messenger = vkw::create<vkw::DebugMessenger>(ctx.instance.get(), debugInfo, vkCreateDebugUtilsMessengerEXT);
+    } else if (config.validationStrict) {
+        std::println(stderr, "warning: --validation-strict: the adopted instance did not enable {}",
+                     VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    }
+
+    const DeviceCaps caps = queryDeviceCaps(ctx.phys, config.needSwapchain);
+    ctx.features = caps.features;
+    if (!caps.meshSupported) {
+        ctx.features.meshShader = false;
+        ctx.features.taskShader = false;
+    }
+    if (!caps.rayTracingSupported) {
+        ctx.features.rayQuery = false;
+        ctx.features.accelerationStructure = false;
+        ctx.features.descriptorBindingAccelerationStructureUpdateAfterBind = false;
+    }
+
+    ctx.asProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+    ctx.props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    if (caps.rayTracingSupported) {
+        ctx.props.pNext = &ctx.asProps;
+    }
+    vkGetPhysicalDeviceProperties2(ctx.phys, &ctx.props);
+    ctx.props.pNext = nullptr;
+    ctx.asProps.pNext = nullptr;
+    std::println("Adopted device: {}", &ctx.props.properties.deviceName[0]);
+
+    if (!caps.rayTracingSupported) {
+        std::println(stderr,
+                     "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
+                     "reflections fall back to raster / SSR");
+    }
+    if (!caps.meshSupported) {
+        std::println(stderr,
+                     "warning: mesh shaders unavailable on this device: using the vertex-shader raster "
+                     "fallback for visibility");
+    }
+
+    return ctx;
+}
+
+auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context {
+    const bool anyAdopted = config.instance != VK_NULL_HANDLE || config.phys != VK_NULL_HANDLE ||
+                            config.device != VK_NULL_HANDLE || config.queue != VK_NULL_HANDLE;
+    const bool allAdopted = config.instance != VK_NULL_HANDLE && config.phys != VK_NULL_HANDLE &&
+                            config.device != VK_NULL_HANDLE && config.queue != VK_NULL_HANDLE;
+    if (anyAdopted != allAdopted) {
+        fatal("createContext: the adopted instance, physical device, device and queue are all or nothing");
+    }
+    if (allAdopted) {
+        if (windowOrNull != nullptr) {
+            std::println(stderr, "adopt: the window is ignored, the host presents");
+        }
+        return adoptContext(config);
+    }
+    return createOwnedContext(config, windowOrNull);
 }

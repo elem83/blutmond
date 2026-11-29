@@ -1,5 +1,7 @@
 #include "gfx/bindless.hpp"
 
+#include <cstdlib>
+
 #include <algorithm>
 #include <array>
 #include <print>
@@ -91,6 +93,16 @@ auto clampedLimits(const Context& ctx) -> Limits {
     };
 }
 
+[[noreturn]] void failDescriptorIndexing(const char* what, const VkResult result) {
+    std::println(stderr,
+                 "bindless: {} failed (VkResult {}): the device was not created with the descriptor-indexing "
+                 "feature group (runtimeDescriptorArray, descriptorBindingPartiallyBound, "
+                 "descriptorBindingSampledImageUpdateAfterBind, descriptorBindingStorageImageUpdateAfterBind, "
+                 "descriptorBindingUpdateUnusedWhilePending). Enable allRequiredFeatures() at vkCreateDevice.",
+                 what, static_cast<int>(result));
+    std::exit(static_cast<int>(result));
+}
+
 }  // namespace
 
 Bindless::Bindless(const Context& ctx, UploadContext& upload)
@@ -137,8 +149,8 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
                                                        VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
                                                        VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
     std::vector<VkDescriptorBindingFlags> flags(bindings.size(), kBindingFlags);
-    accelerationBinding_ = ctx.features.accelerationStructure &&
-                           ctx.features.descriptorBindingAccelerationStructureUpdateAfterBind;
+    accelerationBinding_ =
+        ctx.features.accelerationStructure && ctx.features.descriptorBindingAccelerationStructureUpdateAfterBind;
     if (accelerationBinding_) {
         bindings.push_back({.binding = 3,
                             .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
@@ -158,7 +170,12 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
         .bindingCount = static_cast<uint32_t>(bindings.size()),
         .pBindings = bindings.data(),
     };
-    setLayout_ = vkw::create<vkw::DescriptorSetLayout>(device, layoutCI, vkCreateDescriptorSetLayout);
+    VkDescriptorSetLayout setLayoutRaw = VK_NULL_HANDLE;
+    if (const VkResult result = vkCreateDescriptorSetLayout(device, &layoutCI, nullptr, &setLayoutRaw);
+        result != VK_SUCCESS) {
+        failDescriptorIndexing("vkCreateDescriptorSetLayout", result);
+    }
+    setLayout_ = vkw::DescriptorSetLayout{setLayoutRaw, vkw::DescriptorSetLayoutDeleter{.device = device}};
 
     const VkPushConstantRange pushRange{.stageFlags = VK_SHADER_STAGE_ALL, .offset = 0, .size = kPushConstantBytes};
     const VkDescriptorSetLayout setLayout = setLayout_.get();
@@ -177,8 +194,8 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
         {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = storageCap_},
     }};
     if (accelerationBinding_) {
-        poolSizes.push_back({.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-                             .descriptorCount = kFramesInFlight});
+        poolSizes.push_back(
+            {.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = kFramesInFlight});
     }
     const VkDescriptorPoolCreateInfo poolCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,

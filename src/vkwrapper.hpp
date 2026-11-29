@@ -91,9 +91,11 @@ class UniqueHandle {
     Deleter deleter_{};
 };
 
+// `own` is false for handles a host handed to blutmond, ie, the deleter then does nothing.
 struct InstanceDeleter {
+    bool own = true;
     auto operator()(VkInstance instance) const noexcept -> void {
-        if (instance != VK_NULL_HANDLE) {
+        if (own && instance != VK_NULL_HANDLE) {
             vkDestroyInstance(instance, nullptr);
         }
     }
@@ -101,16 +103,18 @@ struct InstanceDeleter {
 
 struct DebugMessengerDeleter {
     VkInstance instance{VK_NULL_HANDLE};
+    bool own = true;
     auto operator()(VkDebugUtilsMessengerEXT messenger) const noexcept -> void {
-        if (messenger != VK_NULL_HANDLE && instance != VK_NULL_HANDLE) {
+        if (own && messenger != VK_NULL_HANDLE && instance != VK_NULL_HANDLE) {
             vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
         }
     }
 };
 
 struct DeviceDeleter {
+    bool own = true;
     auto operator()(VkDevice device) const noexcept -> void {
-        if (device != VK_NULL_HANDLE) {
+        if (own && device != VK_NULL_HANDLE) {
             vkDestroyDevice(device, nullptr);
         }
     }

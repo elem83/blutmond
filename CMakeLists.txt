@@ -194,19 +194,27 @@ target_include_directories(blutmond_scene SYSTEM PUBLIC
 target_link_libraries(blutmond_scene PUBLIC
     blutmond_renderer meshoptimizer fastgltf blutmond_scene_cpu)
 
-# app: window / device orchestration, views, the renderer driver and the CLI.
-add_executable(blutmond
-    src/main.cpp
-    src/app.cpp
-    src/app_flicker.cpp
+add_library(blutmond_lib STATIC
+    src/blutmond.cpp
     src/device.cpp
     src/renderer.cpp
     src/settings.cpp
     src/ui/theme.cpp
     src/view.cpp)
-blutmond_pch(blutmond)
+blutmond_warnings(blutmond_lib)
+blutmond_pch(blutmond_lib)
+target_include_directories(blutmond_lib SYSTEM PRIVATE ${stb_SOURCE_DIR})
+target_link_libraries(blutmond_lib PUBLIC blutmond_scene blutmond_frames imgui)
+
+# app: the CLI, the frame loop and the diagnostics of the standalone binary.
+add_executable(blutmond
+    src/main.cpp
+    src/app.cpp
+    src/app_flicker.cpp
+    src/host_device.cpp)
+blutmond_warnings(blutmond)
 target_include_directories(blutmond SYSTEM PRIVATE ${stb_SOURCE_DIR})
-target_link_libraries(blutmond PRIVATE blutmond_scene blutmond_frames imgui)
+target_link_libraries(blutmond PRIVATE blutmond_lib)
 
 file(GLOB BLUTMOND_SHADER_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/*.slang)
 file(GLOB_RECURSE BLUTMOND_SHADER_INCLUDES CONFIGURE_DEPENDS

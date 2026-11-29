@@ -9,8 +9,8 @@
 #include <string_view>
 #include <volk.h>
 
-// Directory the compiled shaders (<name>.spv) are loaded from: `shaders/` next to the executable.
 auto shaderDir() -> std::filesystem::path;
+void setShaderDir(std::filesystem::path dir);
 
 auto loadShader(const Context& ctx, std::string_view name) -> vkw::ShaderModule;
 
@@ -25,8 +25,8 @@ struct BlendDesc {
     VkBlendFactor dstAlpha = VK_BLEND_FACTOR_ZERO;
     VkBlendOp colorOp = VK_BLEND_OP_ADD;
     VkBlendOp alphaOp = VK_BLEND_OP_ADD;
-    VkColorComponentFlags writeMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkColorComponentFlags writeMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
 };
 
 struct ColorAttachmentDesc {
@@ -51,5 +51,5 @@ auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, VkSh
                               const char* vertEntry, const char* fragEntry, VkFormat colorFormat) -> vkw::Pipeline;
 
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* vertEntry,
-                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat,
-                          bool depthWrite = true) -> vkw::Pipeline;
+                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat, bool depthWrite = true)
+    -> vkw::Pipeline;
