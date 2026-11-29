@@ -124,17 +124,18 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         ldr.handle(), passes::rgTextureDesc(ldr.image().desc),
         {.view = ldr.view(), .storageSlot = view.tonemap().ldrStorageSlot()}, view.ldrState(), "tail.ldr");
     state.ldrImage = ldr.handle();
-    state.swap = builder.importTexture(
-        builder.runtime().tooling.swapImage,
-        {.size = rg::SizeSpec::absolute(extent.width, extent.height),
-         .format = builder.runtime().tooling.swapFormat,
+    state.target = builder.importTexture(
+        builder.runtime().tooling.targetImage,
+        {.size = rg::SizeSpec::absolute(builder.runtime().tooling.targetExtent.width,
+                                        builder.runtime().tooling.targetExtent.height),
+         .format = builder.runtime().tooling.targetFormat,
          .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT},
         {.view = VK_NULL_HANDLE},
         {.stage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
          .access = 0,
          .layout = VK_IMAGE_LAYOUT_UNDEFINED,
          .written = true},
-        "tail.swapchain");
+        "tail.target");
 
     auto& runtime = builder.runtime();
     runtime.scene.globals = globals;

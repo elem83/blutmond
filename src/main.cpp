@@ -35,7 +35,10 @@ auto runDryRun(const RenderSettings& settings) -> int {
     rg::RenderGraph graph;
     frame::FrameRuntime runtime;
     runtime.frameIndex = 0;
-    runtime.tooling.swapFormat = VK_FORMAT_B8G8R8A8_SRGB;
+    runtime.tooling.targetFormat = VK_FORMAT_B8G8R8A8_SRGB;
+    runtime.tooling.targetExtent = extent;
+    runtime.tooling.targetPresent = true;
+    runtime.tooling.targetFinalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     frame::FrameBlackboard blackboard;
     blackboard.setFallbacks(&view.fallbacks());
     frame::GraphBuilder graphBuilder(graph, blackboard, runtime, extent);

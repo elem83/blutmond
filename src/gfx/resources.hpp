@@ -100,6 +100,7 @@ class ScreenImage final : public ScreenResources {
 // Postcondition: all mips/layers in SHADER_READ_ONLY_OPTIMAL.
 void generateMips(VkCommandBuffer cmd, const Image& image);
 
+
 class UploadContext {
    public:
     struct Region {

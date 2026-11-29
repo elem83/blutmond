@@ -5,44 +5,63 @@
 #include "frame/frame.hpp"
 #include "gfx/graph.hpp"
 #include "gfx/graph_exec.hpp"
+#include "gfx/render_target.hpp"
 #include "gfx/resources.hpp"
-#include "render/exposure.hpp"
 #include "render/globals.hpp"
 #include "scene/scene_runtime.hpp"
 #include "settings.hpp"
 
 #include <array>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 #include <volk.h>
 
-class Device;
+class Bindless;
+struct Context;
+class UploadContext;
 class View;
+struct GLFWwindow;
+
+struct RendererEnv {
+    const Context* context = nullptr;
+    Bindless* bindless = nullptr;
+    UploadContext* upload = nullptr;
+    GLFWwindow* window = nullptr;
+    uint32_t swapchainImages = 2;
+    void (*registerScreen)(void* user, ScreenResources* resources) = nullptr;
+    void* user = nullptr;
+};
 
 // Per-frame inputs; the App owns acquire / submit / present.
 struct FrameContext {
     uint32_t slot = 0;
     uint64_t frameIndex = 0;
     float dt = 1.0F / 60.0F;
-    VkExtent2D extent{};
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    VkImage swapImage = VK_NULL_HANDLE;
+    // where this frame is drawn: a swapchain image, or any image the host owns and keeps.
+    RenderTarget target;
     float smoothedFrameMs = 0.0F;
+
+    [[nodiscard]] auto extent() const -> VkExtent2D {
+        return target.extent;
+    }
 };
 
 class Renderer {
    public:
-    Renderer(Device& device, View& view, const RenderSettings& settings);
+    Renderer(const RendererEnv& env, View& view, const RenderSettings& settings);
     ~Renderer();
     Renderer(const Renderer&) = delete;
     auto operator=(const Renderer&) -> Renderer& = delete;
     Renderer(Renderer&&) = delete;
     auto operator=(Renderer&&) -> Renderer& = delete;
 
-    void registerScreenResources();  // after the App registered the View's LDR target
-    void configureScene(SceneRuntime& scene, const RenderSettings& settings);
+    void registerScreenResources(View& view);
+    // must match the View it configures.
+    void configureScene(SceneRuntime& scene, const RenderSettings& settings, VkExtent2D extent);
+
+    // one view per frame for now.
     void renderView(View& view, const FrameContext& frame);
     void collectGpuTimers(uint32_t slot, uint64_t frameIndex);
     void printGpuTimers() const;
@@ -60,8 +79,8 @@ class Renderer {
     void setOverlayVisible(bool visible) {
         overlayVisible_ = visible;
     }
-    auto frameId() const -> const std::string& {
-        return activeFrameId_;
+    auto frameId() -> const std::string& {
+        return viewState().activeFrameId;
     }
     auto overlayVisible() const -> bool {
         return overlayVisible_;
@@ -72,26 +91,39 @@ class Renderer {
     void initOverlay();
     void updateOverlay(float smoothedFrameMs);
 
-    Device* device_ = nullptr;
-    View* view_ = nullptr;
+    const Context* ctx_ = nullptr;
+    UploadContext* upload_ = nullptr;
+    GLFWwindow* window_ = nullptr;
+    uint32_t swapchainImages_ = 2;
+    void (*registerScreen_)(void* user, ScreenResources* resources) = nullptr;
+    void* screenUser_ = nullptr;
+    View* view_ = nullptr;  // primary view: diagnostics (timings, exposure, overlay)
     SceneRuntime* scene_ = nullptr;
     const RenderSettings* settings_ = nullptr;
     rg::GraphExecutor rgExecutor_;
     rg::RenderGraph rgGraph_;
-    std::string activeFrameId_;
-    frame::FrameBuilder frameBuilder_ = nullptr;
-    frame::FrameGraphCache cache_;
-    frame::FrameKey activeKey_;
-    std::shared_ptr<const rg::CompiledGraph> activeGraph_;
-    std::array<std::shared_ptr<const rg::CompiledGraph>, kFramesInFlight> slotGraphs_{};
-    std::array<bool, kFramesInFlight> slotBusy_{};
-    uint32_t framesInFlight_ = 0;
-    RenderSettings lastSettings_{};
-    VkExtent2D lastExtent_{};
-    bool haveLastSettings_ = false;
-    uint64_t lastViewFrameIndex_ = UINT64_MAX;
+    frame::FrameGraphCache cache_;  // shared; keys carry the view id
 
-    // Byte/lifetime report of the last compiled frame, printed with the GPU timings.
+    struct ViewState {
+        std::string activeFrameId;
+        frame::FrameBuilder builder = nullptr;
+        frame::FrameKey activeKey{};
+        std::shared_ptr<const rg::CompiledGraph> activeGraph;
+        std::array<std::shared_ptr<const rg::CompiledGraph>, kFramesInFlight> slotGraphs{};
+        std::array<bool, kFramesInFlight> slotBusy{};
+        uint32_t framesInFlight = 0;
+        RenderSettings lastSettings{};
+        VkExtent2D lastExtent{};
+        bool haveLastSettings = false;
+        uint64_t lastFrameIndex = UINT64_MAX;
+    };
+    auto viewState(const View* primary = nullptr) -> ViewState&;
+    void resetViewState(ViewState& state);
+    std::vector<std::pair<uint32_t, ViewState>> viewStates_;  // keyed by View::id()
+    VkExtent2D lastExtent_{};                                 // last rendered extent, for the timing report
+    uint64_t lastFrameIndex_ = UINT64_MAX;                    // guards one view per frame
+    uint32_t lastViewId_ = 0;
+
     struct GraphReport {
         uint64_t transientSummed = 0;
         uint64_t transientPeak = 0;

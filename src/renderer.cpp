@@ -4,12 +4,12 @@
 #include <cmath>
 #include <cstring>
 
-#include "device.hpp"
 #include "frame/cache.hpp"
 #include "frame/introspection.hpp"
 #include "frame/registry.hpp"
 #include "frame/settings_kinds.hpp"
 #include "frame/view_keys.hpp"
+#include "gfx/context.hpp"
 #include "render/overlay_math.hpp"
 #include "scene/scene_runtime.hpp"
 #include "settings.hpp"
@@ -62,18 +62,16 @@ auto rgTextureDesc(const ImageDesc& desc) -> rg::TextureDesc {
 
 }  // namespace
 
-Renderer::Renderer(Device& device, View& view, const RenderSettings& settings)
-    : device_(&device),
+Renderer::Renderer(const RendererEnv& env, View& view, const RenderSettings& settings)
+    : ctx_(env.context),
+      upload_(env.upload),
+      window_(env.window),
+      swapchainImages_(env.swapchainImages),
+      registerScreen_(env.registerScreen),
+      screenUser_(env.user),
       view_(&view),
       settings_(&settings),
-      rgExecutor_(device.context(), device.bindless()),
-      activeFrameId_(frame::resolveFrameId(settings.frameId, settings.scene).value_or(std::string{})),
-      frameBuilder_(frame::findFrame(activeFrameId_)) {
-    if (frameBuilder_ == nullptr) {
-        const auto resolved = frame::resolveFrameId(settings.frameId, settings.scene);
-        std::println(stderr, "{}", resolved.has_value() ? "frame builder registration failed" : resolved.error());
-        std::exit(1);
-    }
+      rgExecutor_(*env.context, *env.bindless) {
     // Opt-in (--rg-alias): must be set before the first execute().
     rgExecutor_.setAliasingEnabled(settings.rgAlias);
     if (settings.sunElevationDeg) {
@@ -96,10 +94,10 @@ Renderer::Renderer(Device& device, View& view, const RenderSettings& settings)
     view_->sun().shadingFlags |= settings.aoOnly ? SHADE_FLAG_AO_ONLY : 0U;
     view_->sun().shadingFlags |= settings.flatAlbedo ? SHADE_FLAG_FLAT_ALBEDO : 0U;
     view_->sun().shadingFlags |= settings.transparentShadows ? SHADE_FLAG_TRANSPARENT_SHADOWS : 0U;
-    if (settings.gpuTiming || device.window() != nullptr) {
+    if (settings.gpuTiming || window_ != nullptr) {
         createGpuTimers();
     }
-    if (device.window() != nullptr) {
+    if (window_ != nullptr) {
         initOverlay();
     }
 }
@@ -109,12 +107,12 @@ auto Renderer::sun() -> SunSettings& {
 }
 
 Renderer::~Renderer() {
-    if (device_ == nullptr || !device_->context().device) {
+    if (ctx_ == nullptr || !ctx_->device) {
         return;
     }
-    device_->waitIdle();
+    chk(vkDeviceWaitIdle(ctx_->device.get()));
     if (timestampPool_ != VK_NULL_HANDLE) {
-        vkDestroyQueryPool(device_->context().device.get(), timestampPool_, nullptr);
+        vkDestroyQueryPool(ctx_->device.get(), timestampPool_, nullptr);
     }
     if (imguiInited_) {
         ImGui_ImplVulkan_Shutdown();
@@ -124,19 +122,23 @@ Renderer::~Renderer() {
     }
 }
 
-void Renderer::registerScreenResources() {
-    device_->registerScreenResources(&view_->visbuffer());
-    device_->registerScreenResources(&view_->hiz());
-    device_->registerScreenResources(&view_->gbuffer());
-    device_->registerScreenResources(&view_->shading());
-    device_->registerScreenResources(&view_->taa());
-    device_->registerScreenResources(&view_->bloom());
-    device_->registerScreenResources(&view_->tonemap());  // after the view's ldr (registered by App first)
-    if (view_->gtao() != nullptr) {
-        device_->registerScreenResources(view_->gtao());
+void Renderer::registerScreenResources(View& view) {
+    if (registerScreen_ == nullptr) {
+        return;
     }
-    if (view_->reflection() != nullptr) {
-        device_->registerScreenResources(view_->reflection());
+    const auto registerResource = [&](ScreenResources* r) { registerScreen_(screenUser_, r); };
+    registerResource(&view.visbuffer());
+    registerResource(&view.hiz());
+    registerResource(&view.gbuffer());
+    registerResource(&view.shading());
+    registerResource(&view.taa());
+    registerResource(&view.bloom());
+    registerResource(&view.tonemap());  // after the view's ldr (registered by the host first)
+    if (view.gtao() != nullptr) {
+        registerResource(view.gtao());
+    }
+    if (view.reflection() != nullptr) {
+        registerResource(view.reflection());
     }
 }
 
@@ -144,30 +146,75 @@ auto Renderer::hizMipCount() const -> uint32_t {
     return view_->hiz().mipCount();
 }
 
-void Renderer::configureScene(SceneRuntime& scene, const RenderSettings& settings) {
-    scene_ = &scene;
-    cache_.clear();
-    activeGraph_.reset();
-    for (auto& graph : slotGraphs_) {
+auto Renderer::viewState(const View* primary) -> ViewState& {
+    const View& view = primary != nullptr ? *primary : *view_;
+    for (auto& [id, state] : viewStates_) {
+        if (id == view.id()) {
+            return state;
+        }
+    }
+    ViewState state;
+    const auto resolved = frame::resolveFrameId(settings_->frameId, settings_->scene);
+    if (!resolved) {
+        std::println(stderr, "{}", resolved.error());
+        std::exit(1);
+    }
+    state.activeFrameId = *resolved;
+    state.builder = frame::findFrame(state.activeFrameId);
+    if (state.builder == nullptr) {
+        std::println(stderr, "frame builder registration failed: '{}'", state.activeFrameId);
+        std::exit(1);
+    }
+    viewStates_.emplace_back(view.id(), std::move(state));
+    return viewStates_.back().second;
+}
+
+void Renderer::resetViewState(ViewState& state) {
+    state.activeGraph.reset();
+    for (auto& graph : state.slotGraphs) {
         graph.reset();
     }
-    slotBusy_.fill(false);
-    framesInFlight_ = 0;
-    activeKey_ = {};
+    state.slotBusy.fill(false);
+    state.framesInFlight = 0;
+    state.activeKey = {};
+    state.lastExtent = {};
+    state.haveLastSettings = false;
+}
+
+void Renderer::configureScene(SceneRuntime& scene, const RenderSettings& settings, const VkExtent2D extent) {
+    scene_ = &scene;
+    cache_.clear();
+    // every view recompiles against the new scene; keep the states, drop their graphs.
+    for (auto& [id, state] : viewStates_) {
+        (void)id;
+        resetViewState(state);
+    }
     lastExtent_ = {};
-    haveLastSettings_ = false;
-    scene.configureFrame(settings, device_->swapchain().extent(),
-                         [this](ScreenResources* r) { device_->registerScreenResources(r); });
+    scene.configureFrame(settings, extent, [this](ScreenResources* r) {
+        if (registerScreen_ != nullptr) {
+            registerScreen_(screenUser_, r);
+        }
+    });
 }
 
 void Renderer::renderView(View& view, const FrameContext& frame) {
-    assert(frame.frameIndex != lastViewFrameIndex_ && "renderView: more than one view per frame is not supported");
-    lastViewFrameIndex_ = frame.frameIndex;
+    assert(frame.target.valid() && "renderView: the frame's render target is empty");
+    ViewState& vs = viewState(&view);
+    assert(frame.frameIndex != vs.lastFrameIndex && "renderView: a view is rendered at most once per frame");
+    assert(frame.frameIndex != lastFrameIndex_ ||
+           view.id() == lastViewId_ &&
+               "renderView: one view per frame (the scene's per-frame instance / probe rings are not per view)");
+    vs.lastFrameIndex = frame.frameIndex;
+    lastFrameIndex_ = frame.frameIndex;
+    lastViewId_ = view.id();
     const RenderSettings& settings = *settings_;
+    const std::string& activeFrameId = vs.activeFrameId;
+    const frame::FrameBuilder frameBuilder = vs.builder;
 
     updateOverlay(frame.smoothedFrameMs);
     const VkCommandBuffer cmd = frame.cmd;
-    const VkExtent2D extent = frame.extent;
+    const RenderTarget& target = frame.target;
+    const VkExtent2D extent = view.extent();
     const uint32_t timerBase = frame.slot * kTimestampsPerFrame;
     if (timestampPool_ != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(cmd, timestampPool_, timerBase, kTimestampsPerFrame);
@@ -188,25 +235,27 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
         scene_->beginFrame(frame.slot, frame.frameIndex);
         if (scene_->takeSceneResourceChange()) {
             cache_.clear();
-            activeGraph_.reset();
-            for (auto& graph : slotGraphs_) {
-                graph.reset();
+            for (auto& [id, state] : viewStates_) {
+                (void)id;
+                resetViewState(state);
             }
-            slotBusy_.fill(false);
-            framesInFlight_ = 0;
-            activeKey_ = {};
         }
     }
     runtime.tooling.timestampPool = timestampPool_;
     runtime.tooling.timestampBase = timerBase;
     runtime.tooling.cmd = cmd;
     runtime.tooling.overlayRecord = (imguiInited_ && overlayVisible_) ? &recordOverlayDraw : nullptr;
-    runtime.tooling.swapImage = frame.swapImage;
-    runtime.tooling.swapFormat = device_->swapchain().format();
+    runtime.tooling.targetImage = target.image;
+    runtime.tooling.targetFormat = target.format;
+    runtime.tooling.targetExtent = target.extent;
+    runtime.tooling.targetFinalLayout = target.finalLayout;
+    runtime.tooling.targetFinalStage = target.finalStage;
+    runtime.tooling.targetFinalAccess = target.finalAccess;
+    runtime.tooling.targetPresent = target.present;
     frame::FrameBlackboard blackboard;
     blackboard.setFallbacks(&view.fallbacks());
     frame::GraphBuilder builder(rgGraph_, blackboard, runtime, extent);
-    frameBuilder_(builder, view, *scene_, settings);
+    frameBuilder(builder, view, *scene_, settings);
 
     uint64_t historyKey = 0;
     constexpr uint64_t kDepthClearBit = 1ULL << 0U;
@@ -227,29 +276,36 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     if (scene_ != nullptr && scene_->lights().count() > 0) {
         historyKey |= kLiveLightsBit;
     }
-    uint64_t keyHash = frame::structuralHash(activeFrameId_, scene_->caps(), settings) ^
-                       (historyKey * 0x9e3779b97f4a7c15ULL) ^
-                       (static_cast<uint64_t>(frame.slot % kFramesInFlight) * 0xd6e8feb86659fd93ULL);
-    const frame::FrameKey key{activeFrameId_, keyHash, extent.width, extent.height};
-    const bool extentChanged = extent.width != lastExtent_.width || extent.height != lastExtent_.height;
+    const uint64_t targetKey = (static_cast<uint64_t>(target.format) << 32U) |
+                               (static_cast<uint64_t>(target.finalLayout) << 1U) | (target.present ? 1U : 0U);
+    uint64_t keyHash =
+        frame::structuralHash(activeFrameId, scene_->caps(), settings) ^ (historyKey * 0x9e3779b97f4a7c15ULL) ^
+        (static_cast<uint64_t>(frame.slot % kFramesInFlight) * 0xd6e8feb86659fd93ULL) ^
+        (targetKey * 0xbf58476d1ce4e5b9ULL) ^
+        ((static_cast<uint64_t>(target.extent.width) << 32U | target.extent.height) * 0x94d049bb133111ebULL) ^
+        (static_cast<uint64_t>(view.id()) * 0x2545f4914f6cdd1dULL);
+    const frame::FrameKey key{
+        .builderId = activeFrameId, .structuralHash = keyHash, .width = extent.width, .height = extent.height};
+    const bool extentChanged = extent.width != vs.lastExtent.width || extent.height != vs.lastExtent.height;
+    vs.lastExtent = extent;
     lastExtent_ = extent;
     bool forceCompile = extentChanged;
-    if (!haveLastSettings_) {
-        haveLastSettings_ = true;
+    if (!vs.haveLastSettings) {
+        vs.haveLastSettings = true;
     } else {
-        const frame::SettingsDiff diff = frame::diffSettings(lastSettings_, settings);
+        const frame::SettingsDiff diff = frame::diffSettings(vs.lastSettings, settings);
         if (diff.size) {
             cache_.eraseSize(key);
             forceCompile = true;
         }
     }
-    lastSettings_ = settings;
+    vs.lastSettings = settings;
 
-    std::shared_ptr<const rg::CompiledGraph> compiled = activeGraph_;
+    std::shared_ptr<const rg::CompiledGraph> compiled = vs.activeGraph;
     if (forceCompile) {
         compiled = nullptr;
     }
-    if (key != activeKey_ || forceCompile || compiled == nullptr) {
+    if (key != vs.activeKey || forceCompile || compiled == nullptr) {
         if (!forceCompile) {
             compiled = cache_.get(key);
         }
@@ -259,24 +315,24 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
                 std::println(stderr, "render graph compile failed: {}", fresh.error());
                 std::exit(1);
             }
-            std::println("graph cache: compile {} at frame {} (entry {})", activeFrameId_, frame.frameIndex,
-                         cache_.compileCount() + 1);
+            std::println("graph cache: compile {} at frame {} view {} (entry {})", activeFrameId, frame.frameIndex,
+                         view.id(), cache_.compileCount() + 1);
             compiled = cache_.put(key, std::make_shared<const rg::CompiledGraph>(std::move(*fresh)));
         }
-        activeGraph_ = compiled;
-        activeKey_ = key;
+        vs.activeGraph = compiled;
+        vs.activeKey = key;
     }
     if (settings.frameDump && !frameDumped_) {
         frameDumped_ = true;
         if (settings.frameDumpPath.empty()) {
-            frame::writeFrameDescription(*compiled, key, activeFrameId_, std::cout, &view_->resources(),
+            frame::writeFrameDescription(*compiled, key, activeFrameId, std::cout, &view_->resources(),
                                          scene_ != nullptr ? &scene_->resources() : nullptr);
         } else {
             std::ofstream out(settings.frameDumpPath);
             if (!out) {
                 std::println(stderr, "frame dump: cannot write '{}'", settings.frameDumpPath);
             } else {
-                frame::writeFrameDescription(*compiled, key, activeFrameId_, out, &view_->resources(),
+                frame::writeFrameDescription(*compiled, key, activeFrameId, out, &view_->resources(),
                                              scene_ != nullptr ? &scene_->resources() : nullptr);
             }
         }
@@ -316,13 +372,13 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     }
 
     const frame::FrameOutputs& outputs = builder.outputs();
-    slotGraphs_[frame.slot % kFramesInFlight] = compiled;
-    const rg::ExecuteResult result =
-        rgExecutor_.execute(*slotGraphs_[frame.slot % kFramesInFlight], cmd, frame.slot, frame.frameIndex,
-                            builder.imports(), &runtime, &runtime.tooling);
-    if (!slotBusy_[frame.slot % kFramesInFlight]) {
-        slotBusy_[frame.slot % kFramesInFlight] = true;
-        ++framesInFlight_;
+    const uint32_t slot = frame.slot % kFramesInFlight;
+    vs.slotGraphs[slot] = compiled;
+    const rg::ExecuteResult result = rgExecutor_.execute(*vs.slotGraphs[slot], cmd, frame.slot, frame.frameIndex,
+                                                         builder.imports(), &runtime, &runtime.tooling, view.id());
+    if (!vs.slotBusy[slot]) {
+        vs.slotBusy[slot] = true;
+        ++vs.framesInFlight;
     }
 
     view.resources().commit(result.finalStates);
@@ -346,30 +402,32 @@ void Renderer::createGpuTimers() {
     const VkQueryPoolCreateInfo ci{.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
                                    .queryType = VK_QUERY_TYPE_TIMESTAMP,
                                    .queryCount = kTimestampsPerFrame * kFramesInFlight};
-    chk(vkCreateQueryPool(device_->context().device.get(), &ci, nullptr, &timestampPool_));
+    chk(vkCreateQueryPool(ctx_->device.get(), &ci, nullptr, &timestampPool_));
 }
 
 void Renderer::collectGpuTimers(const uint32_t slot, const uint64_t frameIndex) {
     // App calls this after waiting the slot's fence.
-    if (slotBusy_[slot % kFramesInFlight]) {
-        slotBusy_[slot % kFramesInFlight] = false;
-        framesInFlight_ = framesInFlight_ > 0 ? framesInFlight_ - 1 : 0;
+    for (auto& [id, state] : viewStates_) {
+        (void)id;
+        if (state.slotBusy[slot % kFramesInFlight]) {
+            state.slotBusy[slot % kFramesInFlight] = false;
+            state.framesInFlight = state.framesInFlight > 0 ? state.framesInFlight - 1 : 0;
+        }
     }
     if (!timestampsPending_[slot]) {
         return;
     }
     timestampsPending_[slot] = false;
     std::array<uint64_t, kTimestampsPerFrame> t{};
-    if (vkGetQueryPoolResults(device_->context().device.get(), timestampPool_, slot * kTimestampsPerFrame,
-                              kTimestampsPerFrame, sizeof(t), t.data(), sizeof(uint64_t),
-                              VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+    if (vkGetQueryPoolResults(ctx_->device.get(), timestampPool_, slot * kTimestampsPerFrame, kTimestampsPerFrame,
+                              sizeof(t), t.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
         return;
     }
     constexpr uint64_t kWarmupFrames = 10;
     if (frameIndex < kWarmupFrames) {
         return;
     }
-    const double msPerTick = static_cast<double>(device_->context().props.properties.limits.timestampPeriod) * 1e-6;
+    const double msPerTick = static_cast<double>(ctx_->props.properties.limits.timestampPeriod) * 1e-6;
     gpuFrameMs_ += static_cast<double>(t[3] - t[0]) * msPerTick;
     gpuShadeMs_ += static_cast<double>(t[2] - t[1]) * msPerTick;
     gpuPgiMs_ += static_cast<double>(t[5] - t[4]) * msPerTick;
@@ -395,7 +453,7 @@ void Renderer::printGpuTimers() const {
     }
     const RenderSettings& settings = *settings_;
     const double n = static_cast<double>(gpuSamples_);
-    const VkExtent2D extent = device_->swapchain().extent();
+    const VkExtent2D extent = lastExtent_;
     std::println(
         "gpu-timing: {} frames, whole frame {:.3f} ms, shade_opaque {:.3f} ms, pgi (trace + update) {:.3f} ms, taa "
         "resolve {:.3f} ms, reflection {:.3f} ms (average, {}x{})",
@@ -488,12 +546,12 @@ auto Renderer::readExposureState(const uint64_t frameIndex) -> AutoExposureState
     if (frameIndex == 0) {
         return state;
     }
-    const Context& ctx = device_->context();
+    const Context& ctx = *ctx_;
     const Buffer readback = createBuffer(ctx, sizeof(AutoExposureState), 0, MemKind::Readback);
     const VkBuffer source =
         view_->resources().temporalBuffer(frame::view_keys::kExposureState, frame::TemporalRole::Read);
     chk(vkDeviceWaitIdle(ctx.device.get()));
-    device_->upload().immediateSubmit([&](VkCommandBuffer cmd) {
+    upload_->immediateSubmit([&](VkCommandBuffer cmd) {
         const VkBufferCopy copy{.size = sizeof(AutoExposureState)};
         vkCmdCopyBuffer(cmd, source, readback.handle(), 1, &copy);
         const VkMemoryBarrier2 toHost{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
@@ -523,14 +581,14 @@ void Renderer::printExposure(const uint64_t frameIndex) {
 }
 
 void Renderer::initOverlay() {
-    const Context& ctx = device_->context();
+    const Context& ctx = *ctx_;
     ImGui::CreateContext();
     imguiInited_ = true;
     ImGui::GetIO().IniFilename = nullptr;
     {
         float scaleX = 1.0F;
         float scaleY = 1.0F;
-        glfwGetWindowContentScale(device_->window(), &scaleX, &scaleY);
+        glfwGetWindowContentScale(window_, &scaleX, &scaleY);
         ui::Theme theme;
         theme.scale = std::max(scaleX, 1.0F);
         ui::applyTheme(theme);
@@ -542,7 +600,7 @@ void Renderer::initOverlay() {
         std::println(stderr, "imgui: could not load the Vulkan functions");
         std::exit(1);
     }
-    if (ImGui_ImplGlfw_InitForVulkan(device_->window(), true) == false) {
+    if (ImGui_ImplGlfw_InitForVulkan(window_, true) == false) {
         std::println(stderr, "imgui: GLFW backend initialization failed");
         std::exit(1);
     }
@@ -557,7 +615,7 @@ void Renderer::initOverlay() {
     init.QueueFamily = ctx.queueFamily;
     init.Queue = ctx.queue;
     init.DescriptorPoolSize = 16;
-    init.MinImageCount = static_cast<uint32_t>(std::max<size_t>(2U, device_->swapchain().images().size()));
+    init.MinImageCount = static_cast<uint32_t>(std::max<size_t>(2U, swapchainImages_));
     init.ImageCount = init.MinImageCount;
     init.UseDynamicRendering = true;
     init.PipelineInfoMain.PipelineRenderingCreateInfo = rendering;
@@ -583,7 +641,8 @@ void Renderer::updateOverlay(const float smoothedFrameMs) {
         const RenderSettings& settings = *settings_;
         ImGui::TextColored(ImColor(ui::accent()), "blutmond");
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", activeFrameId_.c_str());
+        const ViewState& primary = viewState();
+        ImGui::TextDisabled("%s", primary.activeFrameId.c_str());
         ImGui::SeparatorText("timing");
 
         ImFont* mono = ui::monoFont();
@@ -617,9 +676,9 @@ void Renderer::updateOverlay(const float smoothedFrameMs) {
         if (mono != nullptr) {
             ImGui::PopFont();
         }
-        if (activeGraph_ != nullptr && ImGui::CollapsingHeader("frame")) {
-            const rg::GraphStats& stats = activeGraph_->stats();
-            ImGui::TextUnformatted(std::format("builder {}", activeFrameId_).c_str());
+        if (primary.activeGraph != nullptr && ImGui::CollapsingHeader("frame")) {
+            const rg::GraphStats& stats = primary.activeGraph->stats();
+            ImGui::TextUnformatted(std::format("builder {}", primary.activeFrameId).c_str());
             ImGui::TextUnformatted(std::format("passes {} executed / {} declared, {} culled", stats.passesExecuted,
                                                stats.passesDeclared, stats.passesCulled)
                                        .c_str());

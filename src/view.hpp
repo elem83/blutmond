@@ -16,8 +16,8 @@
 #include "render/gbuffer.hpp"
 #include "render/globals.hpp"
 #include "render/gtao.hpp"
-#include "render/reflection.hpp"
 #include "render/hiz.hpp"
+#include "render/reflection.hpp"
 #include "render/shading.hpp"
 #include "render/taa.hpp"
 #include "render/tonemap.hpp"
@@ -47,6 +47,10 @@ class View {
     auto operator=(const View&) -> View& = delete;
     View(View&&) = delete;
     auto operator=(View&&) -> View& = delete;
+
+    auto id() const -> uint32_t {
+        return id_;
+    }
 
     void afterResize();
     void updateCamera(float dt, float timeSeconds, const RenderSettings& settings, GLFWwindow* window,
@@ -209,6 +213,7 @@ class View {
     bool havePrevCamera = false;
 
    private:
+    uint32_t id_ = 0;
     std::optional<ScreenImage> ldr_;
     VkExtent2D extent_{};
     ResourceState ldrState_;

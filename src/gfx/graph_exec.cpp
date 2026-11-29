@@ -166,12 +166,13 @@ struct FrameSlot {
     std::unordered_map<uint32_t, AliasGroupCache> aliasGroups;
 };
 
-auto resourceKey(const CompiledResource& resource) -> std::string {
+auto resourceKey(const CompiledResource& resource, uint32_t partition = 0) -> std::string {
     const std::string kind = std::to_string(static_cast<uint32_t>(resource.kind));
+    const std::string prefix = partition == 0 ? std::string{} : std::to_string(partition) + ":";
     if (!resource.name.empty()) {
-        return resource.name + "/" + kind;
+        return prefix + resource.name + "/" + kind;
     }
-    return "#" + std::to_string(resource.id) + "/" + kind;
+    return prefix + "#" + std::to_string(resource.id) + "/" + kind;
 }
 
 auto textureBytes(const Image& image) -> uint64_t {
@@ -313,8 +314,8 @@ auto makeExecuted(const CompiledResource& resource, const CachedResource& cached
     return out;
 }
 
-auto makeImported(const CompiledResource& resource, const ImportBinding* binding, VkExtent2D reference,
-                  VkDevice device) -> ExecutedResource {
+auto makeImported(const CompiledResource& resource, const ImportBinding* binding, VkExtent2D reference, VkDevice device)
+    -> ExecutedResource {
     ExecutedResource out;
     out.id = resource.id;
     out.version = resource.version;
@@ -364,8 +365,9 @@ auto bakedImportBindings(const CompiledGraph& graph) -> ImportBindings {
         binding.storageSlot = resource.storageSlot;
         binding.buffer = resource.vkBuffer;
         binding.accelerationStructure = resource.vkAccelerationStructure;
-        binding.extent = resource.kind == ResourceKind::Texture ? resolvedExtent(resource.texture, graph.referenceExtent())
-                                                                : VkExtent2D{};
+        binding.extent = resource.kind == ResourceKind::Texture
+                             ? resolvedExtent(resource.texture, graph.referenceExtent())
+                             : VkExtent2D{};
         binding.initialState = resource.initialState;
         bindings.emplace(resource.id, std::move(binding));
     }
@@ -560,10 +562,10 @@ struct GraphExecutor::Impl {
         return cached;
     }
 
-    auto dedicatedTransient(const CompiledResource& resource, uint32_t frameSlot, uint64_t frameIndex,
-                            VkExtent2D reference) -> ExecutedResource {
+    auto dedicatedTransient(const CompiledResource& resource, uint32_t partition, uint32_t frameSlot,
+                            uint64_t frameIndex, VkExtent2D reference) -> ExecutedResource {
         FrameSlot& slot = slots[frameSlot % kFramesInFlight];
-        const std::string key = resourceKey(resource);
+        const std::string key = resourceKey(resource, partition);
         auto it = slot.entries.find(key);
         if (it != slot.entries.end()) {
             if (matches(it->second, resource, reference)) {
@@ -799,7 +801,7 @@ void GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uin
 }
 
 auto GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uint32_t frameSlot, uint64_t frameIndex,
-                            const ImportBindings& imports, const void* runtime, const void* tooling)
+                            const ImportBindings& imports, const void* runtime, const void* tooling, uint32_t partition)
     -> ExecuteResult {
     Impl& impl = *impl_;
     impl.collectRetired(frameIndex);
@@ -841,8 +843,8 @@ auto GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uin
             executed = impl.aliasedTransient(resource, groupIt->second, resource.alias.group, frameSlot, frameIndex,
                                              reference);
         } else {
-            executed = impl.dedicatedTransient(resource, frameSlot, frameIndex, reference);
-            liveTransients.insert(resourceKey(resource));
+            executed = impl.dedicatedTransient(resource, partition, frameSlot, frameIndex, reference);
+            liveTransients.insert(resourceKey(resource, partition));
         }
         resources.emplace(resource.id, executed);
     }

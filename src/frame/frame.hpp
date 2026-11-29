@@ -127,12 +127,17 @@ struct ToolingRuntime {
     uint32_t timestampBase = 0;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     void (*overlayRecord)(VkCommandBuffer) = nullptr;
-    VkImage swapImage = VK_NULL_HANDLE;
-    VkFormat swapFormat = VK_FORMAT_UNDEFINED;
+    VkImage targetImage = VK_NULL_HANDLE;
+    VkFormat targetFormat = VK_FORMAT_UNDEFINED;
+    VkExtent2D targetExtent{};
+    VkImageLayout targetFinalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkPipelineStageFlags2 targetFinalStage = VK_PIPELINE_STAGE_2_NONE;
+    VkAccessFlags2 targetFinalAccess = 0;
+    bool targetPresent = false;
 };
 
 struct FrameRuntime {
-    static constexpr uint32_t kVersion = 14;
+    static constexpr uint32_t kVersion = 15;
 
     uint32_t version = kVersion;
     uint64_t frameIndex = 0;

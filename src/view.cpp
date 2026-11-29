@@ -1,21 +1,31 @@
 #include "view.hpp"
 
-#include "frame/passes/passes.hpp"
-
 #include <cassert>
 #include <cstring>
 
+#include "frame/passes/passes.hpp"
 #include "frame/view_keys.hpp"
 #include "settings.hpp"
 #include "shared/cull.inl"
 
 #include <algorithm>
+#include <atomic>
 #include <glm/glm.hpp>
 #include <print>
 
+namespace {
+
+auto nextViewId() -> uint32_t {
+    static std::atomic<uint32_t> next{0};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
+}  // namespace
+
 View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const RenderSettings& settings,
            const VkExtent2D extent)
-    : ldr_(std::in_place, ctx,
+    : id_(nextViewId()),
+      ldr_(std::in_place, ctx,
            ImageDesc{.format = kLdrFormat,
                      .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT},
@@ -64,7 +74,8 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
 }
 
 View::View(frame::CreateMode mode, const RenderSettings& settings, const VkExtent2D extent)
-    : ldr_(std::in_place,
+    : id_(nextViewId()),
+      ldr_(std::in_place,
            ImageDesc{.format = kLdrFormat,
                      .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT},
@@ -126,12 +137,11 @@ void View::resetHistory() {
 
 void View::registerPersistentResources() {
     if (resources_.contains(frame::view_keys::kTaaHistory)) {
-        for (const std::string_view key : {frame::view_keys::kTaaHistory.name,
-                                           frame::view_keys::kDepthParity.name, frame::view_keys::kHiz.name,
-                                           frame::view_keys::kHizCounter.name, frame::view_keys::kCullWork.name,
-                                           frame::view_keys::kCullMeshlets.name, frame::view_keys::kCullBits.name,
-                                           frame::view_keys::kCullCommands.name,
-                                           frame::view_keys::kCullStats.name}) {
+        for (const std::string_view key :
+             {frame::view_keys::kTaaHistory.name, frame::view_keys::kDepthParity.name, frame::view_keys::kHiz.name,
+              frame::view_keys::kHizCounter.name, frame::view_keys::kCullWork.name,
+              frame::view_keys::kCullMeshlets.name, frame::view_keys::kCullBits.name,
+              frame::view_keys::kCullCommands.name, frame::view_keys::kCullStats.name}) {
             if (resources_.contains(key)) {
                 resources_.remove(key);
             }
@@ -150,8 +160,8 @@ void View::registerPersistentResources() {
         resources_.remove(frame::view_keys::kTransparentDraws);
     }
     if (transparent_) {
-        resources_.addBuffer(frame::view_keys::kTransparentDraws, transparent_->drawDesc(),
-                             transparent_->drawSlot(0), {}, kFramesInFlight);
+        resources_.addBuffer(frame::view_keys::kTransparentDraws, transparent_->drawDesc(), transparent_->drawSlot(0),
+                             {}, kFramesInFlight);
         for (uint32_t i = 1; i < kFramesInFlight; ++i) {
             resources_.setSlot(frame::view_keys::kTransparentDraws, i, transparent_->drawSlot(i));
         }
@@ -169,14 +179,12 @@ void View::registerPersistentResources() {
                          {.buffer = histogram.handle(), .address = histogram.addr});
     const Buffer& state0 = exposure_.stateBuffer(0);
     const Buffer& state1 = exposure_.stateBuffer(1);
-    resources_.addBufferParity(frame::view_keys::kExposureState,
-                               {.size = Exposure::stateSize(), .usage = kExposureUsage},
-                               {.buffer = state0.handle(), .address = state0.addr},
-                               {.buffer = state1.handle(), .address = state1.addr});
+    resources_.addBufferParity(
+        frame::view_keys::kExposureState, {.size = Exposure::stateSize(), .usage = kExposureUsage},
+        {.buffer = state0.handle(), .address = state0.addr}, {.buffer = state1.handle(), .address = state1.addr});
 
     const auto imageSlot = [](const Image& image, const uint32_t sampled) {
-        return frame::ResourceSlot{
-            .image = image.handle(), .view = image.view.get(), .sampledSlot = sampled};
+        return frame::ResourceSlot{.image = image.handle(), .view = image.view.get(), .sampledSlot = sampled};
     };
     const auto addImage = [this](const auto key, const Image& image, const uint32_t sampled) {
         resources_.addTexture(key, frame::passes::rgTextureDesc(image.desc),
@@ -193,15 +201,15 @@ void View::registerPersistentResources() {
 
     addImage(frame::view_keys::kHiz, hiz_.hiz, hiz_.sampledSlot());
     const Buffer& counter = hiz_.counterBuffer();
-    resources_.addBuffer(frame::view_keys::kHizCounter,
-                         {.size = Hiz::counterBufferSize(), .usage = kExposureUsage},
+    resources_.addBuffer(frame::view_keys::kHizCounter, {.size = Hiz::counterBufferSize(), .usage = kExposureUsage},
                          {.buffer = counter.handle(), .address = counter.addr});
     const auto addCullBuffer = [this](const auto key, const Buffer& buffer, VkDeviceSize size, const bool address) {
-        resources_.addBuffer(key, {.size = size, .usage = address ? kExposureUsage : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+        resources_.addBuffer(key,
+                             {.size = size, .usage = address ? kExposureUsage : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
                              {.buffer = buffer.handle(), .address = address ? buffer.addr : 0});
     };
-    addCullBuffer(frame::view_keys::kCullWork, cull_.workBuffer(),
-                  CullPasses::workBufferSize(cull_.maxMeshInstances()), false);
+    addCullBuffer(frame::view_keys::kCullWork, cull_.workBuffer(), CullPasses::workBufferSize(cull_.maxMeshInstances()),
+                  false);
     addCullBuffer(frame::view_keys::kCullMeshlets, cull_.meshletBuffer(), CullPasses::meshletBufferSize(), true);
     addCullBuffer(frame::view_keys::kCullBits, cull_.bitsBuffer(), CullPasses::bitsBufferSize(), false);
     addCullBuffer(frame::view_keys::kCullCommands, cull_.commandBuffer(), CullPasses::commandBufferSize(), false);

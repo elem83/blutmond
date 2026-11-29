@@ -24,6 +24,21 @@ namespace {
 
 constexpr VkPipelineStageFlags2 kAcquireWaitStage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
 
+auto rendererEnv(Device& device) -> RendererEnv {
+    return RendererEnv{
+        .context = &device.context(),
+        .bindless = &device.bindless(),
+        .upload = &device.upload(),
+        .window = device.window(),
+        .swapchainImages = static_cast<uint32_t>(device.swapchain().images().size()),
+        .registerScreen =
+            [](void* user, ScreenResources* resources) {
+                static_cast<Device*>(user)->registerScreenResources(resources);
+            },
+        .user = &device,
+    };
+}
+
 }  // namespace
 
 App::App(RenderSettings settings)
@@ -31,10 +46,10 @@ App::App(RenderSettings settings)
       device_(settings_),
       scene_(device_.context(), device_.bindless(), device_.upload()),
       view_(device_.context(), device_.bindless(), device_.upload(), settings_, device_.swapchain().extent()),
-      renderer_(device_, view_, settings_) {
+      renderer_(rendererEnv(device_), view_, settings_) {
     applyViewSettings(settings_, view_);
     device_.registerScreenResources(&view_.ldr());
-    renderer_.registerScreenResources();
+    renderer_.registerScreenResources(view_);
 }
 
 App::~App() = default;
@@ -291,7 +306,7 @@ auto App::loadScene() -> bool {
     } else {
         view_.resetPath();
     }
-    renderer_.configureScene(scene_, settings_);
+    renderer_.configureScene(scene_, settings_, device_.swapchain().extent());
     return true;
 }
 
@@ -427,9 +442,9 @@ auto App::renderFrame() -> bool {
         .slot = device_.frames().index(),
         .frameIndex = framesRendered_,
         .dt = view_.frameDt(),
-        .extent = device_.swapchain().extent(),
         .cmd = frame.cmd,
-        .swapImage = device_.swapchain().images()[acquired.index],
+        .target = swapchainTarget(device_.swapchain().images()[acquired.index], device_.swapchain().format(),
+                                  device_.swapchain().extent()),
         .smoothedFrameMs = smoothedFrameMs_,
     };
     renderer_.renderView(view_, frameContext);
@@ -470,9 +485,11 @@ auto App::readLdr(const ScreenImage& ldr, std::vector<uint8_t>& rgba) -> bool {
         std::println(stderr, "readback: no frame has been rendered into the LDR target yet");
         return false;
     }
+    const VkImage image = ldr.handle();
+    const VkImageLayout layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    const VkExtent2D extent = ldr.extent();
     const Context& ctx = device_.context();
     chk(vkDeviceWaitIdle(ctx.device.get()));
-    const VkExtent2D extent = ldr.extent();
     const VkDeviceSize size = static_cast<VkDeviceSize>(extent.width) * extent.height * 4;
     if (!ldrReadback_ || ldrReadback_->size != size) {
         ldrReadback_ = createBuffer(ctx, size, 0, MemKind::Readback);
@@ -487,7 +504,7 @@ auto App::readLdr(const ScreenImage& ldr, std::vector<uint8_t>& rgba) -> bool {
                                  .layerCount = 1},
             .imageExtent = {.width = extent.width, .height = extent.height, .depth = 1},
         };
-        vkCmdCopyImageToBuffer(cmd, ldr.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.handle(), 1, &copy);
+        vkCmdCopyImageToBuffer(cmd, image, layout, readback.handle(), 1, &copy);
         const VkBufferMemoryBarrier2 toHost{
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
             .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
@@ -516,6 +533,7 @@ auto App::saveScreenshot(const ScreenImage& ldr, const std::filesystem::path& pa
     if (!readLdr(ldr, rgba)) {
         return false;
     }
+    const VkExtent2D extent = ldr.extent();
     std::error_code ec;
     if (path.has_parent_path()) {
         std::filesystem::create_directories(path.parent_path(), ec);
@@ -524,7 +542,6 @@ auto App::saveScreenshot(const ScreenImage& ldr, const std::filesystem::path& pa
             return false;
         }
     }
-    const VkExtent2D extent = ldr.extent();
     const int ok = stbi_write_png(path.string().c_str(), static_cast<int>(extent.width),
                                   static_cast<int>(extent.height), 4, rgba.data(), static_cast<int>(extent.width * 4));
     if (ok == 0) {

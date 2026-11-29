@@ -42,7 +42,7 @@ struct FrameState {
     bool useLightCull = false;
 
     rg::TextureHandle ldr{};
-    rg::TextureHandle swap{};
+    rg::TextureHandle target{};
     VkImage ldrImage = VK_NULL_HANDLE;
     rg::TextureHandle visbuffer{};
     rg::TextureHandle depth{};
