@@ -220,39 +220,40 @@ file(GLOB BLUTMOND_SHADER_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/
 file(GLOB_RECURSE BLUTMOND_SHADER_INCLUDES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/shaders/common/*.slang ${CMAKE_SOURCE_DIR}/src/shared/*.inl
     ${CMAKE_SOURCE_DIR}/scripts/check_layout.py)
+# SPIR-V Tools are optional: they only check shaders at build time.
 foreach(tool spirv-val spirv-dis)
     string(TOUPPER ${tool} var)
     string(REPLACE "-" "_" var ${var})
     find_program(${var} ${tool})
-    if(NOT ${var})
-        message(FATAL_ERROR "${tool} not found: it is required to validate shaders and verify the C++/Slang "
-                            "layout (scripts/check_layout.py). Install SPIR-V Tools (Arch: spirv-tools, "
-                            "Debian/Ubuntu: spirv-tools, Fedora: spirv-tools).")
-    endif()
 endforeach()
+if(NOT SPIRV_VAL OR NOT SPIRV_DIS)
+    message(WARNING "SPIR-V Tools not found: shader validation and the C++/Slang layout check are disabled. "
+                    "Install them to reenable.")
+endif()
 
 # SPIRV-Tools v2025.4 (#6313); distro packages lag (Fedora 42/43 ship 2025.3). 
 set(BLUTMOND_SPIRV_VAL_MIN "2025.4")
-execute_process(COMMAND ${SPIRV_VAL} --version
-                OUTPUT_VARIABLE _spirv_val_ver
-                ERROR_VARIABLE _spirv_val_ver
-                RESULT_VARIABLE _spirv_val_rc)
-string(REGEX MATCH "SPIRV-Tools v([0-9]+)\\.([0-9]+)" _m "${_spirv_val_ver}")
-set(_spirv_val_major "${CMAKE_MATCH_1}")
-set(_spirv_val_minor "${CMAKE_MATCH_2}")
 set(BLUTMOND_SPIRV_VAL_OK OFF)
-if(NOT _spirv_val_rc EQUAL 0 OR NOT _spirv_val_major)
-    message(WARNING "Could not read the ${SPIRV_VAL} version: validating shaders is disabled. "
-                    "SPIR-V Tools >= ${BLUTMOND_SPIRV_VAL_MIN} is required for mesh shader modules.")
-elseif(_spirv_val_major LESS 2025 OR (_spirv_val_major EQUAL 2025 AND _spirv_val_minor LESS 4))
-    message(WARNING "spirv-val v${_spirv_val_major}.${_spirv_val_minor} is older than "
-                    "v${BLUTMOND_SPIRV_VAL_MIN}: validating shaders is disabled. That version reports "
-                    "VUID-PrimitiveTriangleIndicesEXT-PrimitiveTriangleIndicesEXT-07054 for valid mesh shader "
-                    "modules that also contain fragment entry points (fixed in SPIRV-Tools v2025.4). Upgrade "
-                    "SPIR-V Tools to re-enable validation.")
-else()
-    set(BLUTMOND_SPIRV_VAL_OK ON)
-    message(STATUS "spirv-val v${_spirv_val_major}.${_spirv_val_minor} (${SPIRV_VAL})")
+if(SPIRV_VAL)
+    execute_process(COMMAND ${SPIRV_VAL} --version
+                    OUTPUT_VARIABLE _spirv_val_ver
+                    ERROR_VARIABLE _spirv_val_ver
+                    RESULT_VARIABLE _spirv_val_rc)
+    string(REGEX MATCH "SPIRV-Tools v([0-9]+)\\.([0-9]+)" _m "${_spirv_val_ver}")
+    set(_spirv_val_major "${CMAKE_MATCH_1}")
+    set(_spirv_val_minor "${CMAKE_MATCH_2}")
+    if(NOT _spirv_val_rc EQUAL 0 OR NOT _spirv_val_major)
+        message(WARNING "Could not read the ${SPIRV_VAL} version: validating shaders is disabled.")
+    elseif(_spirv_val_major LESS 2025 OR (_spirv_val_major EQUAL 2025 AND _spirv_val_minor LESS 4))
+        message(WARNING "spirv-val v${_spirv_val_major}.${_spirv_val_minor} is older than "
+                        "v${BLUTMOND_SPIRV_VAL_MIN}: validating shaders is disabled. That version reports "
+                        "VUID-PrimitiveTriangleIndicesEXT-PrimitiveTriangleIndicesEXT-07054 for valid mesh shader "
+                        "modules that also contain fragment entry points (fixed in SPIRV-Tools v2025.4). Upgrade "
+                        "SPIR-V Tools to re-enable validation.")
+    else()
+        set(BLUTMOND_SPIRV_VAL_OK ON)
+        message(STATUS "spirv-val v${_spirv_val_major}.${_spirv_val_minor} (${SPIRV_VAL})")
+    endif()
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -265,7 +266,7 @@ foreach(src ${BLUTMOND_SHADER_SOURCES})
         set(spirv_val_cmd COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${spv})
     endif()
     set(layout_check_cmd "")
-    if(name STREQUAL "layout_check")
+    if(name STREQUAL "layout_check" AND SPIRV_DIS)
         set(layout_check_cmd COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_layout.py ${SPIRV_DIS} ${spv} ${CMAKE_SOURCE_DIR}/src/shared)
     endif()
     add_custom_command(
