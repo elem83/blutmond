@@ -230,12 +230,40 @@ foreach(tool spirv-val spirv-dis)
                             "Debian/Ubuntu: spirv-tools, Fedora: spirv-tools).")
     endif()
 endforeach()
+
+# SPIRV-Tools v2025.4 (#6313); distro packages lag (Fedora 42/43 ship 2025.3). 
+set(BLUTMOND_SPIRV_VAL_MIN "2025.4")
+execute_process(COMMAND ${SPIRV_VAL} --version
+                OUTPUT_VARIABLE _spirv_val_ver
+                ERROR_VARIABLE _spirv_val_ver
+                RESULT_VARIABLE _spirv_val_rc)
+string(REGEX MATCH "SPIRV-Tools v([0-9]+)\\.([0-9]+)" _m "${_spirv_val_ver}")
+set(_spirv_val_major "${CMAKE_MATCH_1}")
+set(_spirv_val_minor "${CMAKE_MATCH_2}")
+set(BLUTMOND_SPIRV_VAL_OK OFF)
+if(NOT _spirv_val_rc EQUAL 0 OR NOT _spirv_val_major)
+    message(WARNING "Could not read the ${SPIRV_VAL} version: validating shaders is disabled. "
+                    "SPIR-V Tools >= ${BLUTMOND_SPIRV_VAL_MIN} is required for mesh shader modules.")
+elseif(_spirv_val_major LESS 2025 OR (_spirv_val_major EQUAL 2025 AND _spirv_val_minor LESS 4))
+    message(WARNING "spirv-val v${_spirv_val_major}.${_spirv_val_minor} is older than "
+                    "v${BLUTMOND_SPIRV_VAL_MIN}: validating shaders is disabled. That version reports "
+                    "VUID-PrimitiveTriangleIndicesEXT-PrimitiveTriangleIndicesEXT-07054 for valid mesh shader "
+                    "modules that also contain fragment entry points (fixed in SPIRV-Tools v2025.4). Upgrade "
+                    "SPIR-V Tools to re-enable validation.")
+else()
+    set(BLUTMOND_SPIRV_VAL_OK ON)
+    message(STATUS "spirv-val v${_spirv_val_major}.${_spirv_val_minor} (${SPIRV_VAL})")
+endif()
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(BLUTMOND_SHADER_SPVS "")
 foreach(src ${BLUTMOND_SHADER_SOURCES})
     get_filename_component(name ${src} NAME_WE)
     set(spv ${CMAKE_BINARY_DIR}/shaders/${name}.spv)
-    set(spirv_val_cmd COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${spv})
+    set(spirv_val_cmd "")
+    if(BLUTMOND_SPIRV_VAL_OK)
+        set(spirv_val_cmd COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${spv})
+    endif()
     set(layout_check_cmd "")
     if(name STREQUAL "layout_check")
         set(layout_check_cmd COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_layout.py ${SPIRV_DIS} ${spv} ${CMAKE_SOURCE_DIR}/src/shared)
@@ -266,13 +294,18 @@ foreach(name ${BLUTMOND_RAY_TRACING_SHADERS})
         COMMAND ${SLANGC} ${src} -target spirv -profile spirv_1_6
                 -capability spvMeshShadingEXT -capability spvInt64Atomics -DBLUTMOND_RASTER=1
                 -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders -o ${spv}
-        COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${spv}
+        ${spirv_val_cmd}
         DEPENDS ${src} ${BLUTMOND_SHADER_INCLUDES}
         COMMENT "slangc ${name}.slang (raster variant)"
         VERBATIM)
     list(APPEND BLUTMOND_SHADER_SPVS ${spv})
 endforeach()
 # The visibility buffer normally draws meshlets with a mesh shader; this variant is a plain vertex/fragment pipeline.
+set(spirv_val_cmd_draw "")
+if(BLUTMOND_SPIRV_VAL_OK)
+    set(spirv_val_cmd_draw COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout
+            ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv)
+endif()
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
@@ -280,8 +313,7 @@ add_custom_command(
             -capability spvInt64Atomics -DBLUTMOND_RASTER=1
             -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders
             -o ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
-    COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout
-            ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
+    ${spirv_val_cmd_draw}
     DEPENDS ${CMAKE_SOURCE_DIR}/shaders/draw_visbuffer.slang ${BLUTMOND_SHADER_INCLUDES}
     COMMENT "slangc draw_visbuffer.slang (raster variant)"
     VERBATIM)
