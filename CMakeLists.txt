@@ -292,6 +292,10 @@ set(BLUTMOND_RAY_TRACING_SHADERS shade_opaque reflection forward_glass)
 foreach(name ${BLUTMOND_RAY_TRACING_SHADERS})
     set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang)
     set(spv ${CMAKE_BINARY_DIR}/shaders/${name}.raster.spv)
+    set(spirv_val_cmd "")
+    if(BLUTMOND_SPIRV_VAL_OK)
+        set(spirv_val_cmd COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout ${spv})
+    endif()
     add_custom_command(
         OUTPUT ${spv}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
