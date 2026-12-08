@@ -49,6 +49,9 @@ struct SceneLoadSettings {
     std::vector<std::string> sceneAdds;  // --scene-add / repeated --scene / "a+b"
     bool sponzaAddons = false;           // --sponza-addons
     uint32_t maxTextureSize = 2048;
+    bool compressTextures = false;  // --bc: load BC7/BC5 blobs instead of RGBA8 (never encodes)
+    bool allowTextureEncode = false;  // --bc-encode: encode on a cache miss instead of falling back
+    std::filesystem::path textureCacheDir = "cache/textures";  // encoded BC blobs, keyed by content
     bool useAssetCache = true;
     bool rebuildAssetCache = false;
     std::filesystem::path assetCacheDir = "cache/assets";

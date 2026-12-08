@@ -843,7 +843,8 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
             cpuLights.insert(cpuLights.end(), asset->cpu.lights.begin(), asset->cpu.lights.end());
         }
         asset->sceneIndex = collection_->addScene(asset->cpu, asset->lods, settings.maxTextureSize, asset->world,
-                                                  settings.transparencyMode);
+                                                  settings.transparencyMode, settings.compressTextures,
+                                                  settings.textureCacheDir, settings.allowTextureEncode);
         if (asset->sceneIndex >= 0) {
             ++loaded;
         }

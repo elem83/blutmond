@@ -50,6 +50,53 @@ void invalidateBuffer(const Context& ctx, const Buffer& buffer, VkDeviceSize off
     chk(vmaInvalidateAllocation(ctx.vma.get(), buffer.buf.allocation(), offset, size));
 }
 
+auto blockBytesOf(VkFormat format) -> uint32_t {
+    switch (format) {
+        case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+        case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+        case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+        case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+        case VK_FORMAT_BC4_UNORM_BLOCK:
+        case VK_FORMAT_BC4_SNORM_BLOCK:
+            return 8;
+        case VK_FORMAT_BC2_UNORM_BLOCK:
+        case VK_FORMAT_BC2_SRGB_BLOCK:
+        case VK_FORMAT_BC3_UNORM_BLOCK:
+        case VK_FORMAT_BC3_SRGB_BLOCK:
+        case VK_FORMAT_BC5_UNORM_BLOCK:
+        case VK_FORMAT_BC5_SNORM_BLOCK:
+        case VK_FORMAT_BC6H_UFLOAT_BLOCK:
+        case VK_FORMAT_BC6H_SFLOAT_BLOCK:
+        case VK_FORMAT_BC7_UNORM_BLOCK:
+        case VK_FORMAT_BC7_SRGB_BLOCK:
+            return 16;
+        default:
+            return 0;
+    }
+}
+
+auto isBlockCompressed(VkFormat format) -> bool {
+    return blockBytesOf(format) != 0;
+}
+
+auto blockMipBytes(VkFormat format, uint32_t width, uint32_t height, uint32_t level) -> uint64_t {
+    const uint32_t block = blockBytesOf(format);
+    if (block == 0) {
+        return 0;
+    }
+    const uint64_t w = std::max((width >> level), 1U);
+    const uint64_t h = std::max((height >> level), 1U);
+    return ((w + 3) / 4) * ((h + 3) / 4) * block;
+}
+
+auto blockChainBytes(VkFormat format, uint32_t width, uint32_t height, uint32_t mips) -> uint64_t {
+    uint64_t total = 0;
+    for (uint32_t level = 0; level < mips; ++level) {
+        total += blockMipBytes(format, width, height, level);
+    }
+    return total;
+}
+
 auto formatPixelBytes(VkFormat format) -> uint64_t {
     switch (format) {
         case VK_FORMAT_R8_UNORM:
@@ -388,4 +435,39 @@ void UploadContext::uploadImage2D(const Image& dst, std::span<const std::byte> d
                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                      VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
     }
+}
+
+void UploadContext::uploadImage2DCompressed(const Image& dst, std::span<const std::byte> data) {
+    const VkFormat format = dst.desc.format;
+    chk(dst.desc.layers == 1);
+    chk(isBlockCompressed(format));
+    const uint64_t expected = blockChainBytes(format, dst.desc.extent.width, dst.desc.extent.height, dst.desc.mips);
+    chk(data.size() == expected);  // a short blob would upload garbage for the tail mips
+
+    const Region src = stage(data);
+    const VkCommandBuffer c = cmd();
+    imageBarrier(c, dst.handle(), dst.subresourceRange(), VK_IMAGE_LAYOUT_UNDEFINED,
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+                 VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+    std::vector<VkBufferImageCopy> regions;
+    regions.reserve(dst.desc.mips);
+    uint64_t offset = 0;
+    for (uint32_t level = 0; level < dst.desc.mips; ++level) {
+        regions.push_back(VkBufferImageCopy{
+            .bufferOffset = src.offset + offset,
+            .imageSubresource =
+                {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level, .baseArrayLayer = 0, .layerCount = 1},
+            .imageExtent = {.width = std::max(dst.desc.extent.width >> level, 1U),
+                            .height = std::max(dst.desc.extent.height >> level, 1U),
+                            .depth = 1},
+        });
+        offset += blockMipBytes(format, dst.desc.extent.width, dst.desc.extent.height, level);
+    }
+    vkCmdCopyBufferToImage(c, src.buffer, dst.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           static_cast<uint32_t>(regions.size()), regions.data());
+
+    imageBarrier(c, dst.handle(), dst.subresourceRange(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                 VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_READ_BIT);
 }

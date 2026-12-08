@@ -34,9 +34,11 @@ SceneCollection::~SceneCollection() = default;
 
 auto SceneCollection::addScene(const CpuScene& cpuScene, const std::vector<std::vector<BuiltLod>>& lods,
                                uint32_t maxTextureSize, const glm::mat4& worldTransform,
-                               const TransparencyMode mode) -> int {
+                               const TransparencyMode mode, const bool compressTextures,
+                               const std::filesystem::path& textureCacheDir, const bool allowTextureEncode) -> int {
     auto scene = std::make_unique<Scene>(*ctx_, *bindless_, *upload_, arena_);
-    scene->load(cpuScene, lods, maxTextureSize, worldTransform, mode);
+    scene->load(cpuScene, lods, maxTextureSize, worldTransform, mode, compressTextures, textureCacheDir,
+                allowTextureEncode);
     scenes_.push_back(SceneEntry{.scene = std::move(scene), .worldTransform = worldTransform, .path = {},
                                  .enabled = true});
     rebuildCombinedBuffers();

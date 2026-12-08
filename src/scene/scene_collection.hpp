@@ -56,7 +56,9 @@ class SceneCollection {
 
     auto addScene(const CpuScene& cpuScene, const std::vector<std::vector<BuiltLod>>& lods,
                   uint32_t maxTextureSize = 2048, const glm::mat4& worldTransform = glm::mat4{1.0F},
-                  TransparencyMode mode = TransparencyMode::LegacyCutout) -> int;
+                  TransparencyMode mode = TransparencyMode::LegacyCutout, bool compressTextures = false,
+                  const std::filesystem::path& textureCacheDir = "cache/textures",
+                  bool allowTextureEncode = false) -> int;
 
     // Removes a scene (no-op when out of range) and rebuilds the combined manifests.
     void removeScene(size_t index);

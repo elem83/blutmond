@@ -11,6 +11,7 @@
 #include "scene/shots.hpp"
 
 #include <array>
+#include <filesystem>
 #include <expected>
 #include <optional>
 #include <span>
@@ -46,6 +47,10 @@ struct RenderSettings {
         false;  // --deterministic: fixed 1/60 s step and frame-index camera time (no wall clock); parity runs
     int debugView = 0;
     uint32_t maxTextureSize = 2048;  // textures larger than this on either axis are box-downscaled on load
+    bool bc = false;                 // --bc: encode textures to BC7 (BC5 for normals) instead of uploading RGBA8
+    bool bcCook = false;             // --bc-cook: encode this scene's textures into the cache and exit (no GPU)
+    bool bcEncode = false;           // --bc-encode: let the runtime encode on a cache miss (never in a cooked build)
+    std::filesystem::path textureCacheDir = "cache/textures";  // encoded BC blobs, keyed by content
     // Culling diagnostics.
     bool noHiz = false;         // --no-hiz: single-pass frustum culling only (no HiZ occlusion culling)
     uint32_t hizMip = 0;        // --hiz-mip N: mip shown by --debug-view 6

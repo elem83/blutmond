@@ -13,6 +13,7 @@
 #include "shared/scene.inl"
 
 #include <array>
+#include <filesystem>
 #include <optional>
 #include <vector>
 
@@ -67,8 +68,9 @@ class Scene {
     auto operator=(Scene&&) -> Scene& = delete;
 
     void load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>& lods, uint32_t maxTextureSize = 2048,
-              const glm::mat4& worldTransform = glm::mat4{1.0F},
-              TransparencyMode mode = TransparencyMode::LegacyCutout);
+              const glm::mat4& worldTransform = glm::mat4{1.0F}, TransparencyMode mode = TransparencyMode::LegacyCutout,
+              bool compressTextures = false, const std::filesystem::path& textureCacheDir = "cache/textures",
+              bool allowTextureEncode = false);
 
     // Device buffers (valid after load()). Index = mesh_group * MAX_LODS + lod / material / entity.
     Buffer meshManifest;
@@ -104,7 +106,8 @@ class Scene {
    private:
     void clear(bool shutdown);
     void createSamplers();
-    void loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::vector<uint32_t>& slotOf);
+    void loadTextures(const CpuScene& scene, uint32_t maxTextureSize, bool compress,
+                      const std::filesystem::path& cacheDir, bool allowEncode, std::vector<uint32_t>& slotOf);
     void loadMeshes(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>& lods, uint32_t groupCount,
                     uint32_t materialLimit, std::vector<uint8_t>& lodCounts, std::vector<GPUMesh>& entries);
 

@@ -12,6 +12,7 @@
 #include "gfx/swapchain.hpp"
 #include "render/globals.hpp"
 #include "renderer.hpp"
+#include "scene/bc_cook.hpp"
 #include "scene/scene_runtime.hpp"
 #include "settings.hpp"
 #include "view.hpp"
@@ -40,8 +41,10 @@ using ::FeatureSet;  // what a device must provide; checkFeatures() inspects a p
 using ::FrameRing;
 using ::missingFeatures;
 using ::ScreenResources;
+
 using ::Swapchain;
 using ::UploadContext;
+using scene::cookTextures;
 
 using ::BlendDesc;
 using ::ColorAttachmentDesc;

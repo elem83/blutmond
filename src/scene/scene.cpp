@@ -1,15 +1,14 @@
 #include "scene/scene.hpp"
 
-#include "scene/mesh_arena.hpp"
-
-#include "scene/material_rules.hpp"
-
 #include <chrono>
 #include <cmath>
 #include <cstring>
 
 #include "render/cull.hpp"
+#include "scene/bc_encode.hpp"
 #include "scene/blas_input.hpp"
+#include "scene/material_rules.hpp"
+#include "scene/mesh_arena.hpp"
 #include "scene/meshlets.hpp"
 #include "scene/thread_pool.hpp"
 
@@ -220,7 +219,8 @@ void Scene::createSamplers() {
 }
 
 void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>& lods, uint32_t maxTextureSize,
-                 const glm::mat4& worldTransform, const TransparencyMode mode) {
+                 const glm::mat4& worldTransform, const TransparencyMode mode, bool compressTextures,
+                 const std::filesystem::path& textureCacheDir, bool allowTextureEncode) {
     clear(false);
     const auto start = Clock::now();
     const SceneLimits limits;
@@ -242,7 +242,7 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
 
     std::vector<uint32_t> slotOf;  // CpuScene texture index -> bindless slot (0 = white)
     const auto texStart = Clock::now();
-    loadTextures(scene, maxTextureSize, slotOf);
+    loadTextures(scene, maxTextureSize, compressTextures, textureCacheDir, allowTextureEncode, slotOf);
     counts_.textureSeconds = secondsSince(texStart);
 
     // Materials.
@@ -299,13 +299,15 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     counts_.materials = materialCount;
     if (blendRemapped != 0 || mode == TransparencyMode::Forward) {
         if (mode == TransparencyMode::Forward) {
-            std::println("scene: transparency routing forward: {} alpha-BLEND material(s) kept on the blended path "
-                         "(routed to the transparent list)",
-                         blendRemapped);
+            std::println(
+                "scene: transparency routing forward: {} alpha-BLEND material(s) kept on the blended path "
+                "(routed to the transparent list)",
+                blendRemapped);
         } else {
-            std::println("scene: transparency routing legacy-cutout: {} alpha-BLEND material(s) take the alpha-masked "
-                         "path (no blend pass)",
-                         blendRemapped);
+            std::println(
+                "scene: transparency routing legacy-cutout: {} alpha-BLEND material(s) take the alpha-masked "
+                "path (no blend pass)",
+                blendRemapped);
         }
     }
     cpuMaterials_ = gpuMaterials;
@@ -427,13 +429,29 @@ auto Scene::buildInstances(const CameraInfo& camera, uint32_t frameIndex, float 
     return {.head = ring.addr, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, cpuMeshes_)};
 }
 
-void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::vector<uint32_t>& slotOf) {
+void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, bool compress,
+                         const std::filesystem::path& cacheDir, bool allowEncode, std::vector<uint32_t>& slotOf) {
     slotOf.assign(scene.textures.size(), 0);
+
+    std::vector<bool> isNormal(scene.textures.size(), false);
+    for (const CpuMaterial& m : scene.materials) {
+        for (const uint32_t index : {m.normalTex, m.clearcoatNormalTex}) {
+            if (index < isNormal.size()) {
+                isNormal[index] = true;
+            }
+        }
+    }
+
+    struct Prepared {
+        std::optional<DecodedImage> rgba;
+        std::optional<BcImage> bc;
+    };
+
     ThreadPool pool;
     const size_t window = pool.size() * 2;
     struct Pending {
         size_t index;
-        std::future<std::optional<DecodedImage>> result;
+        std::future<Prepared> result;
     };
     std::deque<Pending> pending;
     size_t next = 1;  // [0] is the white placeholder
@@ -447,7 +465,28 @@ void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::ve
                 continue;
             }
             const CpuTexture* tex = &scene.textures[i];
-            pending.push_back({i, pool.submit([tex, maxTextureSize] { return decodeTexture(*tex, maxTextureSize); })});
+            const BcUsage usage = isNormal[i] ? BcUsage::Normal : BcUsage::Color;
+            const bool srgb = tex->srgb;
+            const std::filesystem::path& cacheDirCopy = cacheDir;
+            pending.push_back(
+                {.index = i,
+                 .result = pool.submit([tex, maxTextureSize, compress, usage, srgb, cacheDirCopy, allowEncode] {
+                     Prepared prepared;
+                     std::optional<DecodedImage> decoded = decodeTexture(*tex, maxTextureSize);
+                     if (!decoded) {
+                         return prepared;
+                     }
+                     if (!compress) {
+                         prepared.rgba = std::move(decoded);
+                         return prepared;
+                     }
+                     prepared.bc = encodeBcCached(decoded->rgba, decoded->width, decoded->height, usage, srgb,
+                                                  cacheDirCopy, allowEncode);
+                     if (!prepared.bc) {
+                         prepared.rgba = std::move(decoded);
+                     }
+                     return prepared;
+                 })});
         }
     };
 
@@ -456,23 +495,36 @@ void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::ve
         Pending job = std::move(pending.front());
         pending.pop_front();
         submitMore();  // keep the pool busy while this one is uploaded
-        std::optional<DecodedImage> decoded = job.result.get();
+        Prepared prepared = job.result.get();
         if (bindlessFull) {  // the array filled up while this one was in flight: do not even upload it
             ++skippedFull;
             continue;
         }
-        if (!decoded) {
+        if (!prepared.rgba && !prepared.bc) {
             ++counts_.texturesFailed;
             continue;
         }
         const bool srgb = scene.textures[job.index].srgb;
-        const VkExtent3D extent{.width = decoded->width, .height = decoded->height, .depth = 1};
-        Image image = createImage(*ctx_, {.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
-                                          .extent = extent,
-                                          .mips = mipCount(extent),
-                                          .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
-        upload_->uploadImage2D(image, std::as_bytes(std::span{decoded->rgba}));
-        decoded.reset();
+        Image image;
+        if (prepared.bc) {
+            const BcImage& bc = *prepared.bc;
+            const VkExtent3D bcExtent{.width = bc.width, .height = bc.height, .depth = 1};
+            image = createImage(*ctx_, {.format = bc.format,
+                                        .extent = bcExtent,
+                                        .mips = bc.mips,
+                                        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+            upload_->uploadImage2DCompressed(image, std::as_bytes(std::span{bc.data}));
+            counts_.textureBytes += blockChainBytes(bc.format, bc.width, bc.height, bc.mips);
+        } else {
+            const VkExtent3D extent{.width = prepared.rgba->width, .height = prepared.rgba->height, .depth = 1};
+            image = createImage(*ctx_, {.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
+                                        .extent = extent,
+                                        .mips = mipCount(extent),
+                                        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+            upload_->uploadImage2D(image, std::as_bytes(std::span{prepared.rgba->rgba}));
+            counts_.textureBytes += mipChainBytes(extent.width, extent.height);
+        }
+        prepared = {};
         const auto bindlessSlot = bindless_->addSampled(image.view.get());
         if (!bindlessSlot) {
             std::println(stderr, "bindless sampled-image array full; using fallback");
@@ -483,7 +535,6 @@ void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, std::ve
         }
         slotOf[job.index] = *bindlessSlot;
         textureSlots_.push_back(*bindlessSlot);
-        counts_.textureBytes += mipChainBytes(extent.width, extent.height);
         ++counts_.textures;
         textures_.push_back(std::move(image));
     }

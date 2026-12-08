@@ -108,6 +108,14 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.noAmbient = true;
         } else if (arg == "--no-shadows") {
             opts.noShadows = true;
+        } else if (arg == "--bc-encode") {
+            opts.bcEncode = true;
+        } else if (arg == "--bc-cook") {
+            opts.bcCook = true;
+        } else if (arg == "--bc") {
+            opts.bc = true;
+        } else if (arg == "--no-bc") {
+            opts.bc = false;
         } else if (arg == "--no-cache") {
             opts.useAssetCache = false;
         } else if (arg == "--rebuild-cache") {

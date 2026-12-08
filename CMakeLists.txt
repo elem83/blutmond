@@ -105,6 +105,14 @@ CPMAddPackage("gh:g-truc/glm#1.0.1")
 CPMAddPackage("gh:zeux/meshoptimizer#v0.22")
 CPMAddPackage("gh:spnda/fastgltf#v1.0.1")
 CPMAddPackage("gh:ocornut/imgui#v1.93.1-docking")
+CPMAddPackage(
+    NAME bc7enc_rdo
+    GITHUB_REPOSITORY richgel999/bc7enc_rdo
+    GIT_TAG b9438627eef73a1157e84201b6fa6eb2ffd6d9f0
+    DOWNLOAD_ONLY YES)
+set(BLUTMOND_BC7ENC_SOURCES
+    ${bc7enc_rdo_SOURCE_DIR}/bc7enc.cpp
+    ${bc7enc_rdo_SOURCE_DIR}/rgbcx.cpp)
 
 add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -186,11 +194,12 @@ target_link_libraries(blutmond_scene_cpu PUBLIC blutmond_core)
 
 # scene: CPU/GPU scene loading, the scene collection and its ray tracing / lights data.
 file(GLOB BLUTMOND_SCENE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/scene/*.cpp)
-add_library(blutmond_scene STATIC ${BLUTMOND_SCENE_SOURCES})
+add_library(blutmond_scene STATIC ${BLUTMOND_SCENE_SOURCES} ${BLUTMOND_BC7ENC_SOURCES})
 blutmond_warnings(blutmond_scene)
 blutmond_pch(blutmond_scene)
+set_source_files_properties(${BLUTMOND_BC7ENC_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 target_include_directories(blutmond_scene SYSTEM PUBLIC
-    ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR})
+    ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${bc7enc_rdo_SOURCE_DIR})
 target_link_libraries(blutmond_scene PUBLIC
     blutmond_renderer meshoptimizer fastgltf blutmond_scene_cpu)
 

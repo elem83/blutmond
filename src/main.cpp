@@ -1,8 +1,13 @@
+#include <chrono>
+
 #include "app.hpp"
 #include "frame/frame.hpp"
 #include "frame/introspection.hpp"
 #include "frame/registry.hpp"
 #include "frame/settings_kinds.hpp"
+#include "scene/bc_cook.hpp"
+#include "scene/gltf_loader.hpp"
+#include "scene/scene_merge.hpp"
 #include "settings.hpp"
 #include "view.hpp"
 
@@ -73,6 +78,21 @@ auto runDryRun(const RenderSettings& settings) -> int {
 
 }  // namespace
 
+auto runBcCook(const RenderSettings& settings) -> int {
+    const auto exists = [](const std::string& path) { return std::filesystem::exists(path); };
+    const std::vector<std::string> paths =
+        gatherScenePaths(settings.scene, settings.sceneAdds, settings.sponzaAddons, exists);
+    if (paths.empty()) {
+        std::println(stderr, "bc-cook: no scene to cook (pass --scene <path>)");
+        return 2;
+    }
+    const scene::CookStats stats =
+        scene::cookTextures(paths, settings.maxTextureSize, settings.textureCacheDir, /*pruneDays=*/30);
+    std::println("bc-cook: {} encoded, {} skipped, {} failed, {} pruned, {:.1f}s, cache '{}'", stats.encoded,
+                 stats.skipped, stats.failed, stats.pruned, stats.seconds, settings.textureCacheDir);
+    return stats.failed == 0 ? 0 : 1;
+}
+
 auto main(int argc, char** argv) -> int {
     const auto args = std::span<const char* const>{argv + 1, static_cast<size_t>(argc > 0 ? argc - 1 : 0)};
     auto opts = parseRenderSettings(args);
@@ -82,6 +102,9 @@ auto main(int argc, char** argv) -> int {
     }
     if (opts->dryRun) {
         return runDryRun(*opts);
+    }
+    if (opts->bcCook) {
+        return runBcCook(*opts);
     }
     App app{std::move(*opts)};
     return app.run();

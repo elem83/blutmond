@@ -70,6 +70,11 @@ auto aspectOf(VkFormat format) -> VkImageAspectFlags;
 // Bytes per pixel of a format (the estimate used for the transient byte accounting).
 auto formatPixelBytes(VkFormat format) -> uint64_t;
 
+auto blockBytesOf(VkFormat format) -> uint32_t;
+auto isBlockCompressed(VkFormat format) -> bool;
+auto blockMipBytes(VkFormat format, uint32_t width, uint32_t height, uint32_t level) -> uint64_t;
+auto blockChainBytes(VkFormat format, uint32_t width, uint32_t height, uint32_t mips) -> uint64_t;
+
 class ScreenImage final : public ScreenResources {
    public:
     // desc.extent is ignored (the width/height come from `extent`; depth is forced to 1).
@@ -100,7 +105,6 @@ class ScreenImage final : public ScreenResources {
 // Postcondition: all mips/layers in SHADER_READ_ONLY_OPTIMAL.
 void generateMips(VkCommandBuffer cmd, const Image& image);
 
-
 class UploadContext {
    public:
     struct Region {
@@ -119,6 +123,8 @@ class UploadContext {
     void uploadBuffer(const Buffer& dst, VkDeviceSize dstOffset, std::span<const std::byte> data);
 
     void uploadImage2D(const Image& dst, std::span<const std::byte> data);
+
+    void uploadImage2DCompressed(const Image& dst, std::span<const std::byte> data);
 
     // Runs fn(VkCommandBuffer) on the pending command buffer and flush()es (blocking).
     template <typename Fn>
