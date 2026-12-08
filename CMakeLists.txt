@@ -29,7 +29,7 @@ endforeach()
 if(BLUTMOND_LINT)
     find_program(T clang-tidy)
     if(T)
-        set(CMAKE_CXX_CLANG_TIDY "${T}" "--config-file=${CMAKE_SOURCE_DIR}/.clang-tidy")
+        set(CMAKE_CXX_CLANG_TIDY "${T}" "--config-file=${CMAKE_CURRENT_SOURCE_DIR}/.clang-tidy")
     endif()
 endif()
 
@@ -89,7 +89,7 @@ function(blutmond_warnings target)
     )
 endfunction()
 
-include(cmake/CPM.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake)
 set(CPM_SOURCE_CACHE "$ENV{HOME}/.cache/CPM" CACHE PATH "")
 set(VOLK_PULL_IN_VULKAN OFF CACHE BOOL "" FORCE)
 set(CMAKE_DISABLE_FIND_PACKAGE_simdjson TRUE CACHE BOOL "" FORCE)
@@ -128,11 +128,11 @@ endfunction()
 
 # core: shader-shared data layouts and CPU scene data, no Vulkan.
 file(GLOB_RECURSE BLUTMOND_CORE_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/src/shared/*.cpp
-    ${CMAKE_SOURCE_DIR}/src/core/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/shared/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp)
 add_library(blutmond_core STATIC ${BLUTMOND_CORE_SOURCES})
 blutmond_warnings(blutmond_core)
-target_include_directories(blutmond_core PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(blutmond_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(blutmond_core PUBLIC glm::glm)
 target_precompile_headers(blutmond_core PRIVATE
     <glm/glm.hpp> <vector> <string_view> <string> <memory>)
@@ -141,10 +141,10 @@ target_compile_definitions(blutmond_core PUBLIC
     VMA_STATIC_VULKAN_FUNCTIONS=0
     VMA_DYNAMIC_VULKAN_FUNCTIONS=0
     SLANGC_EXE="${SLANGC}"
-    SHADER_SRC_DIR="${CMAKE_SOURCE_DIR}/shaders")
+    SHADER_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 
 # gfx: Vulkan device context, resources, swapchain, bindless and pipelines.
-file(GLOB BLUTMOND_GFX_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/gfx/*.cpp)
+file(GLOB BLUTMOND_GFX_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/*.cpp)
 list(FILTER BLUTMOND_GFX_SOURCES EXCLUDE REGEX "/src/gfx/(graph|graph_exec)\\.cpp$")
 add_library(blutmond_gfx STATIC ${BLUTMOND_GFX_SOURCES})
 blutmond_warnings(blutmond_gfx)
@@ -154,14 +154,14 @@ target_link_libraries(blutmond_gfx PUBLIC
     blutmond_core glfw volk::volk GPUOpen::VulkanMemoryAllocator)
 
 add_library(blutmond_rendergraph STATIC
-    ${CMAKE_SOURCE_DIR}/src/gfx/graph.cpp
-    ${CMAKE_SOURCE_DIR}/src/gfx/graph_exec.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/graph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/graph_exec.cpp)
 blutmond_warnings(blutmond_rendergraph)
 blutmond_pch(blutmond_rendergraph)
 target_link_libraries(blutmond_rendergraph PUBLIC blutmond_gfx)
 
 # renderer: all render passes. It knows the graphs and GPU resources, not the scene loader.
-file(GLOB BLUTMOND_RENDERER_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/render/*.cpp)
+file(GLOB BLUTMOND_RENDERER_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/render/*.cpp)
 add_library(blutmond_renderer STATIC ${BLUTMOND_RENDERER_SOURCES})
 blutmond_warnings(blutmond_renderer)
 blutmond_pch(blutmond_renderer)
@@ -171,8 +171,8 @@ add_library(blutmond_runtime INTERFACE)
 target_link_libraries(blutmond_runtime INTERFACE blutmond_scene blutmond_renderer)
 
 file(GLOB BLUTMOND_FRAME_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/src/frame/*.cpp
-    ${CMAKE_SOURCE_DIR}/src/frame/passes/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/frame/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/frame/passes/*.cpp)
 add_library(blutmond_frames STATIC ${BLUTMOND_FRAME_SOURCES})
 blutmond_warnings(blutmond_frames)
 target_link_libraries(blutmond_frames PUBLIC blutmond_rendergraph blutmond_runtime)
@@ -181,11 +181,11 @@ add_library(blutmond_scene_cpu STATIC
     src/scene/runtime/runtime_core.cpp
     src/scene/runtime/arena_core.cpp)
 blutmond_warnings(blutmond_scene_cpu)
-target_include_directories(blutmond_scene_cpu PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(blutmond_scene_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(blutmond_scene_cpu PUBLIC blutmond_core)
 
 # scene: CPU/GPU scene loading, the scene collection and its ray tracing / lights data.
-file(GLOB BLUTMOND_SCENE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/scene/*.cpp)
+file(GLOB BLUTMOND_SCENE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/scene/*.cpp)
 add_library(blutmond_scene STATIC ${BLUTMOND_SCENE_SOURCES})
 blutmond_warnings(blutmond_scene)
 blutmond_pch(blutmond_scene)
@@ -206,20 +206,23 @@ blutmond_pch(blutmond_lib)
 target_include_directories(blutmond_lib SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(blutmond_lib PUBLIC blutmond_scene blutmond_frames imgui)
 
-# app: the CLI, the frame loop and the diagnostics of the standalone binary.
-add_executable(blutmond
-    src/main.cpp
-    src/app.cpp
-    src/app_flicker.cpp
-    src/host_device.cpp)
-blutmond_warnings(blutmond)
-target_include_directories(blutmond SYSTEM PRIVATE ${stb_SOURCE_DIR})
-target_link_libraries(blutmond PRIVATE blutmond_lib)
+option(BLUTMOND_BUILD_APP "Build the standalone blutmond executable" ${PROJECT_IS_TOP_LEVEL})
+if(BLUTMOND_BUILD_APP)
+    # app: the CLI, the frame loop and the diagnostics of the standalone binary.
+    add_executable(blutmond
+        src/main.cpp
+        src/app.cpp
+        src/app_flicker.cpp
+        src/host_device.cpp)
+    blutmond_warnings(blutmond)
+    target_include_directories(blutmond SYSTEM PRIVATE ${stb_SOURCE_DIR})
+    target_link_libraries(blutmond PRIVATE blutmond_lib)
+endif()
 
-file(GLOB BLUTMOND_SHADER_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/*.slang)
+file(GLOB BLUTMOND_SHADER_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang)
 file(GLOB_RECURSE BLUTMOND_SHADER_INCLUDES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/shaders/common/*.slang ${CMAKE_SOURCE_DIR}/src/shared/*.inl
-    ${CMAKE_SOURCE_DIR}/scripts/check_layout.py)
+    ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/*.slang ${CMAKE_CURRENT_SOURCE_DIR}/src/shared/*.inl
+    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_layout.py)
 # SPIR-V Tools are optional: they only check shaders at build time.
 foreach(tool spirv-val spirv-dis)
     string(TOUPPER ${tool} var)
@@ -267,14 +270,14 @@ foreach(src ${BLUTMOND_SHADER_SOURCES})
     endif()
     set(layout_check_cmd "")
     if(name STREQUAL "layout_check" AND SPIRV_DIS)
-        set(layout_check_cmd COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_layout.py ${SPIRV_DIS} ${spv} ${CMAKE_SOURCE_DIR}/src/shared)
+        set(layout_check_cmd COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_layout.py ${SPIRV_DIS} ${spv} ${CMAKE_CURRENT_SOURCE_DIR}/src/shared)
     endif()
     add_custom_command(
         OUTPUT ${spv}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
         COMMAND ${SLANGC} ${src} -target spirv -profile spirv_1_6
                 -capability spvMeshShadingEXT -capability spvRayQueryKHR -capability spvInt64Atomics
-                -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders -o ${spv}
+                -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders -o ${spv}
         ${spirv_val_cmd}
         ${layout_check_cmd}
         DEPENDS ${src} ${BLUTMOND_SHADER_INCLUDES}
@@ -287,14 +290,14 @@ endforeach()
 # be created on GPUs without VK_KHR_ray_query (the loader picks these when the feature is absent).
 set(BLUTMOND_RAY_TRACING_SHADERS shade_opaque reflection forward_glass)
 foreach(name ${BLUTMOND_RAY_TRACING_SHADERS})
-    set(src ${CMAKE_SOURCE_DIR}/shaders/${name}.slang)
+    set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang)
     set(spv ${CMAKE_BINARY_DIR}/shaders/${name}.raster.spv)
     add_custom_command(
         OUTPUT ${spv}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
         COMMAND ${SLANGC} ${src} -target spirv -profile spirv_1_6
                 -capability spvMeshShadingEXT -capability spvInt64Atomics -DBLUTMOND_RASTER=1
-                -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders -o ${spv}
+                -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders -o ${spv}
         ${spirv_val_cmd}
         DEPENDS ${src} ${BLUTMOND_SHADER_INCLUDES}
         COMMENT "slangc ${name}.slang (raster variant)"
@@ -310,16 +313,18 @@ endif()
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
-    COMMAND ${SLANGC} ${CMAKE_SOURCE_DIR}/shaders/draw_visbuffer.slang -target spirv -profile spirv_1_6
+    COMMAND ${SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/draw_visbuffer.slang -target spirv -profile spirv_1_6
             -capability spvInt64Atomics -DBLUTMOND_RASTER=1
-            -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_SOURCE_DIR}/shaders
+            -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders
             -o ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv
     ${spirv_val_cmd_draw}
-    DEPENDS ${CMAKE_SOURCE_DIR}/shaders/draw_visbuffer.slang ${BLUTMOND_SHADER_INCLUDES}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/draw_visbuffer.slang ${BLUTMOND_SHADER_INCLUDES}
     COMMENT "slangc draw_visbuffer.slang (raster variant)"
     VERBATIM)
 list(APPEND BLUTMOND_SHADER_SPVS ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv)
 
 add_custom_target(blutmond_shaders DEPENDS ${BLUTMOND_SHADER_SPVS})
-add_dependencies(blutmond blutmond_shaders)
+if(BLUTMOND_BUILD_APP)
+    add_dependencies(blutmond blutmond_shaders)
+endif()
 
