@@ -377,16 +377,18 @@ void SceneRuntime::initRuntimeFromCollection() {
     for (uint32_t m = 0; m < static_cast<uint32_t>(source.materials.size()); ++m) {
         (void)materialTable_.emplace(MaterialRecord{.row = m});
     }
-    for (size_t e = 0; e < source.entityGroups.size(); ++e) {
-        scene::runtime::InstanceRecord record;
-        record.group = source.entityGroups[e];
-        record.world = source.entityWorld[e];
-        record.prevWorld = record.world;
-        record.radiusScale =
-            e < source.entityRadiusScale.size() ? source.entityRadiusScale[e] : worldRadiusScale(record.world);
-        record.visible = true;
-        record.castShadows = true;
-        core_.insertLoadedInstance(record);
+    if (lastSettings_.spawnLoadedInstances) {
+        for (size_t e = 0; e < source.entityGroups.size(); ++e) {
+            scene::runtime::InstanceRecord record;
+            record.group = source.entityGroups[e];
+            record.world = source.entityWorld[e];
+            record.prevWorld = record.world;
+            record.radiusScale =
+                e < source.entityRadiusScale.size() ? source.entityRadiusScale[e] : worldRadiusScale(record.world);
+            record.visible = true;
+            record.castShadows = true;
+            core_.insertLoadedInstance(record);
+        }
     }
     entityTransforms_ = {};
     entityMeshGroups_ = {};

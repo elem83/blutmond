@@ -54,6 +54,7 @@ struct SceneLoadSettings {
     std::filesystem::path assetCacheDir = "cache/assets";
     bool noShadows = false;    // --no-shadows: skip the RtScene
     bool buildRt = false;      // build the RtScene even with noShadows (the DEBUG_VIEW_TRACE_PRIMARY raster-match test)
+    bool spawnLoadedInstances = true;
     uint32_t debugLights = 0;  // --debug-lights N
     TransparencyMode transparencyMode = TransparencyMode::LegacyCutout;  // --transparency: load-time routing
 };
