@@ -69,10 +69,24 @@ auto createComputePipeline(const Context& ctx, const Bindless& bindless, VkShade
         .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO,
         .requiredSubgroupSize = 32,
     };
+    // Only require wave32 where the device offers it. A required size outside
+    // [minSubgroupSize, maxSubgroupSize] is undefined behaviour; RADV used to accept it and then abort
+    // in ACO ("Unsupported opcode: s_and_saveexec_b32") on wave64-only hardware. The shaders that ask
+    // for subgroup32 use only subgroup-uniform primitives (WaveActiveCountBits / WavePrefixCountBits /
+    // WaveIsFirstLane), which are correct at the natural wave size, just coarser.
+    const bool wantSubgroup32 = subgroup32 && ctx.supportsSubgroupSize(32);
+    if (subgroup32 && !wantSubgroup32) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            std::println(stderr, "note: wave32 unavailable (subgroup size {}-{}), running '{}' at the natural wave size",
+                         ctx.features.minSubgroupSize, ctx.features.maxSubgroupSize, entry);
+        }
+    }
     const VkComputePipelineCreateInfo ci{
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                  .pNext = subgroup32 ? &subgroupCI : nullptr,
+                  .pNext = wantSubgroup32 ? &subgroupCI : nullptr,
                   .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                   .module = module,
                   .pName = entry},

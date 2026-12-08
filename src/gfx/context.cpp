@@ -178,6 +178,12 @@ auto hasName(const std::vector<std::string>& names, std::string_view n) -> bool 
 
 }  // namespace
 
+// Wave32 is what s_and_saveexec_b32 and friends need; gfx9 (Vega/Renoir/Polaris) cannot encode it.
+auto wave32Available(const FeatureSet& f) -> bool {
+    return f.subgroupSizeControl && f.minSubgroupSize <= 32 && f.maxSubgroupSize >= 32 &&
+           (f.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+}
+
 auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain) -> DeviceCaps {
     const auto exts = enumerateDeviceExtensions(phys);
     DeviceCaps caps;
@@ -196,6 +202,16 @@ auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain) -> DeviceCaps {
     chain.link(caps.hasMeshExt, caps.hasRayQueryExt, caps.hasAccelerationStructureExt, caps.imageAtomicExt);
     vkGetPhysicalDeviceFeatures2(phys, &chain.f2);
     caps.features = chain.toSet();
+
+    // Propagate the subgroup size range: properties, so read separately from the feature chain.
+    VkPhysicalDeviceSubgroupSizeControlProperties subgroupProps{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
+    VkPhysicalDeviceProperties2 props{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    props.pNext = &subgroupProps;
+    vkGetPhysicalDeviceProperties2(phys, &props);
+    caps.features.minSubgroupSize = subgroupProps.minSubgroupSize;
+    caps.features.maxSubgroupSize = subgroupProps.maxSubgroupSize;
+    caps.features.requiredSubgroupSizeStages = subgroupProps.requiredSubgroupSizeStages;
     caps.meshSupported = caps.hasMeshExt && caps.features.meshShader;
     caps.rayTracingSupported = caps.hasRayQueryExt && caps.hasAccelerationStructureExt &&
                                caps.hasDeferredHostOperationsExt && caps.features.rayQuery &&
@@ -515,6 +531,8 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
     ctx.props.pNext = nullptr;
     ctx.asProps.pNext = nullptr;
     std::println("Selected device: {}", &ctx.props.properties.deviceName[0]);
+    std::println("  subgroup size: {}-{}{}", caps.features.minSubgroupSize, caps.features.maxSubgroupSize,
+                 wave32Available(caps.features) ? " (wave32 available)" : " (wave32 unavailable)");
 
     if (!caps.rayTracingSupported) {
         std::println(stderr,
@@ -530,6 +548,10 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
     EnabledDevice created = createDeviceFromCaps(ctx.phys, ctx.queueFamily, caps, config.needSwapchain);
     ctx.device = std::move(created.device);
     ctx.features = created.features;
+    // createDeviceFromCaps only round-trips the feature bits; the subgroup size range is a property.
+    ctx.features.minSubgroupSize = caps.features.minSubgroupSize;
+    ctx.features.maxSubgroupSize = caps.features.maxSubgroupSize;
+    ctx.features.requiredSubgroupSizeStages = caps.features.requiredSubgroupSizeStages;
     volkLoadDevice(ctx.device.get());
     vkGetDeviceQueue(ctx.device.get(), ctx.queueFamily, 0, &ctx.queue);
 

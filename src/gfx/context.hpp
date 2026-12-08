@@ -36,6 +36,11 @@ struct FeatureSet {
     bool subgroupSizeControl = false;
     bool computeFullSubgroups = false;
     bool shaderDemoteToHelperInvocation = false;
+    // VkPhysicalDeviceSubgroupSizeControlProperties: which sizes a pipeline may require.
+    // Property values, not feature bits: only the bits above are affected by fromSet().
+    uint32_t minSubgroupSize = 64;
+    uint32_t maxSubgroupSize = 64;
+    VkShaderStageFlags requiredSubgroupSizeStages = 0;
     // VK_EXT_mesh_shader
     bool meshShader = false;
     bool taskShader = false;
@@ -70,6 +75,16 @@ struct Context {
     VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps{};
     FeatureSet features{};
     bool headless = false;
+
+    // Whether a compute pipeline may be created with this exact required subgroup size. Asking for a
+    // size outside the device's range is undefined behaviour: RADV accepts the request and ACO then
+    // emits wave32 instructions its gfx9 assembler cannot encode ("Unsupported opcode:
+    // s_and_saveexec_b32") and aborts the process. Every requiredSubgroupSize request goes through here.
+    [[nodiscard]] auto supportsSubgroupSize(uint32_t size) const -> bool {
+        return features.subgroupSizeControl && size >= features.minSubgroupSize &&
+               size <= features.maxSubgroupSize &&
+               (features.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+    }
 };
 
 // Context creation options; deliberately free of app/CLI types.

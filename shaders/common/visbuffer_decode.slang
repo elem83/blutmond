@@ -155,19 +155,29 @@ struct SurfaceSample {
     uint material_class;
 };
 
-SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
+// One filtered material fetch for every surface evaluation. The raster paths have screen-space uv
+// derivatives and filter with SampleGrad; a ray hit has no derivatives, so it takes mip 0 (documented
+// aliasing on bounce paths) with SampleLevel. useGradients is a literal at every call site, so the
+// branch folds away.
+float4 bmSampleMaterial(uint texIndex, SamplerState s, TriangleGeometry geo, bool useGradients)
+{
+    const Texture2D<float4> t = tex[NonUniformResourceIndex(texIndex)];
+    return useGradients ? t.SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy) : t.SampleLevel(s, geo.uv, 0.0);
+}
+
+SurfaceSample evalSurfaceImpl(GlobalData* g, TriangleGeometry geo, bool useGradients)
 {
     const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, geo.materialIndex)];
     const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
 
     SurfaceSample r;
-    const float4 base = m.base_color * tex[NonUniformResourceIndex(m.diffuse_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy);
+    const float4 base = m.base_color * bmSampleMaterial(m.diffuse_tex, s, geo, useGradients);
     r.albedo = base.rgb;
     r.alpha = base.a;
 
     r.normal = geo.worldNormal;
     if (m.normal_tex != 0u) {
-        const float3 raw = tex[NonUniformResourceIndex(m.normal_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).xyz * 2.0 - 1.0;
+        const float3 raw = bmSampleMaterial(m.normal_tex, s, geo, useGradients).xyz * 2.0 - 1.0;
         const float2 xy = raw.xy;
         const float z = raw.z >= 0.0 ? raw.z : sqrt(max(0.0, 1.0 - dot(xy, xy)));
         const float3 nts = normalize(float3(xy * m.normal_scale, max(z, 1.0e-4)));
@@ -178,7 +188,7 @@ SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
     r.metalness = m.metalness;
     if (m.roughness_metalness_tex != 0u) {
         // glTF packing: G = roughness, B = metalness; multiplied with the factors.
-        const float4 rm = tex[NonUniformResourceIndex(m.roughness_metalness_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy);
+        const float4 rm = bmSampleMaterial(m.roughness_metalness_tex, s, geo, useGradients);
         r.roughness *= rm.g;
         r.metalness *= rm.b;
     }
@@ -187,41 +197,41 @@ SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
 
     r.emissive = m.emissive;
     if (m.emissive_tex != 0u && any(m.emissive > 0.0)) {
-        r.emissive *= tex[NonUniformResourceIndex(m.emissive_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).rgb;
+        r.emissive *= bmSampleMaterial(m.emissive_tex, s, geo, useGradients).rgb;
     }
 
     r.ior = m.ior;
     r.transmission = m.transmission;
     if (m.transmission_tex != 0u) {
-        r.transmission *= tex[NonUniformResourceIndex(m.transmission_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).r;
+        r.transmission *= bmSampleMaterial(m.transmission_tex, s, geo, useGradients).r;
     }
     r.thickness = m.volume_thickness;
     if (m.thickness_tex != 0u) {
-        r.thickness *= tex[NonUniformResourceIndex(m.thickness_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).g;
+        r.thickness *= bmSampleMaterial(m.thickness_tex, s, geo, useGradients).g;
     }
     r.attenuation_distance = m.attenuation_distance;
     r.attenuation_color = m.attenuation_color;
     r.specular_factor = m.specular_factor;
     if (m.specular_tex != 0u) {
-        r.specular_factor *= tex[NonUniformResourceIndex(m.specular_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).a;
+        r.specular_factor *= bmSampleMaterial(m.specular_tex, s, geo, useGradients).a;
     }
     r.specular_color = m.specular_color;
     if (m.specular_color_tex != 0u) {
         r.specular_color *=
-            tex[NonUniformResourceIndex(m.specular_color_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).rgb;
+            bmSampleMaterial(m.specular_color_tex, s, geo, useGradients).rgb;
     }
     r.clearcoat = m.clearcoat;
     if (m.clearcoat_tex != 0u) {
-        r.clearcoat *= tex[NonUniformResourceIndex(m.clearcoat_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).r;
+        r.clearcoat *= bmSampleMaterial(m.clearcoat_tex, s, geo, useGradients).r;
     }
     r.clearcoat_roughness = saturate(m.clearcoat_roughness);
     if (m.clearcoat_roughness_tex != 0u) {
-        r.clearcoat_roughness *= tex[NonUniformResourceIndex(m.clearcoat_roughness_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).g;
+        r.clearcoat_roughness *= bmSampleMaterial(m.clearcoat_roughness_tex, s, geo, useGradients).g;
         r.clearcoat_roughness = saturate(r.clearcoat_roughness);
     }
     r.clearcoat_normal = geo.geometricNormal;
     if (m.clearcoat_normal_tex != 0u) {
-        const float3 craw = tex[NonUniformResourceIndex(m.clearcoat_normal_tex)].SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy).xyz * 2.0 - 1.0;
+        const float3 craw = bmSampleMaterial(m.clearcoat_normal_tex, s, geo, useGradients).xyz * 2.0 - 1.0;
         const float2 cxy = craw.xy;
         const float cz = craw.z >= 0.0 ? craw.z : sqrt(max(0.0, 1.0 - dot(cxy, cxy)));
         const float3 cnts = normalize(float3(cxy * m.clearcoat_normal_scale, max(cz, 1.0e-4)));
@@ -232,78 +242,14 @@ SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
     return r;
 }
 
+// Raster paths (gbuffer, shading, glass, debug view): filtered, screen-space derivatives available.
+SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
+{
+    return evalSurfaceImpl(g, geo, true);
+}
+
+// Ray-hit paths (reflection, GI, hit shading): mip 0, no derivatives.
 SurfaceSample evalSurfaceRT(GlobalData* g, TriangleGeometry geo)
 {
-    const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, geo.materialIndex)];
-    const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
-
-    SurfaceSample r;
-    const float4 base = m.base_color * tex[NonUniformResourceIndex(m.diffuse_tex)].SampleLevel(s, geo.uv, 0.0);
-    r.albedo = base.rgb;
-    r.alpha = base.a;
-
-    r.normal = geo.worldNormal;
-    if (m.normal_tex != 0u) {
-        const float3 raw = tex[NonUniformResourceIndex(m.normal_tex)].SampleLevel(s, geo.uv, 0.0).xyz * 2.0 - 1.0;
-        const float2 xy = raw.xy;
-        const float z = raw.z >= 0.0 ? raw.z : sqrt(max(0.0, 1.0 - dot(xy, xy)));
-        const float3 nts = normalize(float3(xy * m.normal_scale, max(z, 1.0e-4)));
-        r.normal = normalize(geo.tangent * nts.x + geo.bitangent * nts.y + geo.worldNormal * nts.z);
-    }
-
-    r.roughness = m.roughness;
-    r.metalness = m.metalness;
-    if (m.roughness_metalness_tex != 0u) {
-        const float4 rm = tex[NonUniformResourceIndex(m.roughness_metalness_tex)].SampleLevel(s, geo.uv, 0.0);
-        r.roughness *= rm.g;
-        r.metalness *= rm.b;
-    }
-    r.roughness = saturate(r.roughness);
-    r.metalness = saturate(r.metalness);
-
-    r.emissive = m.emissive;
-    if (m.emissive_tex != 0u && any(m.emissive > 0.0)) {
-        r.emissive *= tex[NonUniformResourceIndex(m.emissive_tex)].SampleLevel(s, geo.uv, 0.0).rgb;
-    }
-
-    // KHR tail (ray hits use SampleLevel(0): no derivatives, documented mip aliasing).
-    r.ior = m.ior;
-    r.transmission = m.transmission;
-    if (m.transmission_tex != 0u) {
-        r.transmission *= tex[NonUniformResourceIndex(m.transmission_tex)].SampleLevel(s, geo.uv, 0.0).r;
-    }
-    r.thickness = m.volume_thickness;
-    if (m.thickness_tex != 0u) {
-        r.thickness *= tex[NonUniformResourceIndex(m.thickness_tex)].SampleLevel(s, geo.uv, 0.0).g;
-    }
-    r.attenuation_distance = m.attenuation_distance;
-    r.attenuation_color = m.attenuation_color;
-    r.specular_factor = m.specular_factor;
-    if (m.specular_tex != 0u) {
-        r.specular_factor *= tex[NonUniformResourceIndex(m.specular_tex)].SampleLevel(s, geo.uv, 0.0).a;
-    }
-    r.specular_color = m.specular_color;
-    if (m.specular_color_tex != 0u) {
-        r.specular_color *= tex[NonUniformResourceIndex(m.specular_color_tex)].SampleLevel(s, geo.uv, 0.0).rgb;
-    }
-    r.clearcoat = m.clearcoat;
-    if (m.clearcoat_tex != 0u) {
-        r.clearcoat *= tex[NonUniformResourceIndex(m.clearcoat_tex)].SampleLevel(s, geo.uv, 0.0).r;
-    }
-    r.clearcoat_roughness = saturate(m.clearcoat_roughness);
-    if (m.clearcoat_roughness_tex != 0u) {
-        r.clearcoat_roughness *= tex[NonUniformResourceIndex(m.clearcoat_roughness_tex)].SampleLevel(s, geo.uv, 0.0).g;
-        r.clearcoat_roughness = saturate(r.clearcoat_roughness);
-    }
-    r.clearcoat_normal = geo.geometricNormal;
-    if (m.clearcoat_normal_tex != 0u) {
-        const float3 craw = tex[NonUniformResourceIndex(m.clearcoat_normal_tex)].SampleLevel(s, geo.uv, 0.0).xyz * 2.0 - 1.0;
-        const float2 cxy = craw.xy;
-        const float cz = craw.z >= 0.0 ? craw.z : sqrt(max(0.0, 1.0 - dot(cxy, cxy)));
-        const float3 cnts = normalize(float3(cxy * m.clearcoat_normal_scale, max(cz, 1.0e-4)));
-        r.clearcoat_normal = normalize(geo.tangent * cnts.x + geo.bitangent * cnts.y + geo.geometricNormal * cnts.z);
-    }
-    r.blend_mode = m.blend_mode;
-    r.material_class = m.material_class;
-    return r;
+    return evalSurfaceImpl(g, geo, false);
 }
