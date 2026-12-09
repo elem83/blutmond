@@ -1,6 +1,7 @@
 #include "frame/passes/passes.hpp"
 
 #include "frame/scene_keys.hpp"
+#include "frame/view_keys.hpp"
 
 #include "render/gtao.hpp"
 #include "render/transmittance.hpp"
@@ -93,6 +94,8 @@ void gtaoPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSetti
         graph,
         {.depth = state.depth,
          .normal = state.gbuffer.geomNormalFull,
+         .velocity = state.gbuffer.velocity,
+         .history = view.resources().history(builder, frame::view_keys::kAoHistory),
          .targets = {.depth = gtaoDepth, .term0 = gtaoTerms[0], .term1 = gtaoTerms[1], .edges = gtaoEdges}},
         state.globals,
         {.quality = settings.aoQuality,

@@ -3,8 +3,10 @@
 
 #ifdef __SLANG__
 static const uint GTAO_MAX_MIPS = 5u;
+static const uint GTAO_PUSH_HISTORY_VALID = 1u;
 #else
 constexpr uint GTAO_MAX_MIPS = 5U;
+constexpr uint GTAO_PUSH_HISTORY_VALID = 1U;
 #endif
 
 struct GtaoPush {
@@ -27,6 +29,9 @@ struct GtaoPush {
     float final_power;    // occlusion = pow(occlusion, final_power)
     float thin_occluder;  // thin occluder compensation [0, 0.7]
     float denoise_beta;
+    uint velocity_slot;
+    uint history_slot;
+    uint flags;
 };
 
 #ifndef __SLANG__
@@ -35,6 +40,7 @@ struct GtaoPush {
 static_assert(offsetof(GtaoPush, depth_slot) == 8 && offsetof(GtaoPush, out_edges_slot) == 28 && offsetof(GtaoPush, mip_slot) == 32 &&
               offsetof(GtaoPush, mip_count) == 52 && offsetof(GtaoPush, scale) == 56 && offsetof(GtaoPush, size) == 60 &&
               offsetof(GtaoPush, slices) == 68 && offsetof(GtaoPush, final_apply) == 76 && offsetof(GtaoPush, radius) == 80 &&
-              offsetof(GtaoPush, denoise_beta) == 96);
-static_assert(sizeof(GtaoPush) == 104 && sizeof(GtaoPush) <= 128);  // 100 bytes of members, 8-aligned
+              offsetof(GtaoPush, denoise_beta) == 96 && offsetof(GtaoPush, velocity_slot) == 100 &&
+              offsetof(GtaoPush, history_slot) == 104 && offsetof(GtaoPush, flags) == 108);
+static_assert(sizeof(GtaoPush) == 112 && sizeof(GtaoPush) <= 128);
 #endif

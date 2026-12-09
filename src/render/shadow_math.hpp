@@ -16,7 +16,7 @@ inline constexpr uint32_t kShadowTemporalRays =
 inline constexpr uint32_t kShadowMaxRays = 8;
 inline constexpr uint32_t kShadowDefaultFilter =
     3;  // temporal mode: a-trous iterations (the spatial mode has its one blur)
-inline constexpr uint32_t kShadowDefaultScale = 2;
+inline constexpr uint32_t kShadowDefaultScale = 1;
 inline constexpr uint32_t kShadowMaxFilter = 5;
 inline constexpr float kShadowDefaultSunAngleDeg = 1.0F;
 inline constexpr float kShadowMaxSunAngleDeg = 10.0F;

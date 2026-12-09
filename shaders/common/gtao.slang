@@ -35,10 +35,10 @@ uint gtaoHilbertIndex(uint x, uint y)
     return index;
 }
 
-float2 gtaoR2Noise(uint2 px)
+float2 gtaoR2Noise(uint2 px, uint frame = 0u)
 {
-    const float index = float(gtaoHilbertIndex(px.x, px.y));
-    return frac(float2(0.5, 0.5) + index * float2(0.75487766624669276005, 0.5698402909980532659114));
+    const uint index = gtaoHilbertIndex(px.x, px.y) + 288u * (frame & 63u);
+    return frac(float2(0.5, 0.5) + float(index) * float2(0.75487766624669276005, 0.5698402909980532659114));
 }
 
 float gtaoDepthMipWeight(float maxDepth, float depth, float radius, float falloffRange)

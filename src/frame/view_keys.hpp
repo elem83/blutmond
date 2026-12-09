@@ -17,6 +17,10 @@ struct ReflectionHistory {
     static constexpr std::string_view name = "reflection.history";
 };
 
+struct AoHistory {
+    static constexpr std::string_view name = "ao.history";
+};
+
 struct Hiz {
     static constexpr std::string_view name = "hiz";
 };
@@ -53,6 +57,7 @@ struct ExposureState {
 inline constexpr TaaHistory kTaaHistory{};
 inline constexpr DepthParity kDepthParity{};
 inline constexpr ReflectionHistory kReflectionHistory{};
+inline constexpr AoHistory kAoHistory{};
 
 struct TransparentDraws {
     static constexpr std::string_view name = "transparent.draws";

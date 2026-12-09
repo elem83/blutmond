@@ -25,7 +25,7 @@ uint2 fullPixelOf(GlobalData* g, uint2 shadowTexel)
 }
 
 groupshared uint sVoteBlocked;
-groupshared uint sVoteTraced;
+groupshared uint sVoteLit;
 
 bool traceDiskRay(GlobalData* g, float3 worldPos, float3 Ng, uint k, uint rays, float rotation, out float hitT)
 {
@@ -67,49 +67,41 @@ void shadowTraceSpatial(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
     }
     const uint rays = clamp(g->shadow_rays, 1u, SHADOW_MAX_RAYS);
     const float rotation = shadowSpatialRotation(px);
-    const uint voteRay = rays - 1u - (rays > 1u ? ((px.x + px.y) & 1u) : 0u);
-    float blocked = 0.0;
-    float distSum = 0.0;
     if (groupIndex == 0u) {
         sVoteBlocked = 0u;
-        sVoteTraced = 0u;
+        sVoteLit = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     if (needRays) {
-        float hitT;
-        const bool hit = traceDiskRay(g, worldPos, Ng, voteRay, rays, rotation, hitT);
-        if (hit) {
-            blocked = 1.0;
-            distSum = hitT;
-        }
-        InterlockedAdd(sVoteTraced, 1u);
-        InterlockedAdd(sVoteBlocked, hit ? 1u : 0u);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    const uint voteBlocked = sVoteBlocked;
-    const uint voteTraced = sVoteTraced;
-    const bool uniform = voteBlocked == 0u || voteBlocked == voteTraced;
-    if (groupIndex == 0u) {
-        flagsImg[pc.flags_storage_slot][gid.xy] = uniform ? 0u : 1u;  // the blur must not skip the surroundings of a group with an edge / penumbra
-    }
-    float traced = 1.0;
-    if (needRays && rays > 1u && !uniform) {
+        float blocked = 0.0;
+        float distSum = 0.0;
         for (uint k = 0u; k < rays; ++k) {
-            if (k != voteRay) {
-                float hitT;
-                if (traceDiskRay(g, worldPos, Ng, k, rays, rotation, hitT)) {
-                    blocked += 1.0;
-                    distSum += hitT;
-                }
+            float hitT;
+            if (traceDiskRay(g, worldPos, Ng, k, rays, rotation, hitT)) {
+                blocked += 1.0;
+                distSum += hitT;
             }
         }
-        traced = float(rays);
-    }
-    if (needRays) {
-        result = float2(1.0 - blocked / traced, blocked > 0.0 ? distSum / blocked : 0.0);
+        result = float2(1.0 - blocked / float(rays), blocked > 0.0 ? distSum / blocked : 0.0);
     }
     if (inside) {
         rawImg[pc.out_slot][px] = result;
+        if (result.x < 0.999) {
+            InterlockedAdd(sVoteBlocked, 1u);
+        }
+        if (result.x > 0.001) {
+            InterlockedAdd(sVoteLit, 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (groupIndex == 0u) {
+        uint groupFlag = 0u;
+        if (sVoteBlocked > 0u && sVoteLit > 0u) {
+            groupFlag = 2u;
+        } else if (sVoteBlocked > 0u) {
+            groupFlag = 1u;
+        }
+        flagsImg[pc.flags_storage_slot][gid.xy] = groupFlag;
     }
 }
 
@@ -212,14 +204,16 @@ void shadowBlur(uint3 tid : SV_DispatchThreadID)
 
     const int2 group = ip / 8;
     const int2 hiGroup = (hiPx / 8);
-    bool needed = false;
+    uint flagMask = 0u;
     [unroll]
     for (int gy = -1; gy <= 1; ++gy) {
         [unroll]
         for (int gx = -1; gx <= 1; ++gx) {
-            needed = needed || normalTex[pc.flags_sampled_slot].Load(int3(clamp(group + int2(gx, gy), int2(0, 0), hiGroup), 0)) != 0u;
+            const uint f = normalTex[pc.flags_sampled_slot].Load(int3(clamp(group + int2(gx, gy), int2(0, 0), hiGroup), 0));
+            flagMask |= 1u << min(f, 2u);
         }
     }
+    const bool needed = ((flagMask & 4u) != 0u) || ((flagMask & 3u) == 3u);
     if (!needed) {
         outImg[pc.out_slot][px] = float4(c.x, c.y, viewZ, 0.0);
         return;

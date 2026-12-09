@@ -44,7 +44,7 @@ inline constexpr uint32_t kGtaoDepthMipLevels = 5;
 inline constexpr uint32_t kGtaoDefaultQuality = 2;
 inline constexpr uint32_t kGtaoMaxQuality = 3;
 inline constexpr uint32_t kGtaoDefaultDenoise = 2;
-inline constexpr uint32_t kGtaoDefaultScale = 2;
+inline constexpr uint32_t kGtaoDefaultScale = 1;
 inline constexpr uint32_t kGtaoMaxDenoise = 3;
 inline constexpr float kGtaoDefaultRadius = 0.6F;  // world units (metres at the scale of Intel Sponza)
 inline constexpr float kGtaoSkyDepth =
@@ -86,10 +86,9 @@ inline auto gtaoHilbertIndex(uint32_t x, uint32_t y) -> uint32_t {
 }
 
 // The two noise values (slice rotation, sample offset) of a pixel: the R2 sequence (Roberts 2018) at the Hilbert index
-// of the pixel, frac(0.5 + index * (a1, a2)). XeGTAO adds 288 * (frame % 64) to the index for TAA: not here, the noise
-// is the same every frame.
-inline auto gtaoR2Noise(uint32_t x, uint32_t y) -> glm::vec2 {
-    const float index = static_cast<float>(gtaoHilbertIndex(x, y));
+// of the pixel, frac(0.5 + index * (a1, a2)), temporally shifted by 288 * (frame % 64) as in XeGTAO.
+inline auto gtaoR2Noise(uint32_t x, uint32_t y, uint32_t frame = 0) -> glm::vec2 {
+    const float index = static_cast<float>(gtaoHilbertIndex(x, y) + (288U * (frame & 63U)));
     const float nx = 0.5F + (index * 0.75487766624669276005F);
     const float ny = 0.5F + (index * 0.5698402909980532659114F);
     return {nx - std::floor(nx), ny - std::floor(ny)};

@@ -149,6 +149,13 @@ void View::registerPersistentResources() {
     }
     resources_.addHistory(frame::view_keys::kTaaHistory, taa_.historyDesc(), taa_.resourceSlot(0),
                           taa_.resourceSlot(1));
+    if (resources_.contains(frame::view_keys::kAoHistory)) {
+        resources_.remove(frame::view_keys::kAoHistory);
+    }
+    if (gtao_) {
+        resources_.addHistory(frame::view_keys::kAoHistory, gtao_->historyDesc(), gtao_->resourceSlot(0),
+                              gtao_->resourceSlot(1));
+    }
     if (resources_.contains(frame::view_keys::kReflectionHistory)) {
         resources_.remove(frame::view_keys::kReflectionHistory);
     }

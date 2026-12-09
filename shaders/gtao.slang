@@ -17,6 +17,7 @@
 #include "common/gbuffer_math.slang"
 #include "common/shadow_geometry.slang"
 #include "common/gtao.slang"
+#include "common/taa_math.slang"
 #include "../src/shared/gtao.inl"
 
 [[vk::push_constant]] GtaoPush pc;
@@ -25,6 +26,7 @@
 [[vk::binding(0, 0)]] Texture2D<uint> normalTex[];
 [[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> mipImg[];
 [[vk::binding(2, 0)]] [[vk::image_format("r8")]] RWTexture2D<float> unormImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> rg16fImg[];
 
 uint2 gtaoMipSize(uint mip)
 {
@@ -148,7 +150,7 @@ void gtaoMain(uint3 dtid : SV_DispatchThreadID)
     const float falloffAdd = falloffFrom / falloffRange + 1.0;
 
     float visibility = 0.0;
-    const float2 localNoise = gtaoR2Noise(pixCoord);
+    const float2 localNoise = gtaoR2Noise(pixCoord, g->frame_index);
     const float noiseSlice = localNoise.x;
     const float noiseSample = localNoise.y;
     const float pixelTooCloseThreshold = 1.3;  // an offset under about a pixel is pushed out to the minimum distance
@@ -176,7 +178,7 @@ void gtaoMain(uint3 dtid : SV_DispatchThreadID)
         const float dirDotNormal = dot(orthoDirectionVec, projectedNormalVec);
         const float signNorm = dirDotNormal > 0.0 ? 1.0 : (dirDotNormal < 0.0 ? -1.0 : 0.0);
         float projectedNormalVecLength = length(projectedNormalVec);
-        const float cosNorm = saturate(dot(projectedNormalVec, viewVec) / projectedNormalVecLength);
+        const float cosNorm = saturate(dot(projectedNormalVec, viewVec) / max(projectedNormalVecLength, 1.0e-5));
         const float n = signNorm * gtaoFastAcos(cosNorm);
 
         const float lowHorizonCos0 = cos(n + GTAO_PI_HALF);
@@ -307,4 +309,78 @@ void gtaoDenoise(uint3 dtid : SV_DispatchThreadID)
 
     const float result = sum / sumWeight * (pc.final_apply != 0u ? GTAO_OCCLUSION_TERM_SCALE : 1.0);
     unormImg[pc.out_slot][pixCoord] = saturate(result);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void gtaoTemporal(uint3 dtid : SV_DispatchThreadID)
+{
+    GlobalData* g = pc.globals;
+    const uint2 px = dtid.xy;
+    if (any(px >= pc.size)) {
+        return;
+    }
+    const int2 ip = int2(px);
+    const int2 hiPx = int2(pc.size) - 1;
+    const uint2 fp = min(px * pc.scale, g->render_size - 1u);
+    const float d = depthTex[pc.depth_slot].Load(int3(int2(fp), 0));
+    if (!(d > 0.0)) {
+        rg16fImg[pc.out_slot][px] = float2(1.0, 0.0);
+        return;
+    }
+
+    const float cur = depthTex[pc.src_slot].Load(int3(ip, 0));
+    float lo = cur;
+    float hi = cur;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            const float v = depthTex[pc.src_slot].Load(int3(clamp(ip + int2(dx, dy), int2(0, 0), hiPx), 0));
+            lo = min(lo, v);
+            hi = max(hi, v);
+        }
+    }
+
+    const float viewZ = g->camera.near_plane / d;
+    const float4 tanT = viewRayTanTransform(g);
+    const float3 viewPos = viewPositionFromDepth(tanT, pixelCenterToNdc(g, float2(fp) + 0.5), viewZ);
+    const float3 worldPos = g->camera.position + mul(viewPos, (float3x3)g->camera.view);
+
+    float ao = cur;
+    if ((pc.flags & GTAO_PUSH_HISTORY_VALID) != 0u) {
+        const float2 velocity = tex[pc.velocity_slot].Load(int3(int2(fp), 0)).xy;
+        if (all(abs(velocity) < TAA_INVALID_VELOCITY * 0.5)) {
+            const float2 prevPos = float2(px) + 0.5 - velocity / float(pc.scale);
+            if (all(prevPos >= 0.0) && all(prevPos < float2(pc.size))) {
+                const float expectedPrevZ = -mul(g->camera_prev.view, float4(worldPos, 1.0)).z;
+                const float2 pos = prevPos - 0.5;
+                const int2 base = int2(floor(pos));
+                const float2 f = pos - float2(base);
+                float acc = 0.0;
+                float wsum = 0.0;
+                [unroll]
+                for (int oy = 0; oy <= 1; ++oy) {
+                    [unroll]
+                    for (int ox = 0; ox <= 1; ++ox) {
+                        const int2 q = clamp(base + int2(ox, oy), int2(0, 0), hiPx);
+                        const float2 h = tex[pc.history_slot].Load(int3(q, 0)).xy;
+                        if (h.y > 0.0 && expectedPrevZ > 0.0 && abs(h.y - expectedPrevZ) <= 0.03 * expectedPrevZ) {
+                            const float w = (ox == 1 ? f.x : 1.0 - f.x) * (oy == 1 ? f.y : 1.0 - f.y);
+                            acc += h.x * w;
+                            wsum += w;
+                        }
+                    }
+                }
+                if (wsum > 1.0e-4) {
+                    const float histAo = clamp(acc / wsum, lo, hi);
+                    const float motion = saturate(length(velocity) / 4.0);
+                    const float alpha = lerp(0.15, 0.30, motion);
+                    ao = lerp(histAo, cur, alpha);
+                }
+            }
+        }
+    }
+
+    rg16fImg[pc.out_slot][px] = float2(saturate(ao), viewZ);
 }

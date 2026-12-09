@@ -1,5 +1,6 @@
 #include "render/gtao.hpp"
 
+#include "frame/view_keys.hpp"
 #include "gfx/pipelines.hpp"
 #include "shared/shading.inl"
 
@@ -14,30 +15,62 @@ constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BI
 }  // namespace
 
 Gtao::Gtao(const Context& ctx, Bindless& bindless, VkExtent2D extent, uint32_t scale)
-    : bindless_(&bindless), scale_(std::clamp(scale, 1U, 2U)) {
+    : ctx_(&ctx), bindless_(&bindless), scale_(std::clamp(scale, 1U, 2U)) {
     const vkw::ShaderModule module = loadShader(ctx, "gtao");
     prefilter_ = createComputePipeline(ctx, bindless, module.get(), "gtaoPrefilter", false);
     main_ = createComputePipeline(ctx, bindless, module.get(), "gtaoMain", false);
     denoise_ = createComputePipeline(ctx, bindless, module.get(), "gtaoDenoise", false);
+    temporal_ = createComputePipeline(ctx, bindless, module.get(), "gtaoTemporal", false);
     renderExtent_ = extent;
     const VkExtent2D working = workingExtent();
     mipCount_ = std::min(kGtaoDepthMipLevels, mipCount({.width = working.width, .height = working.height, .depth = 1}));
+    createHistory(extent);
 }
 
 Gtao::Gtao(frame::CreateMode mode, VkExtent2D extent, uint32_t scale)
-    : bindless_(nullptr), scale_(std::clamp(scale, 1U, 2U)) {
+    : ctx_(nullptr), bindless_(nullptr), scale_(std::clamp(scale, 1U, 2U)) {
     assert(mode == frame::CreateMode::Declare);
     renderExtent_ = extent;
     const VkExtent2D working = workingExtent();
     mipCount_ = std::min(kGtaoDepthMipLevels, mipCount({.width = working.width, .height = working.height, .depth = 1}));
 }
 
-Gtao::~Gtao() = default;
+Gtao::~Gtao() {
+    if (bindless_ != nullptr) {
+        releaseSlots();
+    }
+}
+
+void Gtao::createHistory(VkExtent2D extent) {
+    renderExtent_ = extent;
+    const VkExtent2D working = workingExtent();
+    for (uint32_t i = 0; i < 2; ++i) {
+        history_[i] = createImage(*ctx_, {.format = kGtaoHistoryFormat,
+                                          .extent = {.width = working.width, .height = working.height, .depth = 1},
+                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+        historySampled_[i] = bindless_->addSampled(history_[i].view.get()).value_or(0);
+        historyStorage_[i] = bindless_->addStorage(history_[i].view.get()).value_or(0);
+    }
+}
+
+void Gtao::releaseSlots() {
+    for (uint32_t i = 0; i < 2; ++i) {
+        bindless_->remove(historySampled_[i]);
+        bindless_->removeStorage(historyStorage_[i]);
+        historySampled_[i] = 0;
+        historyStorage_[i] = 0;
+    }
+}
 
 void Gtao::resize(VkExtent2D extent) {
     renderExtent_ = extent;
     const VkExtent2D working = workingExtent();
     mipCount_ = std::min(kGtaoDepthMipLevels, mipCount({.width = working.width, .height = working.height, .depth = 1}));
+    if (bindless_ != nullptr) {
+        releaseSlots();
+        createHistory(extent);
+    }
 }
 
 auto Gtao::depthDesc() const -> rg::TextureDesc {
@@ -62,6 +95,25 @@ auto Gtao::termDesc() const -> rg::TextureDesc {
 
 auto Gtao::edgesDesc() const -> rg::TextureDesc {
     return termDesc();
+}
+
+auto Gtao::historyDesc() const -> rg::TextureDesc {
+    const VkExtent2D work = workingExtent();
+    return rg::TextureDesc{
+        .size = rg::SizeSpec::absolute(work.width, work.height),
+        .format = kGtaoHistoryFormat,
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+    };
+}
+
+auto Gtao::resourceSlot(const uint32_t index) const -> frame::ResourceSlot {
+    const uint32_t i = index % 2U;
+    return {.image = history_[i].handle(),
+            .view = history_[i].view.get(),
+            .sampledSlot = historySampled_[i],
+            .storageSlot = historyStorage_[i]};
 }
 
 auto Gtao::record(rg::RenderGraph& graph, const GtaoRgInputs& in, VkDeviceAddress globals,
@@ -206,9 +258,37 @@ auto Gtao::record(rg::RenderGraph& graph, const GtaoRgInputs& in, VkDeviceAddres
             groupsX, groupsY);
         src = dst;
     }
+    rg::TextureHandle result = handles[src];
+    if (in.history.read && in.history.write && in.velocity) {
+        rg::PassUsageVisitor usages;
+        sampled(usages, handles[src], kColorAll);
+        sampled(usages, in.depth, kDepthAll);
+        sampled(usages, in.velocity, kColorAll);
+        sampled(usages, in.history.read, kColorAll);
+        storage(usages, in.history.write);
+        addDispatch(
+            "gtao_temporal", std::move(usages), temporal_,
+            [runtimeBase, srcTerm = handles[src], velocity = in.velocity, history = in.history](
+                const rg::PassContext& ctx) {
+                GtaoPush push = runtimeBase(ctx);
+                push.src_slot = ctx.sampledSlot(srcTerm);
+                push.velocity_slot = ctx.sampledSlot(velocity);
+                push.history_slot = ctx.sampledSlot(history.read);
+                push.out_slot = ctx.storageSlot(history.write);
+                push.flags = 0U;
+                if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>();
+                    rt != nullptr && rt->viewResources != nullptr &&
+                    rt->viewResources->historyValid(frame::view_keys::kAoHistory)) {
+                    push.flags |= GTAO_PUSH_HISTORY_VALID;
+                }
+                return push;
+            },
+            groupsX, groupsY);
+        result = in.history.write;
+    }
     if (stageDone) {
         stageDone(2);
     }
     use_ = {.valid = true, .scale = scale_};
-    return handles[src];
+    return result;
 }

@@ -17,6 +17,7 @@
 //
 // Per frame the renderer creates the working images as transients, record(rg, ...) adds the passes to the tail graph.
 #include "frame/frame.hpp"
+#include "frame/resources.hpp"
 #include "gfx/bindless.hpp"
 #include "gfx/context.hpp"
 #include "gfx/graph.hpp"
@@ -32,6 +33,7 @@
 
 inline constexpr VkFormat kGtaoDepthFormat = VK_FORMAT_R32_SFLOAT;
 inline constexpr VkFormat kGtaoTermFormat = VK_FORMAT_R8_UNORM;
+inline constexpr VkFormat kGtaoHistoryFormat = VK_FORMAT_R16G16_SFLOAT;
 
 // User settings of a frame (--ao-*).
 struct GtaoSettings {
@@ -62,8 +64,9 @@ struct GtaoRgTargets {
 
 struct GtaoRgInputs {
     rg::TextureHandle depth{};
-
     rg::TextureHandle normal{};
+    rg::TextureHandle velocity{};
+    frame::HistoryFrame history{};
     GtaoRgTargets targets;
 };
 
@@ -85,6 +88,8 @@ class Gtao final : public ScreenResources {
     auto depthDesc() const -> rg::TextureDesc;
     auto termDesc() const -> rg::TextureDesc;
     auto edgesDesc() const -> rg::TextureDesc;
+    auto historyDesc() const -> rg::TextureDesc;
+    auto resourceSlot(uint32_t index) const -> frame::ResourceSlot;
     auto scale() const -> uint32_t {
         return scale_;
     }
@@ -96,12 +101,20 @@ class Gtao final : public ScreenResources {
                 const std::function<void(uint32_t)>& stageDone = {}) -> rg::TextureHandle;
 
    private:
+    void createHistory(VkExtent2D extent);
+    void releaseSlots();
+
+    const Context* ctx_ = nullptr;
     Bindless* bindless_;
     vkw::Pipeline prefilter_;
     vkw::Pipeline main_;
     vkw::Pipeline denoise_;
+    vkw::Pipeline temporal_;
     uint32_t mipCount_ = 0;
     uint32_t scale_ = 1;
     VkExtent2D renderExtent_{};
+    std::array<Image, 2> history_{};
+    std::array<uint32_t, 2> historySampled_{};
+    std::array<uint32_t, 2> historyStorage_{};
     GtaoUse use_;
 };
