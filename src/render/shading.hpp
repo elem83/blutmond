@@ -60,6 +60,10 @@ struct ShadingRgInputs {
     std::optional<rg::TextureHandle> depthHalf;
     std::optional<rg::TextureHandle> normalHalf;
     std::optional<rg::BufferHandle> lights;
+    std::array<rg::TextureHandle, 4> csmDepth{};
+    std::optional<rg::BufferHandle> csmData;
+    VkDeviceAddress csmAddress = 0;
+    uint32_t csmCount = 0;
 };
 
 class Shading final : public ScreenResources {

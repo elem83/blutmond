@@ -104,7 +104,10 @@ struct RenderSettings {
                                 // (red), 3 = filter radius, 4 = skipped / stable pixels
     bool noShadowSkip = false;  // --no-shadow-skip: diagnostic, no adaptive sampling (every pixel traces every frame)
     bool noShadowTemporal =
-        false;  // --no-shadow-temporal: diagnostic (temporal mode), no temporal accumulation of the shadow image
+        false;
+    uint32_t csmSize = 2048;
+    uint32_t csmCascades = 4;
+    float csmDistance = 0.0F;
 
     auto shadowMode() const -> ShadowMode {
         return shadowTemporal ? ShadowMode::Temporal : ShadowMode::Spatial;

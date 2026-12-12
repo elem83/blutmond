@@ -469,7 +469,11 @@ void Renderer::printGpuTimers() const {
         "draw + hiz]), exposure {:.3f} ms, tail (tonemap + overlay + blit + present) {:.3f} ms",
         gpuGbufferMs_ / n, gpuGenGbufferMs_ / n, (gpuGbufferMs_ - gpuGenGbufferMs_) / n, gpuExposureMs_ / n,
         gpuTailMs_ / n);
-    if (settings.hardShadows || scene_->shadow() == nullptr) {
+    if (scene_->csm() != nullptr) {
+        std::println("gpu-timing: shadow chain (csm) {:.3f} ms ({} cascade(s), size {})",
+                     (gpuShadowMs_[0] + gpuShadowMs_[1] + gpuShadowMs_[2]) / n, scene_->csm()->cascadeCount(),
+                     scene_->csm()->size());
+    } else if (settings.hardShadows || scene_->shadow() == nullptr) {
         std::println("gpu-timing: shadow chain off ({})",
                      settings.hardShadows ? "--hard-shadows: one ray in the shading pass" : "no shadows");
     } else if (settings.shadowTemporal) {

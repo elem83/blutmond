@@ -1,6 +1,7 @@
 #include "../src/shared/layout_check.inl"
 #include "../src/shared/cull.inl"
 #include "../src/shared/pgi.inl"
+#include "../src/shared/csm.inl"
 
 [[vk::binding(0, 1)]] StructuredBuffer<LayoutCheck> probes;
 [[vk::binding(1, 1)]] StructuredBuffer<GlobalData> globalsBuf;
@@ -24,6 +25,11 @@
 [[vk::binding(19, 1)]] StructuredBuffer<GpuLight> lightsBuf;
 [[vk::binding(20, 1)]] StructuredBuffer<LightsRegion> lightsRegionBuf;
 [[vk::binding(21, 1)]] StructuredBuffer<RtInstance> rtInstancesBuf;
+[[vk::binding(22, 1)]] StructuredBuffer<CsmData> csmBuf;
+[[vk::binding(23, 1)]] StructuredBuffer<CsmCullMeshesPush> csmCullMeshesBuf;
+[[vk::binding(24, 1)]] StructuredBuffer<CsmCullMeshletsPush> csmCullMeshletsBuf;
+[[vk::binding(25, 1)]] StructuredBuffer<CsmDrawPush> csmDrawBuf;
+[[vk::binding(26, 1)]] StructuredBuffer<CsmCascade> csmCascadeBuf;
 
 // All other probes hang off one pointer (the push constant range is only 128 bytes).
 struct ProbePtrs {
@@ -48,6 +54,10 @@ struct ProbePtrs {
     BM_PTR(GpuLight) lights;
     BM_PTR(LightsRegion) lightRegions;
     BM_PTR(RtInstance) rtInstances;
+    BM_PTR(CsmData) csm;
+    BM_PTR(CsmCullMeshesPush) csmCullMeshes;
+    BM_PTR(CsmCullMeshletsPush) csmCullMeshlets;
+    BM_PTR(CsmDrawPush) csmDraw;
 };
 
 struct Push {
@@ -88,6 +98,10 @@ void csMain(uint3 tid : SV_DispatchThreadID)
     acc += float(q.globals[i].lights[i].intensity) + q.lights[i].outer_cos + q.lights[i].flags + float(q.lights[i].flags) + q.lights[i].radius + q.lights[i].direction.x + q.lights[i].inner_cos + q.lights[i].color.y;
     acc += q.lightRegions[i].lights[0].position.x + float(q.lightRegions[i].mask[0]) + q.lightRegions[i].lights[63].direction.z;
     acc += float(q.rtInstances[i].mesh_index + q.rtInstances[i].entity_index + q.rtInstances[i].material_index + q.rtInstances[i].reserved);
+    acc += float(q.csm[i].cascade_count + q.csm[i].sampler_slot + q.csm[i].flags + q.csm[i].size + q.csm[i].depth_slots[2]) + q.csm[i].splits.z + q.csm[i].cascades[3].texel_world + q.csm[i].cascades[1].split_far + q.csm[i].cascades[2].view_proj[1][2] + q.csm[i].cascades[0].planes[4].w;
+    acc += float(q.csmCullMeshes[i].cascade + q.csmCullMeshes[i].settings + q.csmCullMeshes[i].args_capacity) + float(q.csmCullMeshes[i].csm != nullptr);
+    acc += float(q.csmCullMeshlets[i].cascade + q.csmCullMeshlets[i].settings + q.csmCullMeshlets[i].capacity + q.csmCullMeshlets[i].args_capacity) + float(q.csmCullMeshlets[i].instance_materials != nullptr);
+    acc += float(q.csmDraw[i].list + q.csmDraw[i].cascade + q.csmDraw[i].pass) + float(q.csmDraw[i].csm != nullptr);
     q.pgiProbes[i].info = uint(acc);
     *q.meshletHeads[i].lists[1] = uint(acc);
     *q.workHeads[i].args = uint2(1, 2);
@@ -111,6 +125,10 @@ void csMain(uint3 tid : SV_DispatchThreadID)
     acc += float(meshInstancesBuf[i].flags + uint(meshInstancesBuf[i].radius_scale) + meshletInstancesBuf[i].mesh_instance_index + meshInstancesHeadBuf[i].count);
     acc += float(workHeadBuf[i].dispatchZ + meshletHeadBuf[i].list_count[1] + commandsBuf[i].z + readbackBuf[i].reserved[2] + readbackBuf[i].triangles_culled_occlusion);
     acc += float(rtInstancesBuf[i].mesh_index + rtInstancesBuf[i].entity_index + rtInstancesBuf[i].material_index + rtInstancesBuf[i].reserved);
+    acc += float(csmBuf[i].cascade_count + csmBuf[i].sampler_slot + csmBuf[i].flags + csmBuf[i].size + csmBuf[i].depth_slots[2]) + csmBuf[i].splits.z + csmBuf[i].cascades[3].texel_world + csmBuf[i].cascades[1].split_far + csmBuf[i].cascades[2].view_proj[1][2] + csmBuf[i].cascades[0].planes[4].w + csmCascadeBuf[i].inv_view_proj[3][0] + csmCascadeBuf[i].split_far;
+    acc += float(csmCullMeshesBuf[i].cascade + csmCullMeshesBuf[i].settings + csmCullMeshesBuf[i].args_capacity) + float(csmCullMeshesBuf[i].csm != nullptr);
+    acc += float(csmCullMeshletsBuf[i].cascade + csmCullMeshletsBuf[i].settings + csmCullMeshletsBuf[i].capacity + csmCullMeshletsBuf[i].args_capacity) + float(csmCullMeshletsBuf[i].instance_materials != nullptr);
+    acc += float(csmDrawBuf[i].list + csmDrawBuf[i].cascade + csmDrawBuf[i].pass) + float(csmDrawBuf[i].csm != nullptr);
     acc += float(scenePtrsBuf[i].meshes != nullptr) + float(scenePtrsBuf[i].entity_prev_transforms != nullptr) + float(scenePtrsBuf[i].instance_flags != nullptr) + exposureBuf[i].exposure + exposureBuf[i].avg_luminance + float(globalsBuf[i].exposure_state != nullptr) + float(globalsBuf[i].shading_flags) + globalsBuf[i].shadow_bias + float(globalsBuf[i].enable_shadows + globalsBuf[i].shadow_rays) + float(globalsBuf[i].pgi != nullptr) + globalsBuf[i].view_proj_unjittered[1][2] + globalsBuf[i].prev_view_proj_unjittered[3][1] + globalsBuf[i].taa_jitter.y + globalsBuf[i].taa_jitter_prev.x + float(globalsBuf[i].taa_enabled + globalsBuf[i].taa_debug + globalsBuf[i].taa_pad) + globalsBuf[i].taa_sharpen + globalsBuf[i].sun_tan_radius + float(globalsBuf[i].shadow_filter_iterations + globalsBuf[i].shadow_flags + globalsBuf[i].shadow_pad);
     acc += float(pgiBuf[i].grid_dim.z + pgiBuf[i].cascade_count + pgiBuf[i].trace_res + pgiBuf[i].rays + pgiBuf[i].update_period + pgiBuf[i].warm_updates + pgiBuf[i].tiles_x + pgiBuf[i].tiles_y + pgiBuf[i].probes_per_cascade + pgiBuf[i].irr_slot + pgiBuf[i].vis_slot + pgiBuf[i].sampler_slot + pgiBuf[i].irr_storage + pgiBuf[i].vis_storage + pgiBuf[i].flags + pgiBuf[i].gi_half_slot + pgiBuf[i].gi_half_storage);
     acc += pgiBuf[i].hysteresis + pgiBuf[i].vis_hysteresis + pgiBuf[i].normal_bias + pgiBuf[i].view_bias + pgiBuf[i].max_radiance + pgiBuf[i].ambient_fill + pgiBuf[i].reserved + pgiBuf[i].reloc_max + pgiBuf[i].reloc_min_front + pgiBuf[i].off_above + pgiBuf[i].on_below + pgiBuf[i].cascades[3].max_dist + pgiBuf[i].cascades[5].inv_spacing + pgiBuf[i].cascades[2].spacing + float(pgiBuf[i].cascades[1].base.y + pgiBuf[i].cascades[4].base.z);

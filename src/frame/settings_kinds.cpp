@@ -62,7 +62,7 @@ auto diffSettings(const RenderSettings& a, const RenderSettings& b) -> SettingsD
                 a.reflectionRays != b.reflectionRays || a.ssrSteps != b.ssrSteps ||
                 a.maxTransmissiveEvents != b.maxTransmissiveEvents || a.maxGlassLayers != b.maxGlassLayers ||
                 a.clearcoatDualLobe != b.clearcoatDualLobe || a.glassReflection != b.glassReflection || a.reflectionBlend != b.reflectionBlend ||
-                a.leakTolerance != b.leakTolerance ||
+                a.leakTolerance != b.leakTolerance || a.csmDistance != b.csmDistance ||
                 a.sunOnly != b.sunOnly || a.flatAlbedo != b.flatAlbedo || a.noAmbient != b.noAmbient ||
                 a.frames != b.frames || a.screenshot != b.screenshot || a.gpuTiming != b.gpuTiming ||
                 a.rgDump != b.rgDump || a.rgAlias != b.rgAlias || a.frameDump != b.frameDump ||
@@ -78,6 +78,7 @@ auto diffSettings(const RenderSettings& a, const RenderSettings& b) -> SettingsD
     // Structural: pass presence or pass count.
     d.structural = d.structural || a.frameId != b.frameId || a.noHiz != b.noHiz || a.cullSettings != b.cullSettings ||
                    a.noAo != b.noAo || a.aoDenoise != b.aoDenoise || a.noShadows != b.noShadows ||
+                   a.csmSize != b.csmSize || a.csmCascades != b.csmCascades ||
                    a.hardShadows != b.hardShadows || a.shadowTemporal != b.shadowTemporal ||
                    (a.shadowTemporal && a.shadowFilter != b.shadowFilter) || a.noGi != b.noGi ||
                    pgiShapeChanged(a.pgi, b.pgi) || a.noBloom != b.noBloom || a.taa != b.taa ||
@@ -107,6 +108,8 @@ auto structuralHash(const std::string_view builderId, const SceneFrameCaps& caps
     mixBool(h, s.noAo);
     mix(h, s.aoDenoise);
     mixBool(h, s.noShadows);
+    mix(h, s.csmSize);
+    mix(h, s.csmCascades);
     mixBool(h, s.noAnim);
     mix(h, s.animClip);
     mix(h, s.animClip2);

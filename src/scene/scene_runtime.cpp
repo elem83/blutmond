@@ -61,8 +61,27 @@ void SceneRuntime::configureFrame(const RenderSettings& settings, const VkExtent
                                   const std::function<void(ScreenResources*)>& registerScreen) {
     pgi_.reset();
     removeShadowResources();
+    removeCsmResources();
     shadow_.reset();
+    csm_.reset();
     if (!hasTlas()) {
+        if (!settings.noShadows) {
+            const CsmOptions options{.size = settings.csmSize,
+                                     .cascades = settings.csmCascades,
+                                     .distance = settings.csmDistance,
+                                     .hard = settings.hardShadows};
+            if (declareMode_) {
+                csm_ = std::make_unique<CsmShadow>(frame::CreateMode::Declare, options);
+            } else {
+                csm_ = std::make_unique<CsmShadow>(*ctx_, *bindless_, options);
+                if (registerScreen) {
+                    registerScreen(csm_.get());
+                }
+            }
+            registerSceneResources();
+        } else {
+            registerSceneResources();
+        }
         return;
     }
     std::optional<pgi::SceneBounds> worldBounds;
@@ -143,6 +162,7 @@ void SceneRuntime::registerSceneResources() {
         addBuffer(frame::scene_keys::kPgiTrace, pgi.traceBuffer());
     }
     registerShadowResources();
+    registerCsmResources();
 }
 
 void SceneRuntime::removeSceneResources() {
@@ -162,6 +182,7 @@ void SceneRuntime::removeSceneResources() {
         }
     }
     removeShadowResources();
+    removeCsmResources();
 }
 
 void SceneRuntime::registerShadowResources() {
@@ -203,6 +224,46 @@ void SceneRuntime::removeShadowResources() {
                                        frame::scene_keys::kShadowHistory.name,
                                        frame::scene_keys::kShadowFilteredA.name,
                                        frame::scene_keys::kShadowFilteredB.name}) {
+        if (resources_.contains(key)) {
+            resources_.remove(key);
+        }
+    }
+}
+
+void SceneRuntime::registerCsmResources() {
+    if (csm_ == nullptr) {
+        return;
+    }
+    removeCsmResources();
+    const Image* depths[4] = {&csm_->depthImage(0), &csm_->depthImage(1), &csm_->depthImage(2), &csm_->depthImage(3)};
+    const std::string_view keys[4] = {frame::scene_keys::kCsmDepth0.name, frame::scene_keys::kCsmDepth1.name,
+                                      frame::scene_keys::kCsmDepth2.name, frame::scene_keys::kCsmDepth3.name};
+    for (uint32_t i = 0; i < 4; ++i) {
+        resources_.addTexture(keys[i], frame::passes::rgTextureDesc(depths[i]->desc),
+                              {.image = depths[i]->handle(), .view = depths[i]->view.get(), .sampledSlot = csm_->depthSlot(i)});
+    }
+    resources_.addBuffer(frame::scene_keys::kCsmWork,
+                         {.size = csm_->workBuffer().size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT},
+                         {.buffer = csm_->workBuffer().handle()}, {}, kFramesInFlight);
+    resources_.addBuffer(frame::scene_keys::kCsmMeshlets,
+                         {.size = csm_->meshletBuffer().size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+                         {.buffer = csm_->meshletBuffer().handle()}, {}, kFramesInFlight);
+    resources_.addBuffer(frame::scene_keys::kCsmCommands,
+                         {.size = csm_->commandBuffer().size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT},
+                         {.buffer = csm_->commandBuffer().handle()}, {}, kFramesInFlight);
+    resources_.addBuffer(frame::scene_keys::kCsmData,
+                         {.size = sizeof(CsmData), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+                         {.buffer = csm_->dataBufferAt(0).handle()}, {}, kFramesInFlight);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        resources_.setSlot(frame::scene_keys::kCsmData.name, i, {.buffer = csm_->dataBufferAt(i).handle()});
+    }
+}
+
+void SceneRuntime::removeCsmResources() {
+    for (const std::string_view key : {frame::scene_keys::kCsmDepth0.name, frame::scene_keys::kCsmDepth1.name,
+                                       frame::scene_keys::kCsmDepth2.name, frame::scene_keys::kCsmDepth3.name,
+                                       frame::scene_keys::kCsmWork.name, frame::scene_keys::kCsmMeshlets.name,
+                                       frame::scene_keys::kCsmCommands.name, frame::scene_keys::kCsmData.name}) {
         if (resources_.contains(key)) {
             resources_.remove(key);
         }
@@ -1800,7 +1861,9 @@ auto SceneRuntime::load(const SceneLoadSettings& settings) -> LoadResult {
         label_.clear();
         pgi_.reset();
         removeShadowResources();
+        removeCsmResources();
         shadow_.reset();
+        csm_.reset();
         caps_ = {};
         lights_->upload(*ctx_, {});
         return LoadResult::Empty;
@@ -1905,7 +1968,9 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
         bounds_.reset();
         pgi_.reset();
         removeShadowResources();
+        removeCsmResources();
         shadow_.reset();
+        csm_.reset();
         caps_ = {};
         lights_->upload(*ctx_, {});
         return settings.scene.empty() ? LoadResult::Empty : LoadResult::Failed;

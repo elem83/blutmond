@@ -57,6 +57,17 @@ struct FrameState {
     rg::BufferHandle lights{};
 
     ShadowRgTargets shadowTargets{};
+    bool useCsm = false;
+    VkDeviceAddress csmData = 0;
+    std::array<rg::TextureHandle, 4> csmDepth{};
+    rg::BufferHandle csmDataBuffer{};
+    glm::vec3 sunDirection{0.0F, 1.0F, 0.0F};
+    glm::mat4 cameraViewProj{1.0F};
+    float cameraNear = 0.1F;
+    float sceneDistance = 0.0F;
+    glm::vec3 sceneMin{};
+    glm::vec3 sceneMax{};
+    bool hasSceneBounds = false;
 
     GbufferRgTargets gbuffer{};
     rg::TextureHandle hdr{};

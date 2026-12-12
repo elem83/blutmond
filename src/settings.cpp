@@ -261,7 +261,8 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                    arg == "--sun-elevation" || arg == "--sun-azimuth" || arg == "--camera-pitch" ||
                    arg == "--camera-yaw" || arg == "--camera-pos" || arg == "--exposure-comp" || arg == "--shot" ||
                    arg == "--size" || arg == "--taa-samples" || arg == "--shadow-rays" || arg == "--shadow-filter" ||
-                   arg == "--shadow-scale" || arg == "--shadow-debug" || arg == "--sun-angle" ||
+                   arg == "--shadow-scale" || arg == "--shadow-debug" || arg == "--sun-angle" || arg == "--csm-size" ||
+                   arg == "--csm-cascades" || arg == "--csm-distance" ||
                    arg == "--taa-sharpen" || arg == "--bloom-strength" || arg == "--taa-debug" || arg == "--pgi" ||
                    arg == "--gi-debug" || arg == "--gi-probes" || arg == "--ao-quality" || arg == "--ao-radius" ||
                    arg == "--debug-lights" || arg == "--mutate-test" || arg == "--asset-test" ||
@@ -498,6 +499,27 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                     opts.sunAngleDeg > kShadowMaxSunAngleDeg) {
                     return std::unexpected(std::format("{}: '{}' is not a finite angle in [0, {}] degrees", arg, *v,
                                                        kShadowMaxSunAngleDeg));
+                }
+            } else if (arg == "--csm-size") {
+                if (auto r = parseNumber(arg, *v, opts.csmSize); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (opts.csmSize < 256 || opts.csmSize > 4096 || (opts.csmSize & (opts.csmSize - 1)) != 0) {
+                    return std::unexpected(std::format("{}: must be a power of two in [256, 4096]", arg));
+                }
+            } else if (arg == "--csm-cascades") {
+                if (auto r = parseNumber(arg, *v, opts.csmCascades); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (opts.csmCascades < 1 || opts.csmCascades > 4) {
+                    return std::unexpected(std::format("{}: must be in [1, 4]", arg));
+                }
+            } else if (arg == "--csm-distance") {
+                if (auto r = parseNumber(arg, *v, opts.csmDistance); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.csmDistance) || opts.csmDistance < 0.0F || opts.csmDistance > 500.0F) {
+                    return std::unexpected(std::format("{}: must be in [0, 500]", arg));
                 }
             } else if (arg == "--ao-quality") {
                 if (auto r = parseNumber(arg, *v, opts.aoQuality); !r) {

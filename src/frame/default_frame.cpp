@@ -50,9 +50,10 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         .debug = taaOn ? settings.taaDebug : 0U};
     const GPUScenePointers pointers = scene.gpuScenePointers();
     const bool haveTlas = rt != nullptr && rt->hasTlas();
+    const bool useCsm = !haveTlas && !settings.noShadows && scene.csm() != nullptr && debugView == DEBUG_VIEW_FINAL;
     SunSettings& sun = view.sun();
     scene.applyEnvironment(sun);
-    sun.enableShadows = haveTlas && !settings.noShadows;
+    sun.enableShadows = (haveTlas || useCsm) && !settings.noShadows;
     const bool useShadowChain =
         !settings.noShadows && scene.shadow() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
     sun.shadowRays = useShadowChain ? settings.effectiveShadowRays() : 0U;
@@ -119,6 +120,21 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     state.showHiz = showHiz;
     state.usePgi = usePgi;
     state.useShadowChain = useShadowChain;
+    state.useCsm = useCsm;
+    state.sunDirection = sunDirection(sun.azimuth, sun.elevation);
+    state.cameraViewProj = cameraInfo.view_proj;
+    state.cameraNear = cameraInfo.near_plane;
+    if (scene.bounds()) {
+        const glm::vec3 mn = scene.bounds()->min;
+        const glm::vec3 mx = scene.bounds()->max;
+        const glm::vec3 diag = mx - mn;
+        const float sceneExtent = std::max({glm::length(diag), 1.0F});
+        const glm::vec3 centre = (mn + mx) * 0.5F;
+        state.sceneDistance = glm::length(centre - cameraInfo.position) + sceneExtent * 1.5F;
+        state.sceneMin = mn;
+        state.sceneMax = mx;
+        state.hasSceneBounds = true;
+    }
     state.useLightCull = useLightCull;
     state.ldr = builder.importTexture(
         ldr.handle(), passes::rgTextureDesc(ldr.image().desc),
@@ -145,6 +161,14 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     runtime.scene.meshInstanceCount = instances.count;
     runtime.scene.maxMeshletsPerMesh = instances.maxMeshletsPerMesh;
     runtime.scene.cullSettings = settings.cullSettings | (settings.noHiz ? 0U : CULL_SETTING_HIZ);
+    if (useCsm && scene.csm() != nullptr) {
+        runtime.csm.globals = globals;
+        runtime.csm.data = scene.csm()->prepare(slot, {});
+        runtime.csm.frameSlot = slot;
+        state.csmData = runtime.csm.data;
+    } else {
+        runtime.csm.data = 0;
+    }
     runtime.scene.drawCapacity = view.drawCapacity();
     if (haveTlas && scene.rt() != nullptr) {
         const TlasRuntime& tlas = scene.rt()->tlasRuntime(slot);

@@ -1,5 +1,6 @@
 #pragma once
 #include "visbuffer.inl"
+#include "csm.inl"
 
 // Compute workgroup edge of the screen-space passes (8 x 8 threads, one pixel each).
 #ifdef __SLANG__
@@ -32,10 +33,11 @@ struct ShadePush {
     uint ao_scale;
     uint gbuf_depth_slot;
     uint gbuf_normal_slot;
-    uint reflection_slot;  // ambient specular producer, 0 = use the old probe / analytic term
+    uint reflection_slot;
     uint transmittance_slot;
     uint transmittance_scale;
     uint transmittance_layers;
+    BM_PTR(CsmData) csm;
 };
 
 struct TonemapPush {
@@ -79,11 +81,11 @@ struct BrdfTestPush {
 static_assert(sizeof(GenGbufferPush) == 48 && offsetof(GenGbufferPush, visbuffer_slot) == 16 &&
               offsetof(GenGbufferPush, albedo_metal_half_slot) == 36 && offsetof(GenGbufferPush, velocity_slot) == 40 &&
               offsetof(GenGbufferPush, geom_normal_full_slot) == 44);
-static_assert(sizeof(ShadePush) == 64 && offsetof(ShadePush, hdr_slot) == 20 && offsetof(ShadePush, shadow_slot) == 24 &&
+static_assert(sizeof(ShadePush) == 72 && offsetof(ShadePush, hdr_slot) == 20 && offsetof(ShadePush, shadow_slot) == 24 &&
               offsetof(ShadePush, shadow_scale) == 28 && offsetof(ShadePush, ao_slot) == 32 && offsetof(ShadePush, ao_scale) == 36 &&
               offsetof(ShadePush, gbuf_depth_slot) == 40 && offsetof(ShadePush, gbuf_normal_slot) == 44 &&
               offsetof(ShadePush, reflection_slot) == 48 && offsetof(ShadePush, transmittance_slot) == 52 &&
-              offsetof(ShadePush, transmittance_layers) == 60);
+              offsetof(ShadePush, transmittance_layers) == 60 && offsetof(ShadePush, csm) == 64);
 static_assert(sizeof(TonemapPush) == 32 && offsetof(TonemapPush, ldr_slot) == 12 && offsetof(TonemapPush, velocity_slot) == 16 &&
               offsetof(TonemapPush, bloom_slot) == 20 && offsetof(TonemapPush, bloom_sampler_slot) == 24 && offsetof(TonemapPush, bloom_strength) == 28);
 static_assert(sizeof(PgiPush) == 16 && offsetof(PgiPush, gbuf_depth_slot) == 8 &&

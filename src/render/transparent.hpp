@@ -29,6 +29,9 @@ struct TransparentRgInputs {
     rg::BufferHandle draws{};
     uint32_t shadowSlot = 0;
     uint32_t shadowScale = 1;
+    VkDeviceAddress csmAddress = 0;
+    std::array<rg::TextureHandle, 4> csmDepth{};
+    std::optional<rg::BufferHandle> csmData;
     uint32_t drawCount = 0;
     bool hasGlass = false;
     bool rtRefraction = false;

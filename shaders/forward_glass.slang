@@ -2,6 +2,7 @@
 #include "../src/shared/taa_transparent.inl"
 #include "common/taa_math.slang"
 #include "common/bindless.slang"
+#include "common/csm_shade.slang"
 #include "common/brdf.slang"
 #include "common/visbuffer_decode.slang"
 #include "common/pgi.slang"
@@ -146,8 +147,11 @@ float glassIorToRoughness(float roughness, float ior)
     return saturate(roughness * saturate(ior * 2.0 - 2.0));
 }
 
-float glassShadow(GlobalData* g, uint2 px)
+float glassShadow(GlobalData* g, uint2 px, float3 P, float3 Ng)
 {
+    if (pc.csm != nullptr) {
+        return csmVisibility(pc.csm, g, px, P, Ng);
+    }
     if (pc.shadow_slot == 0u) {
         return 1.0;
     }
@@ -210,9 +214,10 @@ GlassShadeResult glassShade(GlassIn input)
     const float3 Rc = reflect(-V, Nc);
 
     // Reflection: sun specular + ambient/probe specular (clearcoat replaces the base lobe by w).
-    float3 baseSpec = g->sun_color * specularBrdfTimesCosine(N, V, L, f0, roughness) * guard * glassShadow(g, px);
+    float3 baseSpec = g->sun_color * specularBrdfTimesCosine(N, V, L, f0, roughness) * guard *
+                      glassShadow(g, px, geo.worldPos, geo.geometricNormal);
     float3 coatSpec = g->sun_color * specularBrdfTimesCosine(Nc, V, L, float3(coatF0), s.clearcoat_roughness) * guard *
-                      glassShadow(g, px);
+                      glassShadow(g, px, geo.worldPos, geo.geometricNormal);
     float3 ambientSpec;
     bool traced = false;
     if (pc.rt_reflection != 0u && roughness <= pc.reflection_cut && g->rt_instance_count > 0u) {

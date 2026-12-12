@@ -104,6 +104,14 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, VkDevi
             usages.buffer(*in.pgiProbes, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
         }
     }
+    if (in.csmData) {
+        usages.buffer(*in.csmData, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    }
+    for (const rg::TextureHandle depth : in.csmDepth) {
+        if (depth.id != rg::kInvalidHandle) {
+            sampled(depth);
+        }
+    }
     usages.texture(hdrHandle, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                    VK_IMAGE_LAYOUT_GENERAL, kColorAll);
 
@@ -131,6 +139,11 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, VkDevi
             push.transmittance_layers = in.transmittanceLayers;
             push.gbuf_depth_slot = in.depthHalf ? ctx.sampledSlot(*in.depthHalf) : 0U;
             push.gbuf_normal_slot = in.normalHalf ? ctx.sampledSlot(*in.normalHalf) : 0U;
+            VkDeviceAddress csmAddress = in.csmAddress;
+            if (runtime != nullptr && runtime->csm.data != 0) {
+                csmAddress = runtime->csm.data;
+            }
+            push.csm = {csmAddress};
             const VkDescriptorSet set = bindless_->set();
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
                                     nullptr);

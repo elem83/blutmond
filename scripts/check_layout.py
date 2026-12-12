@@ -15,6 +15,7 @@ REQUIRED = [
     "PgiData", "PgiProbeState",  # PgiCascade is checked through PgiData (an array member, size via sizeof(PgiData))
     "GpuLight", "LightsRegion",  # lights.inl: the pooled light and the per-frame ring (mask reached by pointer)
     "RtInstance",  # scene.inl: CommittedInstanceIndex -> entity table (common/trace.slang)
+    "CsmData", "CsmCullMeshesPush", "CsmCullMeshletsPush", "CsmDrawPush",
 ]
 LAYOUT_SUFFIX = re.compile(r"_(natural|std430|std140|scalar)$")
 

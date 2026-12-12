@@ -1,0 +1,89 @@
+#pragma once
+#include "bindless.slang"
+#include "shadow_math.slang"
+#include "../../src/shared/csm.inl"
+
+float csmSampleDepth(CsmData* c, uint cascade, float2 uv)
+{
+    uv = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
+    const uint slot = c->depth_slots[cascade];
+    const uint samp = c->sampler_slot != 0u ? c->sampler_slot : 0u;
+    return tex[NonUniformResourceIndex(slot)].Sample(smp[NonUniformResourceIndex(samp)], uv).x;
+}
+
+float csmCompare(CsmData* c, uint cascade, float2 uv, float receiverDepth)
+{
+    const float stored = csmSampleDepth(c, cascade, uv);
+    return receiverDepth >= stored ? 1.0 : 0.0;
+}
+
+float csmVisibility(CsmData* c, GlobalData* g, uint2 px, float3 P, float3 Ng)
+{
+    if (c == nullptr) {
+        return 1.0;
+    }
+    const float viewZ = -mul(g->camera.view, float4(P, 1.0)).z;
+    uint cascade = c->cascade_count;
+    [loop]
+    for (uint i = 0u; i < c->cascade_count; ++i) {
+        if (viewZ <= c->splits[i]) {
+            cascade = i;
+            break;
+        }
+    }
+    if (cascade >= c->cascade_count) {
+        return 1.0;
+    }
+    const float4 lp = mul(c->cascades[cascade].view_proj, float4(P, 1.0));
+    if (!(lp.w > 0.0)) {
+        return 1.0;
+    }
+    const float3 ndc = lp.xyz / lp.w;
+    const float2 uv = float2(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5);
+    const float receiverDepth = ndc.z;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || receiverDepth < 0.0 || receiverDepth > 1.0) {
+        return 1.0;
+    }
+    const float bias = c->cascades[cascade].texel_world * 1.5 + g->shadow_bias;
+    const float3 Pb = P + Ng * bias;
+    const float4 lpb = mul(c->cascades[cascade].view_proj, float4(Pb, 1.0));
+    const float3 ndcB = lpb.xyz / lpb.w;
+    const float2 uvB = float2(ndcB.x * 0.5 + 0.5, ndcB.y * 0.5 + 0.5);
+    const float depthB = ndcB.z;
+    const float rotation = shadowSpatialRotation(px);
+    if ((c->flags & CSM_FLAG_HARD) != 0u) {
+        return csmCompare(c, cascade, uvB, depthB);
+    }
+    const float texelWorld = max(c->cascades[cascade].texel_world, 1.0e-6);
+    const float sizeTexels = c->size != 0u ? float(c->size) : 2048.0;
+    const float blockSearchTexels = 12.0;
+    float blockerSum = 0.0;
+    float blockerCount = 0.0;
+    [unroll]
+    for (uint i = 0u; i < 16u; ++i) {
+        const float2 offset = vogelDiskSample(i, 16u, rotation) * blockSearchTexels / sizeTexels;
+        const float stored = csmSampleDepth(c, cascade, uvB + offset);
+        if (stored > depthB) {
+            const float2 buv = uvB + offset;
+            const float4 bclip = float4(buv.x * 2.0 - 1.0, buv.y * 2.0 - 1.0, stored, 1.0);
+            const float4 bw = mul(c->cascades[cascade].inv_view_proj, bclip);
+            const float3 blockWorld = bw.xyz / max(bw.w, 1.0e-6);
+            blockerSum += length(blockWorld - Pb);
+            blockerCount += 1.0;
+        }
+    }
+    if (blockerCount <= 0.0) {
+        return 1.0;
+    }
+    const float avgBlocker = blockerSum / blockerCount;
+    const float sunTan = g->sun_tan_radius > 0.0 ? g->sun_tan_radius : 0.0174551;
+    const float penumbraWorld = clamp(avgBlocker * sunTan, texelWorld * 0.5, texelWorld * 24.0);
+    const float penumbraTexels = penumbraWorld / texelWorld;
+    float lit = 0.0;
+    [unroll]
+    for (uint i = 0u; i < 16u; ++i) {
+        const float2 offset = vogelDiskSample(i, 16u, rotation + interleavedGradientNoise(float2(px))) * penumbraTexels / sizeTexels;
+        lit += csmCompare(c, cascade, uvB + offset, depthB);
+    }
+    return saturate(lit / 16.0);
+}

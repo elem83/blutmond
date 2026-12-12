@@ -158,7 +158,7 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
     stages[stageCount++] = stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry);
 
     FixedState fixed;
-    const uint32_t attachmentCount = std::clamp(desc.colorAttachmentCount, 1U, kMaxMeshColorAttachments);
+    const uint32_t attachmentCount = std::clamp(desc.colorAttachmentCount, 0U, kMaxMeshColorAttachments);
     std::array<VkFormat, kMaxMeshColorAttachments> colorFormats{};
     std::array<VkPipelineColorBlendAttachmentState, kMaxMeshColorAttachments> blendAttachments{};
     for (uint32_t i = 0; i < attachmentCount; ++i) {
@@ -177,8 +177,8 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
     };
     const VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-        .colorAttachmentCount = attachmentCount,
-        .pColorAttachmentFormats = colorFormats.data(),
+        .colorAttachmentCount = attachmentCount == 0U ? 0U : attachmentCount,
+        .pColorAttachmentFormats = attachmentCount == 0U ? nullptr : colorFormats.data(),
         .depthAttachmentFormat = desc.depthFormat,
         .stencilAttachmentFormat = VK_FORMAT_UNDEFINED,
     };
@@ -220,8 +220,8 @@ auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShader
     };
     const VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-        .colorAttachmentCount = 1,
-        .pColorAttachmentFormats = &colorFormat,
+        .colorAttachmentCount = colorFormat == VK_FORMAT_UNDEFINED ? 0U : 1U,
+        .pColorAttachmentFormats = colorFormat == VK_FORMAT_UNDEFINED ? nullptr : &colorFormat,
         .depthAttachmentFormat = depthFormat,
     };
     const VkGraphicsPipelineCreateInfo ci{

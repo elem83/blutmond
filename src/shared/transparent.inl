@@ -1,4 +1,5 @@
 #pragma once
+#include "csm.inl"
 #include "globals.inl"
 #include "scene.inl"
 #include "types.inl"
@@ -35,6 +36,7 @@ struct TransparentPush {
     float max_distance;             // RT refraction ray length
     uint rt_reflection;             // 1: trace the specular reflection lobe instead of the PGI/probe estimate
     float reflection_cut;           // trace only while roughness <= this (rough glass keeps the analytic path)
+    BM_PTR(CsmData) csm;
 };
 
 #ifndef __SLANG__
@@ -43,7 +45,8 @@ struct TransparentPush {
 static_assert(sizeof(TransparentDraw) == 88 && offsetof(TransparentDraw, mesh_index) == 64 &&
               offsetof(TransparentDraw, material_index) == 68 && offsetof(TransparentDraw, meshlet_count) == 72 &&
               offsetof(TransparentDraw, blend_mode) == 76 && offsetof(TransparentDraw, entity_index) == 80);
-static_assert(sizeof(TransparentPush) == 88 && offsetof(TransparentPush, draw_index) == 16 &&
+static_assert(sizeof(TransparentPush) == 96 && offsetof(TransparentPush, draw_index) == 16 &&
               offsetof(TransparentPush, scene_color_slot) == 20 && offsetof(TransparentPush, depth_slot) == 36 &&
-              offsetof(TransparentPush, thickness_scale) == 64 && offsetof(TransparentPush, reflection_cut) == 84);
+              offsetof(TransparentPush, thickness_scale) == 64 && offsetof(TransparentPush, reflection_cut) == 84 &&
+              offsetof(TransparentPush, csm) == 88);
 #endif

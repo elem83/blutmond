@@ -335,6 +335,23 @@ add_custom_command(
     COMMENT "slangc draw_visbuffer.slang (raster variant)"
     VERBATIM)
 list(APPEND BLUTMOND_SHADER_SPVS ${CMAKE_BINARY_DIR}/shaders/draw_visbuffer_raster.spv)
+set(spirv_val_cmd_depth "")
+if(BLUTMOND_SPIRV_VAL_OK)
+    set(spirv_val_cmd_depth COMMAND ${SPIRV_VAL} --target-env vulkan1.3 --scalar-block-layout
+            ${CMAKE_BINARY_DIR}/shaders/draw_shadow_depth_raster.spv)
+endif()
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/shaders/draw_shadow_depth_raster.spv
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
+    COMMAND ${SLANGC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/draw_shadow_depth.slang -target spirv -profile spirv_1_6
+            -capability spvInt64Atomics -DBLUTMOND_RASTER=1
+            -fvk-use-entrypoint-name -fvk-use-scalar-layout -O2 -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders
+            -o ${CMAKE_BINARY_DIR}/shaders/draw_shadow_depth_raster.spv
+    ${spirv_val_cmd_depth}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/draw_shadow_depth.slang ${BLUTMOND_SHADER_INCLUDES}
+    COMMENT "slangc draw_shadow_depth.slang (raster variant)"
+    VERBATIM)
+list(APPEND BLUTMOND_SHADER_SPVS ${CMAKE_BINARY_DIR}/shaders/draw_shadow_depth_raster.spv)
 
 add_custom_target(blutmond_shaders DEPENDS ${BLUTMOND_SHADER_SPVS})
 if(BLUTMOND_BUILD_APP)

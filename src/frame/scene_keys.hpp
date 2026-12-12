@@ -78,6 +78,30 @@ struct ShadowFilteredA {
 struct ShadowFilteredB {
     static constexpr std::string_view name = "shadow.filtered_b";
 };
+struct CsmDepth0 {
+    static constexpr std::string_view name = "csm.depth0";
+};
+struct CsmDepth1 {
+    static constexpr std::string_view name = "csm.depth1";
+};
+struct CsmDepth2 {
+    static constexpr std::string_view name = "csm.depth2";
+};
+struct CsmDepth3 {
+    static constexpr std::string_view name = "csm.depth3";
+};
+struct CsmWork {
+    static constexpr std::string_view name = "csm.work";
+};
+struct CsmMeshlets {
+    static constexpr std::string_view name = "csm.meshlets";
+};
+struct CsmCommands {
+    static constexpr std::string_view name = "csm.commands";
+};
+struct CsmDataKey {
+    static constexpr std::string_view name = "csm.data";
+};
 
 inline constexpr Tlas kTlas{};
 inline constexpr TlasScratch kTlasScratch{};
@@ -102,5 +126,13 @@ inline constexpr ShadowFlags kShadowFlags{};
 inline constexpr ShadowHistory kShadowHistory{};
 inline constexpr ShadowFilteredA kShadowFilteredA{};
 inline constexpr ShadowFilteredB kShadowFilteredB{};
+inline constexpr CsmDepth0 kCsmDepth0{};
+inline constexpr CsmDepth1 kCsmDepth1{};
+inline constexpr CsmDepth2 kCsmDepth2{};
+inline constexpr CsmDepth3 kCsmDepth3{};
+inline constexpr CsmWork kCsmWork{};
+inline constexpr CsmMeshlets kCsmMeshlets{};
+inline constexpr CsmCommands kCsmCommands{};
+inline constexpr CsmDataKey kCsmData{};
 
 }  // namespace frame::scene_keys

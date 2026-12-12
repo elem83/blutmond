@@ -312,6 +312,16 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
         }
         usages.buffer(in.draws, rg::UsageMode::Read, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                       VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        if (in.csmData && in.csmData->id != rg::kInvalidHandle) {
+            usages.buffer(*in.csmData, rg::UsageMode::Read, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                          VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        }
+        for (const rg::TextureHandle depth : in.csmDepth) {
+            if (depth.id != rg::kInvalidHandle) {
+                usages.texture(depth, rg::UsageMode::Read, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kDepthAll);
+            }
+        }
         const bool taaTargets = in.taaTransparent && static_cast<bool>(in.glassVelocity) &&
                                 static_cast<bool>(in.glassReactive);
         if (taaTargets) {
@@ -404,6 +414,7 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
                               push.gbuf_normal_slot = in.gbufNormalHalf ? ctx.sampledSlot(in.gbufNormalHalf) : 0;
                               push.shadow_slot = in.shadowSlot;
                               push.shadow_scale = in.shadowScale;
+                              push.csm = {rt != nullptr && rt->csm.data != 0 ? rt->csm.data : in.csmAddress};
                               push.rt_refraction = in.rtRefraction ? 1U : 0U;
                               push.rt_reflection = in.rtReflection ? 1U : 0U;
                               push.reflection_cut = in.reflectionCut;

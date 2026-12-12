@@ -543,11 +543,11 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
     if (!caps.rayTracingSupported) {
         if (config.disableRayTracing) {
             std::println(stderr,
-                         "warning: --no-rt: ray tracing disabled by request: shadows, probe GI, glass refraction and "
+                         "warning: --no-rt: ray tracing disabled by request: probe GI and glass refraction "
                          "RT reflections fall back to raster / SSR");
         } else {
             std::println(stderr,
-                         "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
+                         "warning: ray tracing unavailable on this device: probe GI and glass refraction "
                          "reflections fall back to raster / SSR");
         }
     }
@@ -740,11 +740,11 @@ auto adoptContext(const ContextConfig& config) -> Context {
     if (!caps.rayTracingSupported) {
         if (config.disableRayTracing) {
             std::println(stderr,
-                         "warning: --no-rt: ray tracing disabled by request: shadows, probe GI, glass refraction and "
+                         "warning: --no-rt: ray tracing disabled by request: probe GI and glass refraction "
                          "RT reflections fall back to raster / SSR");
         } else {
             std::println(stderr,
-                         "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
+                         "warning: ray tracing unavailable on this device: probe GI and glass refraction "
                          "reflections fall back to raster / SSR");
         }
     }

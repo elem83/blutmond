@@ -7,6 +7,7 @@
 #include "common/exposure_math.slang"
 #include "common/gbuffer_math.slang"
 #include "common/shadow_math.slang"
+#include "common/csm_shade.slang"
 #include "common/shadow_geometry.slang"
 #include "common/gtao.slang"
 #include "common/lights.slang"
@@ -287,7 +288,15 @@ float3 shadePixel(uint2 px, bool useTransmittance)
             sunCoat = g->sun_color * clearcoatDirect(Nc, V, L, s.clearcoat_roughness) * leakGuard;
         }
         if (g->enable_shadows != 0u && leakGuard > 0.0 && any(radiance > 0.0 || sunCoat > 0.0)) {
-            if (pc.shadow_slot != 0u) {
+            if (pc.csm != nullptr) {
+                const float vis = csmVisibility(pc.csm, g, px, geo.worldPos, geo.geometricNormal);
+                const uint shadowDebug = (g->shadow_flags >> SHADOW_FLAG_DEBUG_SHIFT) & 0xFu;
+                if (shadowDebug != 0u) {
+                    return float3(vis, vis, vis);
+                }
+                radiance *= vis;
+                sunCoat *= vis;
+            } else if (pc.shadow_slot != 0u) {
                 const float viewZ = -mul(g->camera.view, float4(geo.worldPos, 1.0)).z;
                 const uint shadowDebug = (g->shadow_flags >> SHADOW_FLAG_DEBUG_SHIFT) & 0xFu;
                 if (shadowDebug != 0u) {

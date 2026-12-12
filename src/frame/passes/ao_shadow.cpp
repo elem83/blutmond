@@ -3,6 +3,7 @@
 #include "frame/scene_keys.hpp"
 #include "frame/view_keys.hpp"
 
+#include "render/csm_shadow.hpp"
 #include "render/gtao.hpp"
 #include "render/transmittance.hpp"
 #include "render/shadow_sun.hpp"
@@ -13,6 +14,51 @@ namespace frame::passes {
 
 void sunShadow(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state) {
     (void)view;
+    if (state.useCsm && scene.csm() != nullptr) {
+        rg::RenderGraph& graph = builder.graph();
+        frame::FrameResources& resources = scene.resources();
+        CsmShadow& csm = *scene.csm();
+        CsmRgTargets targets{};
+        targets.depth[0] = resources.texture(builder, frame::scene_keys::kCsmDepth0);
+        targets.depth[1] = resources.texture(builder, frame::scene_keys::kCsmDepth1);
+        targets.depth[2] = resources.texture(builder, frame::scene_keys::kCsmDepth2);
+        targets.depth[3] = resources.texture(builder, frame::scene_keys::kCsmDepth3);
+        targets.work = resources.buffer(builder, frame::scene_keys::kCsmWork);
+        targets.meshlets = resources.buffer(builder, frame::scene_keys::kCsmMeshlets);
+        targets.commands = resources.buffer(builder, frame::scene_keys::kCsmCommands);
+        targets.data = resources.buffer(builder, frame::scene_keys::kCsmData);
+        state.csmDepth = targets.depth;
+        state.csmDataBuffer = targets.data;
+        const uint32_t slot = builder.runtime().frameSlot;
+        builder.timestamp(8);
+        state.csmData = builder.runtime().csm.data != 0 ? builder.runtime().csm.data : csm.prepare(slot, CsmFitParams{});
+        csm.record(graph, targets,
+                   {.globals = state.globals,
+                    .meshInstances = state.meshInstances,
+                    .meshInstanceCount = state.meshInstanceCount,
+                    .maxMeshletsPerMesh = state.maxMeshletsPerMesh,
+                    .settings = settings.cullSettings,
+                    .instanceMaterials = scene.instanceMaterialAddress(),
+                    .frameSlot = slot,
+                    .cameraViewProj = state.cameraViewProj,
+                    .sunDirection = state.sunDirection,
+                    .cameraNear = state.cameraNear,
+                    .sceneDistance = state.sceneDistance,
+                    .sceneMin = state.sceneMin,
+                    .sceneMax = state.sceneMax,
+                    .hasSceneBounds = state.hasSceneBounds});
+        state.shadeInputs.csmDepth = targets.depth;
+        state.shadeInputs.csmData = targets.data;
+        state.shadeInputs.csmAddress = state.csmData;
+        state.shadeInputs.csmCount = csm.cascadeCount();
+        builder.runtime().csm.data = state.csmData;
+        builder.runtime().csm.globals = state.globals;
+        builder.runtime().csm.frameSlot = slot;
+        builder.timestamp(9);
+        builder.timestamp(10);
+        builder.timestamp(11);
+        return;
+    }
     (void)settings;
     if (!state.useShadowChain) {
         // The chain was not built this frame: the accumulation must not blend across the gap.

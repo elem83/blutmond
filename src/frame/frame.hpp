@@ -60,6 +60,12 @@ struct ShadowRuntime {
     uint32_t scale = 1;
 };
 
+struct CsmRuntime {
+    VkDeviceAddress globals = 0;
+    VkDeviceAddress data = 0;
+    uint32_t frameSlot = 0;
+};
+
 struct PgiRuntime {
     VkDeviceAddress globals = 0;
 };
@@ -137,7 +143,7 @@ struct ToolingRuntime {
 };
 
 struct FrameRuntime {
-    static constexpr uint32_t kVersion = 15;
+    static constexpr uint32_t kVersion = 16;
 
     uint32_t version = kVersion;
     uint64_t frameIndex = 0;
@@ -148,6 +154,7 @@ struct FrameRuntime {
     ShadingRuntime shading;
     GtaoRuntime gtao;
     ShadowRuntime shadow;
+    CsmRuntime csm;
     PgiRuntime pgi;
     TaaRuntime taa;
     ExposureRuntime exposure;

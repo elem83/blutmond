@@ -9,6 +9,7 @@
 #include "gfx/resources.hpp"
 #include "render/lights.hpp"
 #include "render/pgi.hpp"
+#include "render/csm_shadow.hpp"
 #include "render/shadow_sun.hpp"
 #include "scene/animation.hpp"
 #include "scene/asset_cache.hpp"
@@ -112,6 +113,14 @@ class SceneRuntime {
     auto shadow() -> ShadowSun* {
         return shadow_.get();
     }
+    auto csm() -> CsmShadow* {
+        return csm_.get();
+    }
+    auto csm() const -> const CsmShadow* {
+        return csm_.get();
+    }
+    void registerCsmResources();
+    void removeCsmResources();
     void registerShadowResources();
     void removeShadowResources();
     void registerSceneResources();
@@ -405,6 +414,7 @@ class SceneRuntime {
     std::unique_ptr<LightsPool> lights_;
     std::unique_ptr<Pgi> pgi_;
     std::unique_ptr<ShadowSun> shadow_;
+    std::unique_ptr<CsmShadow> csm_;
     scene::runtime::SlotTable<scene::runtime::SceneAsset, scene::runtime::AssetHandle> assets_;
     frame::FrameResources resources_{frame::ResourceScope::Scene};
     std::optional<CameraPathBounds> bounds_;
