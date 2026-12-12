@@ -270,6 +270,28 @@ auto SceneRuntime::spawn(const scene::runtime::MeshHandle mesh,
     } else if (instance.index < entitySkinsCpu_.size()) {
         entitySkinsCpu_[instance.index] = INVALID_SKIN;
     }
+    if (skinIt == groupSkins_.end()) {
+        if (const auto groupIt = groupAssets_.find(record->group); groupIt != groupAssets_.end()) {
+            const scene::runtime::SceneAsset* assetPtr = assets_.tryGet(groupIt->second.asset);
+            const uint32_t node = groupIt->second.node;
+            if (assetPtr != nullptr && node != kNoNode) {
+                bool affected = false;
+                for (uint32_t clip = 0;
+                     clip < assetPtr->cpu.animations.size() && !affected; ++clip) {
+                    const std::vector<uint32_t> nodes = affectedNodes(assetPtr->cpu, clip);
+                    affected = node < nodes.size() && nodes[node] != 0;
+                }
+                if (affected) {
+                    animEntities_.push_back({.asset = groupIt->second.asset,
+                                             .instance = instance,
+                                             .node = node,
+                                             .assetGroup = groupIt->second.assetGroup,
+                                             .group = record->group,
+                                             .state = defaultAnimState()});
+                }
+            }
+        }
+    }
     if (collection_ != nullptr) {
         const InstanceSource src = collection_->instanceSource();
         const size_t base = static_cast<size_t>(record->group) * MAX_LODS;
@@ -879,7 +901,7 @@ void SceneRuntime::initRuntimeFromCollection() {
     for (uint32_t m = 0; m < static_cast<uint32_t>(source.materials.size()); ++m) {
         (void)materialTable_.emplace(MaterialRecord{.row = m});
     }
-    if (lastSettings_.spawnLoadedInstances) {
+    {
         std::vector<scene::runtime::AssetHandle> assetByScene(collection_->sceneCount());
         std::unordered_map<uint64_t, std::vector<char>> affectedByAsset;
         for (uint32_t i = 0; i < assets_.capacity(); ++i) {
@@ -918,7 +940,6 @@ void SceneRuntime::initRuntimeFromCollection() {
                 e < source.entityRadiusScale.size() ? source.entityRadiusScale[e] : worldRadiusScale(record.world);
             record.visible = true;
             record.castShadows = true;
-            const scene::runtime::InstanceHandle instance = core_.insertLoadedInstance(record);
             const uint32_t sceneIndex = e < source.entityScenes.size() ? source.entityScenes[e] : 0;
             const scene::runtime::AssetHandle asset =
                 sceneIndex < assetByScene.size() ? assetByScene[sceneIndex] : scene::runtime::AssetHandle{};
@@ -927,16 +948,28 @@ void SceneRuntime::initRuntimeFromCollection() {
             const size_t meshBase = static_cast<size_t>(record.group) * MAX_LODS;
             const bool hasAsset = asset.index != scene::runtime::kInvalidIndex;
             const uint32_t assetGroup = e < source.entityAssetGroups.size() ? source.entityAssetGroups[e] : 0;
-            nodeBySlot_[instance.index] = node;
-            assetGroupBySlot_[instance.index] = assetGroup;
-            sceneBySlot_[instance.index] = sceneIndex;
             if (hasAsset) {
                 groupAssets_.emplace(record.group, GroupSkin{.asset = asset,
                                                               .skin = skin >= 0 ? static_cast<uint32_t>(skin) : 0,
                                                               .assetGroup = assetGroup,
+                                                              .node = node,
                                                               .bindWorld = record.world});
             }
             const bool meshSkinned = meshBase < source.meshes.size() && source.meshes[meshBase].joints.address != 0;
+            if (hasAsset && skin >= 0 && meshSkinned) {
+                groupSkins_.emplace(record.group, GroupSkin{.asset = asset,
+                                                             .skin = static_cast<uint32_t>(skin),
+                                                             .assetGroup = assetGroup,
+                                                             .node = node,
+                                                             .bindWorld = record.world});
+            }
+            if (!lastSettings_.spawnLoadedInstances) {
+                continue;
+            }
+            const scene::runtime::InstanceHandle instance = core_.insertLoadedInstance(record);
+            nodeBySlot_[instance.index] = node;
+            assetGroupBySlot_[instance.index] = assetGroup;
+            sceneBySlot_[instance.index] = sceneIndex;
             if (hasAsset && skin >= 0 && meshSkinned) {
                 SkinInstance reg;
                 reg.asset = asset;
@@ -949,10 +982,6 @@ void SceneRuntime::initRuntimeFromCollection() {
                 reg.invBindWorld = glm::inverse(record.world);
                 reg.state = defaultAnimState();
                 registerSkinInstance(reg);
-                groupSkins_.emplace(record.group, GroupSkin{.asset = asset,
-                                                             .skin = static_cast<uint32_t>(skin),
-                                                             .assetGroup = assetGroup,
-                                                             .bindWorld = record.world});
             } else if (hasAsset && node != kNoNode) {
                 const uint64_t key = (static_cast<uint64_t>(asset.index) << 32U) | asset.generation;
                 const auto it = affectedByAsset.find(key);

@@ -309,6 +309,7 @@ class SceneRuntime {
         scene::runtime::AssetHandle asset{};
         uint32_t skin = 0;
         uint32_t assetGroup = 0;
+        uint32_t node = kNoNode;
         glm::mat4 bindWorld{1.0F};
     };
     void registerSkinInstance(const SkinInstance& reg);
