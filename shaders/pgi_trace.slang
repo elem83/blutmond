@@ -14,6 +14,7 @@
 // GPUMesh layout.
 #include "common/pgi.slang"
 #include "common/raytracing.slang"
+#include "common/visbuffer.slang"
 #include "../src/shared/shading.inl"
 
 [[vk::push_constant]] PgiPush pc;
@@ -74,9 +75,13 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             const uint i2 = mesh.primitive_indices[3 * prim + 2];
             const float3 w = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
             const float3x4 o2w = q.CommittedObjectToWorld3x4();
-            const float3 p0 = mul(o2w, float4(mesh.positions[i0], 1.0));
-            const float3 p1 = mul(o2w, float4(mesh.positions[i1], 1.0));
-            const float3 p2 = mul(o2w, float4(mesh.positions[i2], 1.0));
+            const RtInstance rtInst = g->rt_instances != nullptr && q.CommittedInstanceIndex() < g->rt_instance_count
+                                          ? g->rt_instances[q.CommittedInstanceIndex()]
+                                          : RtInstance(0u, 0u, 0u, 0u);
+            float3* dynVerts = dynSkinVerts(g, rtInst.entity_index);
+            const float3 p0 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i0 * 2u] : mesh.positions[i0], 1.0));
+            const float3 p1 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i1 * 2u] : mesh.positions[i1], 1.0));
+            const float3 p2 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i2 * 2u] : mesh.positions[i2], 1.0));
             float3 Ng = normalize(cross(p1 - p0, p2 - p0));
             const bool doubleSided = (m.flags & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
             const bool backface = dot(Ng, dir) > 0.0;
@@ -89,7 +94,16 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             } else {
                 const float3 hitPos = origin + dir * t;
                 float3 Ns = Ng;
-                if (mesh.normals != nullptr) {
+                if (dynVerts != nullptr) {
+                    const float3 nObj = dynVerts[i0 * 2u + 1u] * w.x + dynVerts[i1 * 2u + 1u] * w.y +
+                                        dynVerts[i2 * 2u + 1u] * w.z;
+                    float3 n = mul(o2w, float4(nObj, 0.0));
+                    if (dot(n, n) > 1e-12) {
+                        n = normalize(n);
+                        n = dot(n, dir) > 0.0 ? -n : n;
+                        Ns = dot(n, Ng) > 0.0 ? n : Ng;
+                    }
+                } else if (mesh.normals != nullptr) {
                     const float3 nObj = mesh.normals[i0] * w.x + mesh.normals[i1] * w.y + mesh.normals[i2] * w.z;
                     float3 n = mul(o2w, float4(nObj, 0.0));
                     if (dot(n, n) > 1e-12) {

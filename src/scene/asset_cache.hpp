@@ -14,7 +14,7 @@
 namespace scene::cache {
 
 constexpr uint32_t kFormatVersion = 1;
-constexpr uint32_t kLodGeneratorVersion = 1;
+constexpr uint32_t kLodGeneratorVersion = 3;
 
 struct Options {
     std::filesystem::path dir = "cache/assets";

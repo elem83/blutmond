@@ -334,6 +334,15 @@ auto App::loadScene() -> bool {
         .useAssetCache = settings_.useAssetCache,
         .rebuildAssetCache = settings_.rebuildAssetCache,
         .assetCacheDir = settings_.assetCacheDir,
+        .animate = !settings_.noAnim,
+        .animateClip = settings_.animClip,
+        .animateClip2 = settings_.animClip2,
+        .animateBlend = settings_.animBlend,
+        .animateSpeed = settings_.animSpeed,
+        .animateMode = settings_.animMode == "once" ? AnimMode::Once
+                                                     : settings_.animMode == "pingpong" ? AnimMode::PingPong
+                                                                                        : AnimMode::Loop,
+        .animateRootMotion = settings_.animRootMotion,
         .noShadows = settings_.noShadows,
         .buildRt = view_.debugView().view == DEBUG_VIEW_TRACE_PRIMARY,
         .debugLights = settings_.debugLights,

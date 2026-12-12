@@ -257,13 +257,19 @@ bool traceTriangleHit(GlobalData* g, float3 origin, float3 dir, float tMax, out 
     const uint i2 = mesh.primitive_indices[3 * hit.primitive + 2];
     const float w0 = 1.0 - hit.bary.x - hit.bary.y;
     const float4x3 o2w = q.CommittedObjectToWorld4x3();
-    const float3 p0 = mul(float4(mesh.positions[i0], 1.0), o2w);
-    const float3 p1 = mul(float4(mesh.positions[i1], 1.0), o2w);
-    const float3 p2 = mul(float4(mesh.positions[i2], 1.0), o2w);
+    float3* dynVerts = dynSkinVerts(g, hit.instance.entity_index);
+    const float3 p0 = mul(float4(dynVerts != nullptr ? dynVerts[i0 * 2u] : mesh.positions[i0], 1.0), o2w);
+    const float3 p1 = mul(float4(dynVerts != nullptr ? dynVerts[i1 * 2u] : mesh.positions[i1], 1.0), o2w);
+    const float3 p2 = mul(float4(dynVerts != nullptr ? dynVerts[i2 * 2u] : mesh.positions[i2], 1.0), o2w);
     float3 ng = normalize(cross(p1 - p0, p2 - p0));
     hit.backFacing = dot(ng, dir) > 0.0;
     float3 n = ng;
-    if (mesh.normals != nullptr) {
+    if (dynVerts != nullptr) {
+        const float3 nObj = dynVerts[i0 * 2u + 1u] * w0 + dynVerts[i1 * 2u + 1u] * hit.bary.x +
+                            dynVerts[i2 * 2u + 1u] * hit.bary.y;
+        n = mul(float4(nObj, 0.0), o2w);
+        n = dot(n, n) > 1e-12 ? normalize(n) : ng;
+    } else if (mesh.normals != nullptr) {
         const float3 nObj = mesh.normals[i0] * w0 + mesh.normals[i1] * hit.bary.x + mesh.normals[i2] * hit.bary.y;
         n = mul(float4(nObj, 0.0), o2w);
         n = dot(n, n) > 1e-12 ? normalize(n) : ng;

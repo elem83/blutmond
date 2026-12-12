@@ -11,8 +11,13 @@
 #include <fastgltf/glm_element_traits.hpp>
 #include <fastgltf/tools.hpp>
 #include <fastgltf/types.hpp>
+#define GLM_ENABLE_EXPERIMENTAL
+#include <glm/gtx/matrix_decompose.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <format>
 #include <map>
+#include <tuple>
 #include <optional>
 #include <print>
 #include <utility>
@@ -91,10 +96,10 @@ class Converter {
         }
         scene_.materials.push_back(CpuMaterial{.name = "default"});
         materialMap_.assign(asset_.materials.size(), kUnset);
-        meshGroups_.resize(asset_.meshes.size());
-        for (size_t m = 0; m < asset_.meshes.size(); ++m) {
-            meshGroups_[m].assign(asset_.meshes[m].primitives.size(), kUnset);
-        }
+
+        buildNodes();
+        buildSkins();
+        buildAnimations();
 
         std::vector<size_t> roots;
         if (!asset_.scenes.empty()) {
@@ -138,7 +143,176 @@ class Converter {
         return std::move(scene_);
     }
 
-   private:
+    private:
+    void buildNodes() {
+        scene_.nodes.resize(asset_.nodes.size());
+        for (size_t i = 0; i < asset_.nodes.size(); ++i) {
+            const fastgltf::Node& src = asset_.nodes[i];
+            CpuNode& out = scene_.nodes[i];
+            if (const auto* trs = std::get_if<fastgltf::TRS>(&src.transform)) {
+                out.translation = {trs->translation[0], trs->translation[1], trs->translation[2]};
+                out.rotation = {trs->rotation[0], trs->rotation[1], trs->rotation[2], trs->rotation[3]};
+                out.scale = {trs->scale[0], trs->scale[1], trs->scale[2]};
+            } else {
+                glm::vec3 translation{};
+                glm::vec3 scale{1.0F};
+                glm::quat rotation{1.0F, 0.0F, 0.0F, 0.0F};
+                glm::vec3 skew{};
+                glm::vec4 perspective{0.0F, 0.0F, 0.0F, 1.0F};
+                if (glm::decompose(toGlm(fastgltf::getLocalTransformMatrix(src)), scale, rotation, translation, skew,
+                                   perspective)) {
+                    out.translation = translation;
+                    out.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
+                    out.scale = scale;
+                }
+            }
+            out.weights.reserve(src.weights.size());
+            for (const auto w : src.weights) {
+                out.weights.push_back(static_cast<float>(w));
+            }
+            out.children.reserve(src.children.size());
+            for (const size_t child : src.children) {
+                if (child < scene_.nodes.size()) {
+                    out.children.push_back(static_cast<uint32_t>(child));
+                    scene_.nodes[child].parent = static_cast<int32_t>(i);
+                }
+            }
+        }
+    }
+
+    void buildSkins() {
+        std::vector<glm::mat4> bindWorlds(scene_.nodes.size(), glm::mat4{1.0F});
+        std::vector<char> done(scene_.nodes.size(), 0);
+        const auto computeWorld = [&](auto&& self, uint32_t index, uint32_t depth) -> glm::mat4 {
+            if (done[index] || depth > scene_.nodes.size() + 1) {
+                return bindWorlds[index];
+            }
+            const CpuNode& node = scene_.nodes[index];
+            const glm::quat rotation{node.rotation.w, node.rotation.x, node.rotation.y, node.rotation.z};
+            const glm::mat4 local = glm::translate(glm::mat4{1.0F}, node.translation) * glm::mat4_cast(rotation) *
+                                    glm::scale(glm::mat4{1.0F}, node.scale);
+            glm::mat4 world = local;
+            if (node.parent >= 0 && static_cast<uint32_t>(node.parent) < scene_.nodes.size()) {
+                world = self(self, static_cast<uint32_t>(node.parent), depth + 1) * local;
+            }
+            bindWorlds[index] = world;
+            done[index] = 1;
+            return world;
+        };
+        for (uint32_t i = 0; i < bindWorlds.size(); ++i) {
+            (void)computeWorld(computeWorld, i, 0);
+        }
+
+        scene_.skins.reserve(asset_.skins.size());
+        for (size_t s = 0; s < asset_.skins.size(); ++s) {
+            const fastgltf::Skin& src = asset_.skins[s];
+            CpuSkin out;
+            out.joints.reserve(src.joints.size());
+            for (const size_t joint : src.joints) {
+                out.joints.push_back(static_cast<uint32_t>(joint));
+            }
+            bool haveIbm = false;
+            out.inverseBindMatrices.assign(out.joints.size(), glm::mat4{1.0F});
+            if (src.inverseBindMatrices && *src.inverseBindMatrices < asset_.accessors.size()) {
+                const fastgltf::Accessor& ibm = asset_.accessors[*src.inverseBindMatrices];
+                if (ibm.type == fastgltf::AccessorType::Mat4 && ibm.count == out.joints.size()) {
+                    fastgltf::iterateAccessorWithIndex<glm::mat4>(asset_, ibm, [&](const glm::mat4& v, size_t i) {
+                        if (i < out.inverseBindMatrices.size()) {
+                            out.inverseBindMatrices[i] = v;
+                        }
+                    });
+                    haveIbm = true;
+                }
+            }
+            if (!haveIbm) {
+                glm::mat4 meshWorld{1.0F};
+                for (size_t n = 0; n < asset_.nodes.size(); ++n) {
+                    if (asset_.nodes[n].skinIndex && *asset_.nodes[n].skinIndex == s) {
+                        meshWorld = bindWorlds[n];
+                        break;
+                    }
+                }
+                for (size_t j = 0; j < out.joints.size(); ++j) {
+                    const uint32_t joint = out.joints[j];
+                    const glm::mat4 jointWorld = joint < bindWorlds.size() ? bindWorlds[joint] : glm::mat4{1.0F};
+                    out.inverseBindMatrices[j] = glm::inverse(jointWorld) * meshWorld;
+                }
+            }
+            scene_.skins.push_back(std::move(out));
+        }
+    }
+
+    void buildAnimations() {
+        using fastgltf::AnimationInterpolation;
+        using fastgltf::AnimationPath;
+        for (const fastgltf::Animation& src : asset_.animations) {
+            CpuAnimation anim;
+            anim.name = src.name;
+            for (const fastgltf::AnimationChannel& channel : src.channels) {
+                if (!channel.nodeIndex || *channel.nodeIndex >= scene_.nodes.size() ||
+                    channel.samplerIndex >= src.samplers.size()) {
+                    continue;
+                }
+                CpuChannel out;
+                out.node = static_cast<uint32_t>(*channel.nodeIndex);
+                const fastgltf::AnimationSampler& sampler = src.samplers[channel.samplerIndex];
+                out.sampler.interpolation = sampler.interpolation == AnimationInterpolation::Step
+                                                ? AnimInterp::Step
+                                                : sampler.interpolation == AnimationInterpolation::CubicSpline
+                                                      ? AnimInterp::CubicSpline
+                                                      : AnimInterp::Linear;
+                if (sampler.inputAccessor >= asset_.accessors.size() ||
+                    sampler.outputAccessor >= asset_.accessors.size()) {
+                    continue;
+                }
+                const fastgltf::Accessor& times = asset_.accessors[sampler.inputAccessor];
+                const fastgltf::Accessor& values = asset_.accessors[sampler.outputAccessor];
+                if (times.type != fastgltf::AccessorType::Scalar || times.count == 0) {
+                    continue;
+                }
+                out.sampler.times.assign(times.count, 0.0F);
+                fastgltf::iterateAccessorWithIndex<float>(asset_, times,
+                                                          [&](float v, size_t i) { out.sampler.times[i] = v; });
+                if (channel.path == AnimationPath::Rotation) {
+                    out.path = AnimPath::Rotation;
+                    if (values.type != fastgltf::AccessorType::Vec4) {
+                        continue;
+                    }
+                    out.sampler.values.assign(values.count, glm::vec4{0.0F, 0.0F, 0.0F, 1.0F});
+                    fastgltf::iterateAccessorWithIndex<glm::vec4>(asset_, values, [&](const glm::vec4& v, size_t i) {
+                        out.sampler.values[i] = v;
+                    });
+                } else if (channel.path == AnimationPath::Weights) {
+                    out.path = AnimPath::Weights;
+                    if (values.type != fastgltf::AccessorType::Scalar) {
+                        continue;
+                    }
+                    out.sampler.values.assign(values.count, glm::vec4{0.0F});
+                    fastgltf::iterateAccessorWithIndex<float>(asset_, values, [&](float v, size_t i) {
+                        out.sampler.values[i] = {v, 0.0F, 0.0F, 0.0F};
+                    });
+                } else if (channel.path == AnimationPath::Translation || channel.path == AnimationPath::Scale) {
+                    out.path = channel.path == AnimationPath::Translation ? AnimPath::Translation : AnimPath::Scale;
+                    if (values.type != fastgltf::AccessorType::Vec3) {
+                        continue;
+                    }
+                    out.sampler.values.assign(values.count, glm::vec4{0.0F});
+                    fastgltf::iterateAccessorWithIndex<glm::vec3>(
+                        asset_, values, [&](const glm::vec3& v, size_t i) { out.sampler.values[i] = {v, 0.0F}; });
+                } else {
+                    continue;
+                }
+                if (!out.sampler.values.empty()) {
+                    anim.duration = std::max(anim.duration, out.sampler.times.empty() ? 0.0F : out.sampler.times.back());
+                    anim.channels.push_back(std::move(out));
+                }
+            }
+            if (!anim.channels.empty()) {
+                scene_.animations.push_back(std::move(anim));
+            }
+        }
+    }
+
     static constexpr uint32_t kUnset = 0xFFFFFFFFU;
     static constexpr uint32_t kSkipped = 0xFFFFFFFEU;
 
@@ -167,15 +341,19 @@ class Converter {
                 return std::unexpected(std::format("mesh index {} out of range", *node.meshIndex));
             }
             const auto& mesh = asset_.meshes[*node.meshIndex];
+            const int32_t skin = node.skinIndex ? static_cast<int32_t>(*node.skinIndex) : kNoSkin;
             for (size_t p = 0; p < mesh.primitives.size(); ++p) {
-                const uint32_t group = meshGroup(*node.meshIndex, p);
+                const uint32_t group = meshGroup(*node.meshIndex, p, skin);
                 if (group != kSkipped) {
-                    scene_.entities.push_back({.world = world, .meshGroupIndex = group});
+                    scene_.entities.push_back(
+                        {.world = world, .meshGroupIndex = group, .nodeIndex = static_cast<uint32_t>(nodeIndex), .skinIndex = skin});
                 }
             }
         }
         if (node.lightIndex && *node.lightIndex < asset_.lights.size()) {
-            scene_.lights.push_back(convertLight(asset_.lights[*node.lightIndex], world));
+            CpuLight light = convertLight(asset_.lights[*node.lightIndex], world);
+            light.nodeIndex = static_cast<uint32_t>(nodeIndex);
+            scene_.lights.push_back(light);
         }
         for (const size_t child : node.children) {
             if (visitLimitHit_) {
@@ -212,20 +390,33 @@ class Converter {
         return out;
     }
 
-    auto meshGroup(size_t meshIndex, size_t primIndex) -> uint32_t {
-        uint32_t& slot = meshGroups_[meshIndex][primIndex];
-        if (slot != kUnset) {
-            return slot;
+    auto meshGroup(size_t meshIndex, size_t primIndex, int32_t skinIndex) -> uint32_t {
+        const auto key = std::make_tuple(meshIndex, primIndex, skinIndex);
+        if (const auto it = meshGroupMap_.find(key); it != meshGroupMap_.end()) {
+            return it->second;
         }
         auto group = buildGroup(asset_.meshes[meshIndex].primitives[primIndex]);
         if (!group) {
             std::println(stderr, "gltf: mesh {} primitive {}: {}", meshIndex, primIndex, group.error());
             ++skippedPrimitives_;
-            slot = kSkipped;
-            return slot;
+            meshGroupMap_[key] = kSkipped;
+            return kSkipped;
+        }
+        if (skinIndex >= 0 && !group->mesh.joints.empty()) {
+            group->skinIndex = skinIndex;
+        } else {
+            group->mesh.joints.clear();
+            group->mesh.weights.clear();
+            group->mesh.joints2.clear();
+            group->mesh.weights2.clear();
+            group->skinIndex = kNoSkin;
         }
         group->name = asset_.meshes[meshIndex].name;
-        slot = static_cast<uint32_t>(scene_.meshGroups.size());
+        for (const auto w : asset_.meshes[meshIndex].weights) {
+            group->morphWeights.push_back(static_cast<float>(w));
+        }
+        const uint32_t slot = static_cast<uint32_t>(scene_.meshGroups.size());
+        meshGroupMap_[key] = slot;
         scene_.meshGroups.push_back(std::move(*group));
         return slot;
     }
@@ -312,6 +503,92 @@ class Converter {
             }
         } else {
             m.uvs.assign(m.positions.size(), glm::vec2{0.0F});
+        }
+
+        const auto readSkinSet = [&](const char* jointName, const char* weightName, std::vector<uint4>& jointsOut,
+                                     std::vector<float4>& weightsOut) -> bool {
+            const auto jnt = prim.findAttribute(jointName);
+            const auto wgt = prim.findAttribute(weightName);
+            if (jnt == prim.attributes.cend() || wgt == prim.attributes.cend()) {
+                return false;
+            }
+            if (jnt->accessorIndex >= asset_.accessors.size() || wgt->accessorIndex >= asset_.accessors.size()) {
+                return false;
+            }
+            const fastgltf::Accessor& jointAccessor = asset_.accessors[jnt->accessorIndex];
+            const fastgltf::Accessor& weightAccessor = asset_.accessors[wgt->accessorIndex];
+            if (jointAccessor.type != fastgltf::AccessorType::Vec4 ||
+                weightAccessor.type != fastgltf::AccessorType::Vec4 ||
+                jointAccessor.count != m.positions.size() || weightAccessor.count != m.positions.size()) {
+                return false;
+            }
+            jointsOut.assign(jointAccessor.count, uint4{0U});
+            fastgltf::iterateAccessorWithIndex<uint4>(asset_, jointAccessor,
+                                                     [&](const uint4& v, size_t i) { jointsOut[i] = v; });
+            weightsOut.assign(weightAccessor.count, float4{0.0F});
+            fastgltf::iterateAccessorWithIndex<float4>(asset_, weightAccessor,
+                                                       [&](const float4& v, size_t i) { weightsOut[i] = v; });
+            return true;
+        };
+        if (readSkinSet("JOINTS_0", "WEIGHTS_0", m.joints, m.weights)) {
+            (void)readSkinSet("JOINTS_1", "WEIGHTS_1", m.joints2, m.weights2);
+            if (m.joints2.empty()) {
+                m.joints2.assign(m.joints.size(), uint4{0U});
+                m.weights2.assign(m.weights.size(), float4{0.0F});
+            }
+            for (size_t v = 0; v < m.weights.size(); ++v) {
+                const float sum = m.weights[v].x + m.weights[v].y + m.weights[v].z + m.weights[v].w +
+                                  m.weights2[v].x + m.weights2[v].y + m.weights2[v].z + m.weights2[v].w;
+                if (sum > 1e-12F && std::isfinite(sum)) {
+                    m.weights[v] /= sum;
+                    m.weights2[v] /= sum;
+                }
+            }
+        }
+
+        for (size_t t = 0; t < prim.targets.size(); ++t) {
+            std::vector<float3> morphPos;
+            std::vector<float3> morphNrm;
+            bool ok = true;
+            if (const auto attr = prim.findTargetAttribute(t, "POSITION");
+                attr != prim.targets[t].cend()) {
+                if (attr->accessorIndex >= asset_.accessors.size()) {
+                    ok = false;
+                } else {
+                    const fastgltf::Accessor& acc = asset_.accessors[attr->accessorIndex];
+                    if (acc.type != fastgltf::AccessorType::Vec3 || acc.count != m.positions.size()) {
+                        ok = false;
+                    } else {
+                        morphPos.assign(acc.count, float3{0.0F});
+                        fastgltf::iterateAccessorWithIndex<glm::vec3>(asset_, acc, [&](const glm::vec3& v, size_t i) {
+                            morphPos[i] = v;
+                        });
+                    }
+                }
+            }
+            if (const auto attr = prim.findTargetAttribute(t, "NORMAL");
+                attr != prim.targets[t].cend()) {
+                if (attr->accessorIndex >= asset_.accessors.size()) {
+                    ok = false;
+                } else {
+                    const fastgltf::Accessor& acc = asset_.accessors[attr->accessorIndex];
+                    if (acc.type != fastgltf::AccessorType::Vec3 || acc.count != m.positions.size()) {
+                        ok = false;
+                    } else {
+                        morphNrm.assign(acc.count, float3{0.0F});
+                        fastgltf::iterateAccessorWithIndex<glm::vec3>(asset_, acc, [&](const glm::vec3& v, size_t i) {
+                            morphNrm[i] = v;
+                        });
+                    }
+                }
+            }
+            if (ok && !morphPos.empty()) {
+                if (morphNrm.empty()) {
+                    morphNrm.assign(morphPos.size(), float3{0.0F});
+                }
+                m.morphPositions.push_back(std::move(morphPos));
+                m.morphNormals.push_back(std::move(morphNrm));
+            }
         }
 
         group.materialIndex = prim.materialIndex ? material(*prim.materialIndex) : 0;
@@ -540,7 +817,7 @@ class Converter {
     std::filesystem::path baseDir_;
     CpuScene scene_;
     std::vector<uint32_t> materialMap_;
-    std::vector<std::vector<uint32_t>> meshGroups_;  // [mesh][primitive] -> group index / kUnset / kSkipped
+    std::map<std::tuple<size_t, size_t, int32_t>, uint32_t> meshGroupMap_;
     std::map<std::pair<size_t, bool>, uint32_t> textureMap_;
     size_t skippedPrimitives_ = 0;
     bool textureTransformIgnored_ = false;
@@ -560,7 +837,9 @@ constexpr fastgltf::Extensions kExtensions =
 auto convert(fastgltf::Parser& parser, fastgltf::GltfDataGetter& data, const std::filesystem::path& baseDir)
     -> std::expected<CpuScene, std::string> {
     constexpr auto options = fastgltf::Options::LoadExternalBuffers | fastgltf::Options::DecomposeNodeMatrices;
-    auto asset = parser.loadGltf(data, baseDir, options, fastgltf::Category::OnlyRenderable);
+    auto asset = parser.loadGltf(data, baseDir, options,
+                                 fastgltf::Category::OnlyRenderable | fastgltf::Category::Animations |
+                                     fastgltf::Category::Skins);
     if (asset.error() != fastgltf::Error::None) {
         return std::unexpected(describe(asset.error()));
     }

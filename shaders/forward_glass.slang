@@ -77,17 +77,24 @@ void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertic
     const GPUMaterial material = g->scene.materials[bmMaterialRow(g->scene, draw.material_index)];
     const bool hasUvs = mesh.uvs != nullptr;
     const bool hasNormals = mesh.normals != nullptr;
+    const uint skinBase = skinPaletteBase(g, mesh, draw.entity_index);
 
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
 
     for (uint v = lane; v < ml.vertex_count; v += 32) {
         const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + v];
-        const float3 world = mul(draw.world, float4(mesh.positions[vi], 1.0)).xyz;
+        const float3 localPos = morphedPosition(g, mesh, draw.entity_index, vi);
+        const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, draw.entity_index, skinBase, vi, localPos)
+                                                      : mul(draw.world, float4(localPos, 1.0)).xyz;
         const float4 clip = mul(g->camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
         verts[v].position = clip;
         verts[v].worldPos = world;
-        verts[v].worldNormal = hasNormals ? normalize(mul((float3x3)draw.world, mesh.normals[vi])) : float3(0.0, 1.0, 0.0);
+        verts[v].worldNormal = skinBase != INVALID_SKIN
+                                   ? (hasNormals ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, draw.entity_index, vi))
+                                                 : float3(0.0, 1.0, 0.0))
+                                   : (hasNormals ? normalize(mul((float3x3)draw.world, morphedNormal(g, mesh, draw.entity_index, vi)))
+                                                 : float3(0.0, 1.0, 0.0));
         verts[v].uv = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
     }
     GroupMemoryBarrierWithGroupSync();

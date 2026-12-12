@@ -108,6 +108,8 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.noAmbient = true;
         } else if (arg == "--no-shadows") {
             opts.noShadows = true;
+        } else if (arg == "--no-anim") {
+            opts.noAnim = true;
         } else if (arg == "--bc-encode") {
             opts.bcEncode = true;
         } else if (arg == "--bc-cook") {
@@ -269,7 +271,8 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                    arg == "--camera-spin" || arg == "--tier" || arg == "--reflection-scale" ||
                    arg == "--reflection-roughness-cut" || arg == "--reflection-rays" || arg == "--reflection-blend" ||
                    arg == "--ssr-steps" || arg == "--transparency" || arg == "--leak-tolerance" ||
-                   arg == "--screenshot-every") {
+                    arg == "--anim-clip" || arg == "--anim-clip2" || arg == "--anim-blend" || arg == "--anim-speed" ||
+                    arg == "--anim-mode" || arg == "--anim-root-motion" || arg == "--screenshot-every") {
             auto v = value();
             if (!v) {
                 return std::unexpected(v.error());
@@ -340,6 +343,40 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                     return std::unexpected(std::format("{}: unknown shot '{}' (known: {})", arg, *v, shotNames()));
                 }
                 opts.shot = *v;
+            } else if (arg == "--anim-clip") {
+                if (auto r = parseNumber(arg, *v, opts.animClip); !r) {
+                    return std::unexpected(r.error());
+                }
+            } else if (arg == "--anim-clip2") {
+                if (auto r = parseNumber(arg, *v, opts.animClip2); !r) {
+                    return std::unexpected(r.error());
+                }
+            } else if (arg == "--anim-blend") {
+                if (auto r = parseNumber(arg, *v, opts.animBlend); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!(opts.animBlend >= 0.0F && opts.animBlend <= 1.0F)) {
+                    return std::unexpected(std::format("{}: must be in [0, 1]", arg));
+                }
+            } else if (arg == "--anim-speed") {
+                if (auto r = parseNumber(arg, *v, opts.animSpeed); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!(opts.animSpeed > 0.0F)) {
+                    return std::unexpected(std::format("{}: must be positive", arg));
+                }
+            } else if (arg == "--anim-mode") {
+                if (*v != "loop" && *v != "once" && *v != "pingpong") {
+                    return std::unexpected(std::format("{}: expected loop, once or pingpong", arg));
+                }
+                opts.animMode = *v;
+            } else if (arg == "--anim-root-motion") {
+                if (auto r = parseNumber(arg, *v, opts.animRootMotion); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!(opts.animRootMotion >= 0.0F && opts.animRootMotion <= 1.0F)) {
+                    return std::unexpected(std::format("{}: must be in [0, 1]", arg));
+                }
             } else if (arg == "--screenshot-every") {
                 if (auto r = parseNumber(arg, *v, opts.screenshotEvery); !r) {
                     return std::unexpected(r.error());

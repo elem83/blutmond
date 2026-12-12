@@ -50,6 +50,8 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     lod.lodError = lodError;
     lod.hasUvs = !src.uvs.empty();
     lod.hasNormals = !src.normals.empty();
+    lod.hasJoints = !src.joints.empty();
+    lod.morphCount = static_cast<uint32_t>(src.morphPositions.size());
 
     const size_t indexCount = indices.size();
     const size_t srcVertexCount = src.positions.size();
@@ -63,6 +65,32 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     const std::vector<float3> positions = remapVertices(src.positions, remap, uniqueCount);
     const std::vector<float3> normals = remapVertices(src.normals, remap, uniqueCount);
     const std::vector<float2> uvs = remapVertices(src.uvs, remap, uniqueCount);
+    const std::vector<uint4> joints = remapVertices(src.joints, remap, uniqueCount);
+    const std::vector<float4> weights = remapVertices(src.weights, remap, uniqueCount);
+    const std::vector<uint4> joints2 = remapVertices(src.joints2, remap, uniqueCount);
+    const std::vector<float4> weights2 = remapVertices(src.weights2, remap, uniqueCount);
+    std::vector<float3> morphPositions;
+    std::vector<float3> morphNormals;
+    for (const std::vector<float3>& target : src.morphPositions) {
+        const std::vector<float3> remapped = remapVertices(target, remap, uniqueCount);
+        morphPositions.insert(morphPositions.end(), remapped.begin(), remapped.end());
+    }
+    for (const std::vector<float3>& target : src.morphNormals) {
+        const std::vector<float3> remapped = remapVertices(target, remap, uniqueCount);
+        morphNormals.insert(morphNormals.end(), remapped.begin(), remapped.end());
+    }
+    std::vector<uint4> jointsAll;
+    std::vector<float4> weightsAll;
+    if (lod.hasJoints) {
+        jointsAll.resize(uniqueCount * 2);
+        weightsAll.resize(uniqueCount * 2);
+        for (size_t v = 0; v < uniqueCount; ++v) {
+            jointsAll[v * 2] = joints[v];
+            weightsAll[v * 2] = weights[v];
+            jointsAll[v * 2 + 1] = joints2.empty() ? uint4{0U} : joints2[v];
+            weightsAll[v * 2 + 1] = weights2.empty() ? float4{0.0F} : weights2[v];
+        }
+    }
 
     // Meshlets.
     const size_t maxMeshlets = meshopt_buildMeshletsBound(indexCount, MAX_MESHLET_VERTICES, MAX_MESHLET_TRIANGLES);
@@ -136,6 +164,10 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     o.positions = section(positions.size() * sizeof(float3));
     o.uvs = section(uvs.size() * sizeof(float2));
     o.normals = section(normals.size() * sizeof(float3));
+    o.joints = section(jointsAll.size() * sizeof(uint4));
+    o.weights = section(weightsAll.size() * sizeof(float4));
+    o.morphPositions = section(morphPositions.size() * sizeof(float3));
+    o.morphNormals = section(morphNormals.size() * sizeof(float3));
     lod.blob.assign(alignUp(cursor, kBlobAlign), std::byte{0});
 
     writeSection(lod.blob, o.meshlets, meshlets);
@@ -147,6 +179,10 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     writeSection(lod.blob, o.positions, positions);
     writeSection(lod.blob, o.uvs, uvs);
     writeSection(lod.blob, o.normals, normals);
+    writeSection(lod.blob, o.joints, jointsAll);
+    writeSection(lod.blob, o.weights, weightsAll);
+    writeSection(lod.blob, o.morphPositions, morphPositions);
+    writeSection(lod.blob, o.morphNormals, morphNormals);
     return lod;
 }
 
@@ -159,6 +195,31 @@ auto validInput(const MeshInput& in) -> bool {
     }
     if (!in.uvs.empty() && in.uvs.size() != in.positions.size()) {
         return false;
+    }
+    if (!in.joints.empty() && in.joints.size() != in.positions.size()) {
+        return false;
+    }
+    if (!in.weights.empty() && in.weights.size() != in.positions.size()) {
+        return false;
+    }
+    if (in.joints.empty() != in.weights.empty()) {
+        return false;
+    }
+    if (!in.joints2.empty() && in.joints2.size() != in.positions.size()) {
+        return false;
+    }
+    if (!in.weights2.empty() && in.weights2.size() != in.positions.size()) {
+        return false;
+    }
+    for (const std::vector<float3>& target : in.morphPositions) {
+        if (target.size() != in.positions.size()) {
+            return false;
+        }
+    }
+    for (const std::vector<float3>& target : in.morphNormals) {
+        if (target.size() != in.positions.size()) {
+            return false;
+        }
     }
     return std::ranges::all_of(in.indices, [n = in.positions.size()](uint32_t i) { return i < n; });
 }
@@ -184,11 +245,13 @@ auto buildMeshLods(const MeshInput& input) -> std::vector<BuiltLod> {
 
     const size_t normalFloats = src.normals.empty() ? 0 : 3;
     const size_t uvFloats = src.uvs.empty() ? 0 : 2;
-    const size_t attrCount = normalFloats + uvFloats;
+    const size_t skinFloats = src.joints.empty() ? 0 : 8;
+    const size_t attrCount = normalFloats + uvFloats + skinFloats;
     std::vector<float> attributes(vertexCount * attrCount);
     std::vector<float> weights;
     weights.insert(weights.end(), normalFloats, kNormalWeight);
     weights.insert(weights.end(), uvFloats, kUvWeight);
+    weights.insert(weights.end(), skinFloats, 2.0F);
     for (size_t v = 0; v < vertexCount; ++v) {
         float* dst = attributes.data() + v * attrCount;
         if (normalFloats != 0) {
@@ -196,6 +259,12 @@ auto buildMeshLods(const MeshInput& input) -> std::vector<BuiltLod> {
         }
         if (uvFloats != 0) {
             std::memcpy(dst + normalFloats, &src.uvs[v].x, sizeof(float2));
+        }
+        if (skinFloats != 0) {
+            float* skinDst = dst + normalFloats + uvFloats;
+            std::memcpy(skinDst, &src.weights[v].x, sizeof(float4));
+            const float4 second = src.weights2.empty() ? float4{0.0F} : src.weights2[v];
+            std::memcpy(skinDst + 4, &second.x, sizeof(float4));
         }
     }
 

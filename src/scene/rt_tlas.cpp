@@ -68,7 +68,11 @@ void RtScene::fillTlasData(const InstanceSource& src, std::vector<VkAcceleration
 
     for (size_t e = 0; e < src.entityGroups.size(); ++e) {
         const uint32_t group = src.entityGroups[e];
-        if (group >= blasAddress_.size() || blasAddress_[group] == 0) {
+        const uint32_t slot = e < src.entityIndex.size() ? src.entityIndex[e] : static_cast<uint32_t>(e);
+        const auto dynIt = dynBlas_.find(slot);
+        const uint64_t blasAddr = dynIt != dynBlas_.end() ? dynIt->second.address
+                                                          : (group < blasAddress_.size() ? blasAddress_[group] : 0);
+        if (blasAddr == 0) {
             continue;
         }
         const uint32_t meshIndex = (group * MAX_LODS) & 0xFFFFFFU;
@@ -81,9 +85,8 @@ void RtScene::fillTlasData(const InstanceSource& src, std::vector<VkAcceleration
         inst.mask = (isTransmissive(src, material) ? (RT_MASK_OPAQUE | RT_MASK_TRANSMISSIVE) : RT_MASK_OPAQUE) |
                     ((flags & 1U) != 0 ? RT_MASK_SHADOW : 0U);
         inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        inst.accelerationStructureReference = blasAddress_[group];
+        inst.accelerationStructureReference = blasAddr;
         instances.push_back(inst);
-        const uint32_t slot = e < src.entityIndex.size() ? src.entityIndex[e] : static_cast<uint32_t>(e);
         table.push_back({.mesh_index = meshIndex, .entity_index = slot, .material_index = material, .reserved = 0});
     }
 
@@ -387,7 +390,12 @@ auto RtScene::recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& tar
         return false;
     }
     constexpr VkPipelineStageFlags2 kBuild = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    recordSkinCompute(graph);
+    const std::vector<rg::BufferHandle> dynHandles = recordBlasRefit(graph);
     rg::PassUsageVisitor usages;
+    for (const rg::BufferHandle handle : dynHandles) {
+        usages.buffer(handle, rg::UsageMode::Read, kBuild, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+    }
     usages.buffer(targets.tlas, rg::UsageMode::ReadWrite, kBuild,
                   VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
                       VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);

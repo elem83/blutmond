@@ -237,7 +237,7 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     runtime.sceneResources = scene_ != nullptr ? &scene_->resources() : nullptr;
     if (scene_ != nullptr) {
         scene_->resources().setFrameSlot(frame.slot);
-        scene_->beginFrame(frame.slot, frame.frameIndex);
+        scene_->beginFrame(frame.slot, frame.frameIndex, frame.dt);
         if (scene_->takeSceneResourceChange()) {
             cache_.clear();
             for (auto& [id, state] : viewStates_) {

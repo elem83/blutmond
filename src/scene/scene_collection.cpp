@@ -66,7 +66,11 @@ auto SceneCollection::instanceSource() const -> InstanceSource {
             .meshes = combinedMeshes_,
             .lodCounts = combinedLodCounts_,
             .materials = combinedMaterials_,
-            .entityRadiusScale = combinedEntityRadius_};
+            .entityRadiusScale = combinedEntityRadius_,
+            .entityNodes = combinedEntityNodes_,
+            .entitySkins = combinedEntitySkins_,
+            .entityScenes = combinedEntityScenes_,
+            .entityAssetGroups = combinedEntityAssetGroups_};
 }
 
 auto SceneCollection::gpuScenePointers() const -> GPUScenePointers {
@@ -200,9 +204,17 @@ void SceneCollection::rebuildCombinedBuffers() {
     combinedMaterials_.clear();
     combinedMaterials_.reserve(materialLimit.kept);
     combinedEntityGroups_.clear();
+    combinedEntityNodes_.clear();
+    combinedEntitySkins_.clear();
+    combinedEntityScenes_.clear();
+    combinedEntityAssetGroups_.clear();
     combinedEntityWorld_.clear();
     combinedEntityRadius_.clear();
     combinedEntityGroups_.reserve(entityLimit.kept);
+    combinedEntityNodes_.reserve(entityLimit.kept);
+    combinedEntitySkins_.reserve(entityLimit.kept);
+    combinedEntityScenes_.reserve(entityLimit.kept);
+    combinedEntityAssetGroups_.reserve(entityLimit.kept);
     combinedEntityWorld_.reserve(entityLimit.kept);
     combinedEntityRadius_.reserve(entityLimit.kept);
 
@@ -256,7 +268,11 @@ void SceneCollection::rebuildCombinedBuffers() {
             combinedEntityGroups_.push_back(groupRemap[localGroup]);
             combinedEntityWorld_.push_back(src.entityWorld[e]);
             combinedEntityRadius_.push_back(e < src.entityRadiusScale.size() ? src.entityRadiusScale[e]
-                                                                             : worldRadiusScale(src.entityWorld[e]));
+                                                                              : worldRadiusScale(src.entityWorld[e]));
+            combinedEntityNodes_.push_back(e < src.entityNodes.size() ? src.entityNodes[e] : kNoNode);
+            combinedEntitySkins_.push_back(e < src.entitySkins.size() ? src.entitySkins[e] : kNoSkin);
+            combinedEntityScenes_.push_back(in.sceneIndex);
+            combinedEntityAssetGroups_.push_back(e < src.entityAssetGroups.size() ? src.entityAssetGroups[e] : 0U);
             ++entityOffset;
         }
     }
@@ -271,6 +287,10 @@ void SceneCollection::rebuildCombinedBuffers() {
         combinedEntityWorld_.assign(1, glm::mat4{1.0F});
         combinedEntityGroups_.assign(1, 0);
         combinedEntityRadius_.assign(1, 1.0F);
+        combinedEntityNodes_.assign(1, kNoNode);
+        combinedEntitySkins_.assign(1, kNoSkin);
+        combinedEntityScenes_.assign(1, 0);
+        combinedEntityAssetGroups_.assign(1, 0);
     }
     if (combinedMaterials_.empty()) {
         combinedMaterials_.assign(1, defaultGPUMaterial());
@@ -279,6 +299,10 @@ void SceneCollection::rebuildCombinedBuffers() {
         combinedEntityWorld_.assign(1, glm::mat4{1.0F});
         combinedEntityGroups_.assign(1, 0);
         combinedEntityRadius_.assign(1, 1.0F);
+        combinedEntityNodes_.assign(1, kNoNode);
+        combinedEntitySkins_.assign(1, kNoSkin);
+        combinedEntityScenes_.assign(1, 0);
+        combinedEntityAssetGroups_.assign(1, 0);
     }
 
     combinedMeshManifest_ = createBuffer(*ctx_, combinedMeshes_.size() * sizeof(GPUMesh),

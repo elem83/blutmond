@@ -81,6 +81,33 @@ auto mergeScenes(std::span<const CpuScene> scenes, const SceneLimits& limits, Me
             out.materials.push_back(std::move(mat));
         }
 
+        const uint32_t nodeOffset = static_cast<uint32_t>(out.nodes.size());
+        for (const CpuNode& node : s.nodes) {
+            CpuNode copy = node;
+            copy.parent = node.parent >= 0 ? node.parent + static_cast<int32_t>(nodeOffset) : -1;
+            for (uint32_t& child : copy.children) {
+                child += nodeOffset;
+            }
+            out.nodes.push_back(std::move(copy));
+        }
+        const uint32_t skinOffset = static_cast<uint32_t>(out.skins.size());
+        for (const CpuSkin& skin : s.skins) {
+            CpuSkin copy = skin;
+            for (uint32_t& joint : copy.joints) {
+                joint += nodeOffset;
+            }
+            out.skins.push_back(std::move(copy));
+        }
+        for (const CpuAnimation& anim : s.animations) {
+            CpuAnimation copy = anim;
+            for (CpuChannel& channel : copy.channels) {
+                if (channel.node != kNoNode) {
+                    channel.node += nodeOffset;
+                }
+            }
+            out.animations.push_back(std::move(copy));
+        }
+
         // Mesh groups.
         std::vector<uint32_t> groupMap(s.meshGroups.size(), kDroppedGroup);
         for (size_t g = 0; g < s.meshGroups.size(); ++g) {
@@ -90,6 +117,9 @@ auto mergeScenes(std::span<const CpuScene> scenes, const SceneLimits& limits, Me
             }
             CpuMeshGroup group = s.meshGroups[g];
             group.materialIndex = group.materialIndex < matMap.size() ? matMap[group.materialIndex] : 0U;
+            if (group.skinIndex >= 0) {
+                group.skinIndex = static_cast<int32_t>(skinOffset) + group.skinIndex;
+            }
             groupMap[g] = static_cast<uint32_t>(out.meshGroups.size());
             out.meshGroups.push_back(std::move(group));
         }
@@ -107,11 +137,23 @@ auto mergeScenes(std::span<const CpuScene> scenes, const SceneLimits& limits, Me
                 continue;
             }
             CpuEntity copy = e;
-            copy.meshGroupIndex = group;  // an invalid source index stays invalid (kDroppedGroup)
+            copy.meshGroupIndex = group;
+            if (copy.nodeIndex != kNoNode) {
+                copy.nodeIndex += nodeOffset;
+            }
+            if (copy.skinIndex >= 0) {
+                copy.skinIndex = static_cast<int32_t>(skinOffset) + copy.skinIndex;
+            }
             out.entities.push_back(copy);
         }
 
-        out.lights.insert(out.lights.end(), s.lights.begin(), s.lights.end());
+        for (const CpuLight& light : s.lights) {
+            CpuLight copy = light;
+            if (copy.nodeIndex != kNoNode) {
+                copy.nodeIndex += nodeOffset;
+            }
+            out.lights.push_back(copy);
+        }
     }
 
     if (st.droppedGroups != 0 || st.droppedEntities != 0 || st.materialsOverLimit != 0) {

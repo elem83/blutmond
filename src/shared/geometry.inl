@@ -45,6 +45,12 @@ struct GPUMesh {
     BM_PTR(float3) positions;
     BM_PTR(float2) uvs;
     BM_PTR(float3) normals;
+    BM_PTR(uint4) joints;
+    BM_PTR(float4) weights;
+    BM_PTR(float3) morph_positions;
+    BM_PTR(float3) morph_normals;
+    uint morph_count;
+    uint pad_;
 };
 
 #ifndef __SLANG__
@@ -80,5 +86,10 @@ static_assert(offsetof(GPUMesh, primitive_indices) == 104);
 static_assert(offsetof(GPUMesh, positions) == 112);
 static_assert(offsetof(GPUMesh, uvs) == 120);
 static_assert(offsetof(GPUMesh, normals) == 128);
-static_assert(sizeof(GPUMesh) == 136 && alignof(GPUMesh) == 8);
+static_assert(offsetof(GPUMesh, joints) == 136);
+static_assert(offsetof(GPUMesh, weights) == 144);
+static_assert(offsetof(GPUMesh, morph_positions) == 152);
+static_assert(offsetof(GPUMesh, morph_normals) == 160);
+static_assert(offsetof(GPUMesh, morph_count) == 168);
+static_assert(sizeof(GPUMesh) == 176 && alignof(GPUMesh) == 8);
 #endif

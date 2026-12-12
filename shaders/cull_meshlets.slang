@@ -65,11 +65,29 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
             if (!alreadyDrawn) {
                 visible = true;
                 if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
-                    const WorldSphere s = transformSphere(g->scene.entity_transforms[entityIndex],
-                                                          meshes[meshIndex].meshlet_bounds[meshletIndex], inst.radius_scale);
+                    const bool skinned = meshes[meshIndex].joints != nullptr;
+                    WorldSphere s = transformSphere(g->scene.entity_transforms[entityIndex],
+                                                    skinned ? meshes[meshIndex].bounding_sphere
+                                                            : meshes[meshIndex].meshlet_bounds[meshletIndex],
+                                                    inst.radius_scale);
+                    bool boundsValid = true;
+                    if (skinned) {
+                        boundsValid = false;
+                        if (g->scene.entity_bounds != nullptr) {
+                            const float4 bounds = g->scene.entity_bounds[entityIndex];
+                            if (bounds.w > 0.0) {
+                                s.center = bounds.xyz;
+                                s.radius = bounds.w;
+                                boundsValid = true;
+                            }
+                        }
+                        if (!boundsValid) {
+                            s.radius *= 2.0;
+                        }
+                    }
                     visible = sphereInFrustum(g, s);
                     culledFrustum = !visible;
-                    if (visible && hizTest) {
+                    if (visible && hizTest && boundsValid) {
                         culledOcclusion = hizOccludedSphere(g, s, pc.pass);
                         visible = !culledOcclusion;
                     }

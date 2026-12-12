@@ -30,6 +30,7 @@ struct TransparentCandidate {
     uint32_t materialIndex = 0;
     uint32_t meshletCount = 0;
     uint32_t blendMode = BLEND_MODE_OPAQUE;
+    uint32_t entityIndex = 0;
 };
 
 // Sphere vs the five world-space planes of the camera (xyz = unit normal pointing inside, w).
@@ -59,8 +60,9 @@ inline auto buildTransparentDrawList(std::span<const TransparentCandidate> candi
                           .draw = {.world = candidate.world,
                                    .mesh_index = candidate.meshIndex,
                                    .material_index = candidate.materialIndex,
-                                   .meshlet_count = candidate.meshletCount,
-                                   .blend_mode = candidate.blendMode}});
+                                    .meshlet_count = candidate.meshletCount,
+                                    .blend_mode = candidate.blendMode,
+                                    .entity_index = candidate.entityIndex}});
     }
     std::stable_sort(sorted.begin(), sorted.end(),
                      [](const Sorted& a, const Sorted& b) { return a.distance2 > b.distance2; });

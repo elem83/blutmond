@@ -107,6 +107,13 @@ auto structuralHash(const std::string_view builderId, const SceneFrameCaps& caps
     mixBool(h, s.noAo);
     mix(h, s.aoDenoise);
     mixBool(h, s.noShadows);
+    mixBool(h, s.noAnim);
+    mix(h, s.animClip);
+    mix(h, s.animClip2);
+    mix(h, s.animBlend);
+    mix(h, s.animSpeed);
+    mixBytes(h, s.animMode.data(), s.animMode.size());
+    mix(h, s.animRootMotion);
     mixBool(h, s.hardShadows);
     mixBool(h, s.shadowTemporal);
     if (s.shadowTemporal) {

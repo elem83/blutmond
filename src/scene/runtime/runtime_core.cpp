@@ -42,6 +42,21 @@ void RuntimeCore::setTransform(const InstanceHandle handle, const glm::mat4& wor
     commands_.push_back(cmd);
 }
 
+void RuntimeCore::setLoadedWorld(const InstanceHandle handle, const glm::mat4& world) {
+    InstanceRecord* record = instances_.tryGet(handle);
+    if (record == nullptr) {
+        return;
+    }
+    if (record->prevFrame != frame_) {
+        record->prevWorld = record->world;
+        record->prevFrame = frame_;
+    }
+    record->world = world;
+    record->moved = record->world != record->prevWorld;
+    record->teleport = false;
+    markInstancesDirty();
+}
+
 void RuntimeCore::setMaterial(const InstanceHandle handle, const uint32_t materialRow) {
     Command cmd;
     cmd.kind = Kind::Material;

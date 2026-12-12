@@ -10,7 +10,13 @@ struct MeshInput {
     std::vector<float3> positions;
     std::vector<float3> normals;    // empty or one per position
     std::vector<float2> uvs;        // empty or one per position
-    std::vector<uint32_t> indices;  // triangle list
+    std::vector<uint4> joints;
+    std::vector<float4> weights;
+    std::vector<uint4> joints2;
+    std::vector<float4> weights2;
+    std::vector<std::vector<float3>> morphPositions;
+    std::vector<std::vector<float3>> morphNormals;
+    std::vector<uint32_t> indices;
 };
 
 struct BuiltLod {
@@ -23,7 +29,9 @@ struct BuiltLod {
     BoundingSphere sphere{};
     std::vector<uint32_t> primitiveIndices;  // same data as the `primitive` section (indices local to this LOD)
     bool hasUvs = false;
-    bool hasNormals = false;  // false => the uvs / normals sections are empty and GPUMesh pointers should be 0
+    bool hasNormals = false;
+    bool hasJoints = false;
+    uint32_t morphCount = 0;
     struct Offsets {
         uint64_t meshlets = 0;
         uint64_t bounds = 0;
@@ -34,6 +42,10 @@ struct BuiltLod {
         uint64_t positions = 0;
         uint64_t uvs = 0;
         uint64_t normals = 0;
+        uint64_t joints = 0;
+        uint64_t weights = 0;
+        uint64_t morphPositions = 0;
+        uint64_t morphNormals = 0;
     } offsets;
 
     auto meshletsView() const -> std::vector<Meshlet>;  // copy of the meshlet section

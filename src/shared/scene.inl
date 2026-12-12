@@ -23,6 +23,7 @@ static const uint MATERIAL_CLASS_BLENDED = 3u;
 static const uint RT_MASK_OPAQUE = 1u;
 static const uint RT_MASK_TRANSMISSIVE = 2u;
 static const uint RT_MASK_SHADOW = 4u;
+static const uint INVALID_SKIN = 0xFFFFFFFFu;
 #else
 constexpr uint MAX_MESHES = 160000;  // GPUMesh slots: mesh_index = mesh_group * MAX_LODS + lod
 constexpr uint MAX_MATERIALS = 65536;
@@ -43,6 +44,7 @@ constexpr uint MATERIAL_CLASS_BLENDED = 3u;
 constexpr uint RT_MASK_OPAQUE = 1u;
 constexpr uint RT_MASK_TRANSMISSIVE = 2u;
 constexpr uint RT_MASK_SHADOW = 4u;
+constexpr uint INVALID_SKIN = 0xFFFFFFFFU;
 #endif
 
 struct GPUMaterial {
@@ -119,7 +121,14 @@ struct GPUScenePointers {
     BM_PTR(uint) mesh_group_lod_counts;
     BM_PTR(Transform3x4) entity_prev_transforms;
     BM_PTR(uint) instance_flags;
+    BM_PTR(Transform3x4) joint_matrices;
+    BM_PTR(uint) entity_skins;
     uint material_count;
+    uint joint_stride;
+    BM_PTR(float4) entity_bounds;
+    BM_PTR(BM_PTR(float3)) entity_skin_verts;
+    BM_PTR(float) morph_weights;
+    uint morph_stride;
     uint reserved0;
 };
 
@@ -170,17 +179,23 @@ static_assert(sizeof(GPUMaterial) == 172 && alignof(GPUMaterial) == 4);
 
 static_assert(offsetof(GPUScenePointers, meshes) == 0);
 static_assert(offsetof(GPUScenePointers, materials) == 8);
-static_assert(offsetof(GPUScenePointers, material_count) == 56);
-static_assert(sizeof(GPUScenePointers) == 64);
 static_assert(offsetof(GPUScenePointers, entity_transforms) == 16);
 static_assert(offsetof(GPUScenePointers, entity_mesh_groups) == 24);
 static_assert(offsetof(GPUScenePointers, mesh_group_lod_counts) == 32);
 static_assert(offsetof(GPUScenePointers, entity_prev_transforms) == 40);
 static_assert(offsetof(GPUScenePointers, instance_flags) == 48);
+static_assert(offsetof(GPUScenePointers, joint_matrices) == 56);
+static_assert(offsetof(GPUScenePointers, entity_skins) == 64);
+static_assert(offsetof(GPUScenePointers, material_count) == 72);
+static_assert(offsetof(GPUScenePointers, joint_stride) == 76);
+static_assert(offsetof(GPUScenePointers, entity_bounds) == 80);
+static_assert(offsetof(GPUScenePointers, entity_skin_verts) == 88);
+static_assert(offsetof(GPUScenePointers, morph_weights) == 96);
+static_assert(offsetof(GPUScenePointers, morph_stride) == 104);
 static_assert(offsetof(RtInstance, mesh_index) == 0);
 static_assert(offsetof(RtInstance, entity_index) == 4);
 static_assert(offsetof(RtInstance, material_index) == 8);
 static_assert(offsetof(RtInstance, reserved) == 12);
 static_assert(sizeof(RtInstance) == 16 && alignof(RtInstance) == 4);
-static_assert(sizeof(GPUScenePointers) == 64 && alignof(GPUScenePointers) == 8);
+static_assert(sizeof(GPUScenePointers) == 112 && alignof(GPUScenePointers) == 8);
 #endif

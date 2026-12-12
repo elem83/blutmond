@@ -2,9 +2,12 @@
 
 #include <chrono>
 
+#include "frame/frame.hpp"
+#include "gfx/pipelines.hpp"
 #include "scene/scene_collection.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <print>
 
 using vkw::chk;
@@ -121,7 +124,10 @@ constexpr double kMiB = 1024.0 * 1024.0;
 }  // namespace
 
 RtScene::RtScene(const Context& ctx, Bindless& bindless, UploadContext& upload)
-    : ctx_(&ctx), bindless_(&bindless), upload_(&upload) {}
+    : ctx_(&ctx), bindless_(&bindless), upload_(&upload) {
+    const vkw::ShaderModule module = loadShader(ctx, "skin_vertices");
+    skinPipeline_ = createComputePipeline(ctx, bindless, module.get(), "skinMain", false);
+}
 
 RtScene::~RtScene() = default;
 
@@ -156,6 +162,10 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
     blasAddress_.assign(groupCount, 0);
     blas_.clear();
     blasStorage_.clear();
+    dynBlas_.clear();
+    skinVertAddrs_ = {};
+    skinVertAddrCpu_.clear();
+    skinVertCapacity_ = 0;
     stats_ = {};
     upload_->flush();  // pending copies (mesh blobs) must have run before the builds read them
 
@@ -311,6 +321,7 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
     for (size_t i = 0; i < count; ++i) {
         blasAddress_[itemGroup[i]] = asAddress(*ctx_, blas_[i].get());
     }
+    prepareDynamicBlas(src);
     stats_.blasSeconds = seconds(start);
     std::println(
         "rt: {} BLAS (LOD 0, {} triangles), {} build call(s) with {:.1f} MB scratch, {:.1f} MB built -> {:.1f} MB {}, "
@@ -318,4 +329,327 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
         count, stats_.blasTriangles, stats_.blasBatches, static_cast<double>(stats_.blasScratchBytes) / kMiB,
         static_cast<double>(stats_.blasBytesBuilt) / kMiB, static_cast<double>(stats_.blasBytes) / kMiB,
         compact ? "compacted" : "(no compaction)", stats_.blasSeconds);
+}
+
+void RtScene::growDynScratch(const uint64_t needed) {
+    if (needed <= dynScratchBytes_) {
+        return;
+    }
+    const uint64_t scratchAlign =
+        std::max<uint64_t>(1, ctx_->asProps.minAccelerationStructureScratchOffsetAlignment);
+    dynScratch_ = createBuffer(*ctx_, needed + scratchAlign, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    dynScratchBytes_ = needed;
+}
+
+void RtScene::ensureSkinVertCapacity(const uint32_t slot) {
+    if (slot < skinVertCapacity_) {
+        return;
+    }
+    uint32_t capacity = skinVertCapacity_ != 0 ? skinVertCapacity_ : 16;
+    while (capacity <= slot) {
+        capacity *= 2;
+    }
+    skinVertAddrCpu_.resize(capacity, 0);
+    if (ctx_ == nullptr) {
+        skinVertCapacity_ = capacity;
+        return;
+    }
+    if (skinVertAddrs_.handle() != VK_NULL_HANDLE) {
+        chk(vkDeviceWaitIdle(ctx_->device.get()));
+    }
+    skinVertAddrs_ = createBuffer(*ctx_, sizeof(uint64_t) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                  MemKind::HostSequential);
+    skinVertCapacity_ = capacity;
+    if (skinVertAddrs_.mapped != nullptr) {
+        std::memcpy(skinVertAddrs_.mapped, skinVertAddrCpu_.data(), sizeof(uint64_t) * capacity);
+        flushBuffer(*ctx_, skinVertAddrs_, 0, sizeof(uint64_t) * capacity);
+    }
+}
+
+void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const bool opaque) {
+    if (dynBlas_.find(slot) != dynBlas_.end() || mesh.vertex_count == 0 || mesh.primitive_count == 0 ||
+        mesh.primitive_indices.address == 0) {
+        return;
+    }
+    const VkDevice device = ctx_->device.get();
+    DynBlas dyn;
+    dyn.vertexCount = mesh.vertex_count;
+    dyn.primitiveCount = mesh.primitive_count;
+    dyn.indexAddress = mesh.primitive_indices.address;
+    dyn.opaque = opaque;
+    dyn.verts = createBuffer(*ctx_, sizeof(float3) * static_cast<uint64_t>(mesh.vertex_count) * 2,
+                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                                 VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+                             MemKind::HostSequential);
+    if (dyn.verts.mapped != nullptr) {
+        std::memset(dyn.verts.mapped, 0, static_cast<size_t>(dyn.verts.size));
+        flushBuffer(*ctx_, dyn.verts, 0, dyn.verts.size);
+    }
+    const VkAccelerationStructureGeometryKHR geometry{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+        .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+        .geometry = {.triangles = {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+                                   .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+                                   .vertexData = {.deviceAddress = dyn.verts.addr},
+                                   .vertexStride = sizeof(float3) * 2,
+                                   .maxVertex = mesh.vertex_count - 1,
+                                   .indexType = VK_INDEX_TYPE_UINT32,
+                                   .indexData = {.deviceAddress = mesh.primitive_indices.address}}},
+        .flags = opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0U};
+    VkAccelerationStructureBuildGeometryInfoKHR info{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+        .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+        .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+                 VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR,
+        .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+        .geometryCount = 1,
+        .pGeometries = &geometry};
+    VkAccelerationStructureBuildSizesInfoKHR sizes{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info,
+                                            &dyn.primitiveCount, &sizes);
+    const uint64_t scratchAlign =
+        std::max<uint64_t>(1, ctx_->asProps.minAccelerationStructureScratchOffsetAlignment);
+    dyn.scratchSize = alignUp(sizes.buildScratchSize, scratchAlign);
+    growDynScratch(dyn.scratchSize);
+    dyn.storage = createBuffer(*ctx_, alignUp(sizes.accelerationStructureSize, kStorageAlignment),
+                               VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, MemKind::Device);
+    const VkAccelerationStructureCreateInfoKHR ci{
+        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
+        .buffer = dyn.storage.handle(),
+        .offset = 0,
+        .size = sizes.accelerationStructureSize,
+        .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR};
+    dyn.blas = vkw::create<vkw::AccelerationStructure>(device, ci, vkCreateAccelerationStructureKHR);
+    info.dstAccelerationStructure = dyn.blas.get();
+    info.scratchData.deviceAddress = alignUp(dynScratch_.addr, scratchAlign);
+    const VkAccelerationStructureBuildRangeInfoKHR range{.primitiveCount = dyn.primitiveCount};
+    const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
+    upload_->immediateSubmit([&](VkCommandBuffer cmd) {
+        vkCmdBuildAccelerationStructuresKHR(cmd, 1, &info, &pRange);
+        asBuildBarrier(cmd);
+    });
+    dyn.address = asAddress(*ctx_, dyn.blas.get());
+    ensureSkinVertCapacity(slot);
+    skinVertAddrCpu_[slot] = dyn.verts.addr;
+    if (skinVertAddrs_.mapped != nullptr && skinVertCapacity_ != 0) {
+        std::memcpy(skinVertAddrs_.mapped, skinVertAddrCpu_.data(), sizeof(uint64_t) * skinVertCapacity_);
+        flushBuffer(*ctx_, skinVertAddrs_, 0, sizeof(uint64_t) * skinVertCapacity_);
+    }
+    dynBlas_.emplace(slot, std::move(dyn));
+}
+
+void RtScene::prepareDynamicBlas(const InstanceSource& src) {
+    if (ctx_ == nullptr) {
+        return;
+    }
+    uint32_t maxSlot = 0;
+    for (size_t e = 0; e < src.entityGroups.size(); ++e) {
+        const uint32_t slot = e < src.entityIndex.size() ? src.entityIndex[e] : static_cast<uint32_t>(e);
+        maxSlot = std::max(maxSlot, slot);
+    }
+    if (!src.entityGroups.empty()) {
+        ensureSkinVertCapacity(maxSlot);
+    }
+    uint64_t totalScratch = 0;
+    for (size_t e = 0; e < src.entityGroups.size(); ++e) {
+        const uint32_t group = src.entityGroups[e];
+        const size_t base = static_cast<size_t>(group) * MAX_LODS;
+        if (base >= src.meshes.size()) {
+            continue;
+        }
+        const GPUMesh& mesh = src.meshes[base];
+        const bool skinned = e < src.entitySkins.size() && src.entitySkins[e] >= 0;
+        const bool morph = mesh.morph_count != 0;
+        if (!skinned && !morph) {
+            continue;
+        }
+        const bool alphaMasked = mesh.material_index < src.materials.size() &&
+                                 (src.materials[mesh.material_index].flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0U;
+        const bool transmissive = mesh.material_index < src.materials.size() &&
+                                  src.materials[mesh.material_index].material_class == MATERIAL_CLASS_TRANSMISSIVE;
+        const uint32_t slot = e < src.entityIndex.size() ? src.entityIndex[e] : static_cast<uint32_t>(e);
+        ensureDynamicBlas(slot, mesh, !alphaMasked && !transmissive);
+    }
+    for (const auto& [slot, dyn] : dynBlas_) {
+        (void)slot;
+        totalScratch += dyn.scratchSize;
+    }
+    growDynScratch(totalScratch);
+}
+
+auto RtScene::skinVertsAddressFor(const uint32_t slot) const -> VkDeviceAddress {
+    const auto it = dynBlas_.find(slot);
+    return it != dynBlas_.end() ? it->second.verts.addr : 0;
+}
+
+void RtScene::setSkinJobs(const std::span<const SkinJob> jobs) {
+    skinJobsCpu_.assign(jobs.begin(), jobs.end());
+    skinJobMaxVerts_ = 0;
+    for (const SkinJob& job : skinJobsCpu_) {
+        skinJobMaxVerts_ = std::max(skinJobMaxVerts_, job.vertex_count);
+    }
+    if (skinJobsCpu_.empty() || ctx_ == nullptr) {
+        return;
+    }
+    const uint64_t bytes = sizeof(SkinJob) * skinJobsCpu_.size();
+    if (skinJobsBuffer_.handle() == VK_NULL_HANDLE || skinJobsBuffer_.size < bytes) {
+        chk(vkDeviceWaitIdle(ctx_->device.get()));
+        skinJobsBuffer_ = createBuffer(*ctx_, bytes,
+                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                       MemKind::HostSequential);
+    }
+    if (skinJobsBuffer_.mapped != nullptr) {
+        std::memcpy(skinJobsBuffer_.mapped, skinJobsCpu_.data(), static_cast<size_t>(bytes));
+        flushBuffer(*ctx_, skinJobsBuffer_, 0, bytes);
+    }
+    for (auto& [slot, dyn] : dynBlas_) {
+        for (const SkinJob& job : skinJobsCpu_) {
+            if (job.entity_index == slot) {
+                dyn.dirty = true;
+                break;
+            }
+        }
+    }
+}
+
+void RtScene::recordSkinCompute(rg::RenderGraph& graph) {
+    if (skinJobsCpu_.empty() || skinJobsBuffer_.handle() == VK_NULL_HANDLE || !skinPipeline_) {
+        return;
+    }
+    const uint32_t jobCount = static_cast<uint32_t>(skinJobsCpu_.size());
+    const uint32_t groupsY = (skinJobMaxVerts_ + 63U) / 64U;
+    const VkDeviceAddress jobsAddr = skinJobsBuffer_.addr;
+    const Bindless* bindless = bindless_;
+    const VkPipeline pipeline = skinPipeline_.get();
+    graph.addPass("skin_compute",
+                  [bindless, pipeline, jobsAddr, jobCount, groupsY](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      struct SkinPushHost {
+                          uint64_t globals = 0;
+                          uint64_t jobs = 0;
+                      };
+                      SkinPushHost push{.jobs = jobsAddr};
+                      if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
+                          push.globals = rt->scene.globals;
+                      }
+                      const VkDescriptorSet set = bindless->set();
+                      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless->pipelineLayout(), 0, 1,
+                                              &set, 0, nullptr);
+                      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+                      vkCmdPushConstants(cmd, bindless->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+                      vkCmdDispatch(cmd, jobCount, groupsY, 1);
+                      const VkMemoryBarrier2 barrier{
+                          .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                          .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                          .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+                          .dstStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                          .dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR};
+                      const VkDependencyInfo dep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                                 .memoryBarrierCount = 1,
+                                                 .pMemoryBarriers = &barrier};
+                      vkCmdPipelineBarrier2(cmd, &dep);
+                  },
+                  {.sideEffect = true});
+}
+
+auto RtScene::recordBlasRefit(rg::RenderGraph& graph) -> std::vector<rg::BufferHandle> {
+    struct RefitItem {
+        VkAccelerationStructureKHR blas = VK_NULL_HANDLE;
+        VkDeviceAddress verts = 0;
+        VkDeviceAddress index = 0;
+        uint32_t vertexCount = 0;
+        uint32_t primitiveCount = 0;
+        bool opaque = true;
+        uint64_t scratchOffset = 0;
+    };
+    std::vector<RefitItem> items;
+    uint64_t totalScratch = 0;
+    for (auto& [slot, dyn] : dynBlas_) {
+        (void)slot;
+        totalScratch += dyn.scratchSize;
+        if (!dyn.dirty) {
+            continue;
+        }
+        items.push_back({.blas = dyn.blas.get(),
+                         .verts = dyn.verts.addr,
+                         .index = dyn.indexAddress,
+                         .vertexCount = dyn.vertexCount,
+                         .primitiveCount = dyn.primitiveCount,
+                         .opaque = dyn.opaque,
+                         .scratchOffset = 0});
+        dyn.dirty = false;
+    }
+    std::vector<rg::BufferHandle> storageHandles;
+    if (items.empty()) {
+        return storageHandles;
+    }
+    growDynScratch(totalScratch);
+    const uint64_t scratchAlign =
+        std::max<uint64_t>(1, ctx_->asProps.minAccelerationStructureScratchOffsetAlignment);
+    const VkDeviceAddress scratchBase = alignUp(dynScratch_.addr, scratchAlign);
+    uint64_t offset = 0;
+    std::unordered_map<VkAccelerationStructureKHR, uint64_t> scratchByBlas;
+    for (auto& [slot, dyn] : dynBlas_) {
+        (void)slot;
+        scratchByBlas[dyn.blas.get()] = dyn.scratchSize;
+    }
+    for (RefitItem& item : items) {
+        item.scratchOffset = offset;
+        offset += scratchByBlas[item.blas];
+    }
+    graph.addPass("refit_skinned_blas",
+                  [items = std::move(items), scratchBase](VkCommandBuffer cmd, const rg::PassContext&) {
+                      std::vector<VkAccelerationStructureGeometryKHR> geometries;
+                      std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+                      std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
+                      std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> rangePtrs;
+                      geometries.reserve(items.size());
+                      ranges.reserve(items.size());
+                      infos.reserve(items.size());
+                      rangePtrs.reserve(items.size());
+                      for (const RefitItem& item : items) {
+                          geometries.push_back(VkAccelerationStructureGeometryKHR{
+                              .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+                              .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+                              .geometry = {.triangles =
+                                               {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+                                                .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+                                                .vertexData = {.deviceAddress = item.verts},
+                                                .vertexStride = sizeof(float3) * 2,
+                                                .maxVertex = item.vertexCount - 1,
+                                                .indexType = VK_INDEX_TYPE_UINT32,
+                                                .indexData = {.deviceAddress = item.index}}},
+                              .flags = item.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0U});
+                          infos.push_back(VkAccelerationStructureBuildGeometryInfoKHR{
+                              .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
+                              .type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+                              .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+                                       VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR,
+                              .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR,
+                              .geometryCount = 1,
+                              .pGeometries = &geometries.back(),
+                              .srcAccelerationStructure = item.blas,
+                              .dstAccelerationStructure = item.blas,
+                              .scratchData = {.deviceAddress = scratchBase + item.scratchOffset}});
+                          ranges.push_back({.primitiveCount = item.primitiveCount});
+                      }
+                      for (const VkAccelerationStructureBuildRangeInfoKHR& range : ranges) {
+                          rangePtrs.push_back(&range);
+                      }
+                      vkCmdBuildAccelerationStructuresKHR(cmd, static_cast<uint32_t>(infos.size()), infos.data(),
+                                                          rangePtrs.data());
+                      const VkMemoryBarrier2 barrier{
+                          .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                          .srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                          .srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                          .dstStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                          .dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+                                           VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR};
+                      const VkDependencyInfo dep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                                 .memoryBarrierCount = 1,
+                                                 .pMemoryBarriers = &barrier};
+                      vkCmdPipelineBarrier2(cmd, &dep);
+                  },
+                  {.sideEffect = true});
+    return storageHandles;
 }

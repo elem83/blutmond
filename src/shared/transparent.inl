@@ -9,6 +9,8 @@ struct TransparentDraw {
     uint material_index;    // GPUMaterial index
     uint meshlet_count;     // meshlets of this LOD: the mesh-shader dispatch size
     uint blend_mode;        // BLEND_MODE_*: which pipeline the draw binds
+    uint entity_index;
+    uint pad_;
 };
 
 // forward_glass.slang: one push block shared by the mesh and fragment stages.
@@ -38,9 +40,9 @@ struct TransparentPush {
 #ifndef __SLANG__
 #include <cstddef>
 
-static_assert(sizeof(TransparentDraw) == 80 && offsetof(TransparentDraw, mesh_index) == 64 &&
+static_assert(sizeof(TransparentDraw) == 88 && offsetof(TransparentDraw, mesh_index) == 64 &&
               offsetof(TransparentDraw, material_index) == 68 && offsetof(TransparentDraw, meshlet_count) == 72 &&
-              offsetof(TransparentDraw, blend_mode) == 76);
+              offsetof(TransparentDraw, blend_mode) == 76 && offsetof(TransparentDraw, entity_index) == 80);
 static_assert(sizeof(TransparentPush) == 88 && offsetof(TransparentPush, draw_index) == 16 &&
               offsetof(TransparentPush, scene_color_slot) == 20 && offsetof(TransparentPush, depth_slot) == 36 &&
               offsetof(TransparentPush, thickness_scale) == 64 && offsetof(TransparentPush, reflection_cut) == 84);

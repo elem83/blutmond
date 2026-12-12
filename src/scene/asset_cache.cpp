@@ -95,11 +95,17 @@ auto validLod(const BuiltLod& lod) -> bool {
     const uint64_t positions = static_cast<uint64_t>(lod.vertexCount) * sizeof(float3);
     const uint64_t uvs = lod.hasUvs ? static_cast<uint64_t>(lod.vertexCount) * sizeof(float2) : 0;
     const uint64_t normals = lod.hasNormals ? static_cast<uint64_t>(lod.vertexCount) * sizeof(float3) : 0;
+    const uint64_t joints = lod.hasJoints ? static_cast<uint64_t>(lod.vertexCount) * 2ULL * sizeof(uint4) : 0;
+    const uint64_t weights = lod.hasJoints ? static_cast<uint64_t>(lod.vertexCount) * 2ULL * sizeof(float4) : 0;
+    const uint64_t morphPositions = static_cast<uint64_t>(lod.morphCount) * lod.vertexCount * sizeof(float3);
+    const uint64_t morphNormals = static_cast<uint64_t>(lod.morphCount) * lod.vertexCount * sizeof(float3);
     return sectionFits(o.meshlets, meshlets, size) && sectionFits(o.bounds, bounds, size) &&
            sectionFits(o.aabbs, aabbs, size) && sectionFits(o.micro, 0, size) &&
            sectionFits(o.indirect, indirect, size) && sectionFits(o.primitive, primitive, size) &&
            sectionFits(o.positions, positions, size) && sectionFits(o.uvs, uvs, size) &&
-           sectionFits(o.normals, normals, size) && o.meshlets % 4 == 0 && o.positions % 4 == 0 && o.micro % 4 == 0;
+           sectionFits(o.normals, normals, size) && sectionFits(o.joints, joints, size) &&
+           sectionFits(o.weights, weights, size) && sectionFits(o.morphPositions, morphPositions, size) &&
+           sectionFits(o.morphNormals, morphNormals, size) && o.meshlets % 4 == 0 && o.positions % 4 == 0 && o.micro % 4 == 0;
 }
 
 auto cacheFileName(const uint64_t sourceHash) -> std::string {
@@ -121,7 +127,9 @@ auto paramsHash() -> uint64_t {
 
 auto hashMesh(const MeshInput& mesh) -> uint64_t {
     uint64_t hash = kFnvOffset;
-    const std::array<uint64_t, 3> counts{mesh.positions.size(), mesh.normals.size(), mesh.uvs.size()};
+    const std::array<uint64_t, 9> counts{mesh.positions.size(), mesh.normals.size(), mesh.uvs.size(), mesh.joints.size(),
+                                         mesh.weights.size(), mesh.joints2.size(), mesh.weights2.size(),
+                                         mesh.morphPositions.size(), mesh.morphNormals.size()};
     hash = fnv(hash, counts.data(), sizeof(counts));
     const uint64_t indices = mesh.indices.size();
     hash = fnv(hash, &indices, sizeof(indices));
@@ -133,6 +141,24 @@ auto hashMesh(const MeshInput& mesh) -> uint64_t {
     }
     if (!mesh.uvs.empty()) {
         hash = fnv(hash, mesh.uvs.data(), mesh.uvs.size() * sizeof(float2));
+    }
+    if (!mesh.joints.empty()) {
+        hash = fnv(hash, mesh.joints.data(), mesh.joints.size() * sizeof(uint4));
+    }
+    if (!mesh.weights.empty()) {
+        hash = fnv(hash, mesh.weights.data(), mesh.weights.size() * sizeof(float4));
+    }
+    if (!mesh.joints2.empty()) {
+        hash = fnv(hash, mesh.joints2.data(), mesh.joints2.size() * sizeof(uint4));
+    }
+    if (!mesh.weights2.empty()) {
+        hash = fnv(hash, mesh.weights2.data(), mesh.weights2.size() * sizeof(float4));
+    }
+    for (const std::vector<float3>& target : mesh.morphPositions) {
+        hash = fnv(hash, target.data(), target.size() * sizeof(float3));
+    }
+    for (const std::vector<float3>& target : mesh.morphNormals) {
+        hash = fnv(hash, target.data(), target.size() * sizeof(float3));
     }
     if (!mesh.indices.empty()) {
         hash = fnv(hash, mesh.indices.data(), mesh.indices.size() * sizeof(uint32_t));
@@ -177,7 +203,9 @@ auto encode(const std::vector<Entry>& entries) -> std::vector<std::byte> {
             put<float>(body, lod.sphere.radius);
             put<uint8_t>(body, lod.hasUvs ? 1U : 0U);
             put<uint8_t>(body, lod.hasNormals ? 1U : 0U);
-            put<uint16_t>(body, 0);
+            put<uint8_t>(body, lod.hasJoints ? 1U : 0U);
+            put<uint8_t>(body, 0);
+            put<uint32_t>(body, lod.morphCount);
             put<uint64_t>(body, lod.offsets.meshlets);
             put<uint64_t>(body, lod.offsets.bounds);
             put<uint64_t>(body, lod.offsets.aabbs);
@@ -187,6 +215,10 @@ auto encode(const std::vector<Entry>& entries) -> std::vector<std::byte> {
             put<uint64_t>(body, lod.offsets.positions);
             put<uint64_t>(body, lod.offsets.uvs);
             put<uint64_t>(body, lod.offsets.normals);
+            put<uint64_t>(body, lod.offsets.joints);
+            put<uint64_t>(body, lod.offsets.weights);
+            put<uint64_t>(body, lod.offsets.morphPositions);
+            put<uint64_t>(body, lod.offsets.morphNormals);
             put<uint64_t>(body, static_cast<uint64_t>(lod.blob.size()));
             putBytes(body, lod.blob.data(), lod.blob.size());
         }
@@ -271,20 +303,26 @@ auto decode(std::span<const std::byte> bytes, std::string* error) -> std::option
         for (BuiltLod& lod : entry.lods) {
             uint8_t hasUvs = 0;
             uint8_t hasNormals = 0;
-            uint16_t pad = 0;
+            uint8_t hasJoints = 0;
+            uint8_t pad = 0;
             uint64_t blobBytes = 0;
             if (!cursor.get(lod.meshletCount) || !cursor.get(lod.vertexCount) || !cursor.get(lod.triangleCount) ||
                 !cursor.get(lod.lodError) || !cursor.get(lod.aabb.min) || !cursor.get(lod.aabb.max) ||
                 !cursor.get(lod.sphere.center) || !cursor.get(lod.sphere.radius) || !cursor.get(hasUvs) ||
-                !cursor.get(hasNormals) || !cursor.get(pad) || !cursor.get(lod.offsets.meshlets) ||
-                !cursor.get(lod.offsets.bounds) || !cursor.get(lod.offsets.aabbs) || !cursor.get(lod.offsets.micro) ||
-                !cursor.get(lod.offsets.indirect) || !cursor.get(lod.offsets.primitive) ||
-                !cursor.get(lod.offsets.positions) || !cursor.get(lod.offsets.uvs) ||
-                !cursor.get(lod.offsets.normals) || !cursor.get(blobBytes)) {
+                !cursor.get(hasNormals) || !cursor.get(hasJoints) || !cursor.get(pad) ||
+                !cursor.get(lod.morphCount) || !cursor.get(lod.offsets.meshlets) ||
+                !cursor.get(lod.offsets.bounds) || !cursor.get(lod.offsets.aabbs) ||
+                !cursor.get(lod.offsets.micro) || !cursor.get(lod.offsets.indirect) ||
+                !cursor.get(lod.offsets.primitive) || !cursor.get(lod.offsets.positions) ||
+                !cursor.get(lod.offsets.uvs) || !cursor.get(lod.offsets.normals) ||
+                !cursor.get(lod.offsets.joints) || !cursor.get(lod.offsets.weights) ||
+                !cursor.get(lod.offsets.morphPositions) || !cursor.get(lod.offsets.morphNormals) ||
+                !cursor.get(blobBytes)) {
                 return fail("truncated lod");
             }
             lod.hasUvs = hasUvs != 0;
             lod.hasNormals = hasNormals != 0;
+            lod.hasJoints = hasJoints != 0;
             if (blobBytes > cursor.remaining()) {
                 return fail("truncated blob");
             }

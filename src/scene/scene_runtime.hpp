@@ -10,6 +10,7 @@
 #include "render/lights.hpp"
 #include "render/pgi.hpp"
 #include "render/shadow_sun.hpp"
+#include "scene/animation.hpp"
 #include "scene/asset_cache.hpp"
 #include "scene/camera.hpp"
 #include "scene/rt_scene.hpp"
@@ -21,6 +22,7 @@
 #include "shared/types.inl"
 
 #include <array>
+#include <unordered_map>
 #include <expected>
 #include <filesystem>
 #include <future>
@@ -28,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <volk.h>
 
@@ -55,7 +58,14 @@ struct SceneLoadSettings {
     bool useAssetCache = true;
     bool rebuildAssetCache = false;
     std::filesystem::path assetCacheDir = "cache/assets";
-    bool noShadows = false;    // --no-shadows: skip the RtScene
+    bool animate = true;
+    uint32_t animateClip = 0;
+    int32_t animateClip2 = -1;
+    float animateBlend = 0.0F;
+    float animateSpeed = 1.0F;
+    AnimMode animateMode = AnimMode::Loop;
+    float animateRootMotion = 0.0F;
+    bool noShadows = false;
     bool buildRt = false;      // build the RtScene even with noShadows (the DEBUG_VIEW_TRACE_PRIMARY raster-match test)
     bool spawnLoadedInstances = true;
     uint32_t debugLights = 0;  // --debug-lights N
@@ -184,7 +194,42 @@ class SceneRuntime {
         return core_.stats();
     }
 
-    void beginFrame(uint32_t frameSlot, uint64_t frameIndex);
+    void beginFrame(uint32_t frameSlot, uint64_t frameIndex, float dt = 1.0F / 60.0F);
+    void setInstanceAnimation(scene::runtime::InstanceHandle handle, const AnimState& state);
+    auto instanceRootMotionOffset(scene::runtime::InstanceHandle handle) const -> glm::vec3;
+
+    struct InstanceAnimationState {
+        bool hasClip = false;
+        bool playing = false;
+        bool finished = false;
+        uint32_t clip = 0;
+        int32_t clip2 = -1;
+        float blend = 0.0F;
+        float speed = 1.0F;
+        AnimMode mode = AnimMode::Loop;
+        float rootMotion = 0.0F;
+        float time = 0.0F;
+        float duration = 0.0F;
+        float normalizedTime = 0.0F;
+    };
+
+    auto instanceClipCount(scene::runtime::InstanceHandle handle) const -> uint32_t;
+    auto instanceClipName(scene::runtime::InstanceHandle handle, uint32_t clip) const -> std::string;
+    auto instanceClipDuration(scene::runtime::InstanceHandle handle, uint32_t clip) const -> float;
+    auto instanceClipIndex(scene::runtime::InstanceHandle handle, std::string_view name) const -> int32_t;
+    auto playAnimation(scene::runtime::InstanceHandle handle, uint32_t clip, AnimMode mode = AnimMode::Loop,
+                       float speed = 1.0F) -> bool;
+    auto playAnimation(scene::runtime::InstanceHandle handle, std::string_view clipName,
+                       AnimMode mode = AnimMode::Loop, float speed = 1.0F) -> bool;
+    void pauseAnimation(scene::runtime::InstanceHandle handle);
+    void resumeAnimation(scene::runtime::InstanceHandle handle);
+    void stopAnimation(scene::runtime::InstanceHandle handle);
+    void seekAnimation(scene::runtime::InstanceHandle handle, float seconds);
+    void setAnimationSpeed(scene::runtime::InstanceHandle handle, float speed);
+    auto setAnimationBlend(scene::runtime::InstanceHandle handle, uint32_t clip, float weight) -> bool;
+    auto setAnimationBlend(scene::runtime::InstanceHandle handle, std::string_view clipName, float weight) -> bool;
+    void setAnimationRootMotion(scene::runtime::InstanceHandle handle, float factor);
+    auto instanceAnimationState(scene::runtime::InstanceHandle handle) const -> std::optional<InstanceAnimationState>;
 
     auto instanceSource() -> InstanceSource;
     auto buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold = 1.0F,
@@ -212,6 +257,66 @@ class SceneRuntime {
     void initRuntimeFromCollection();
     void ensureInstanceCapacity(uint32_t needed);
     void uploadInstanceArrays();
+    struct AnimPlayback {
+        float localTime = 0.0F;
+        bool playing = true;
+        bool hasClip = true;
+    };
+    struct AnimEntity {
+        scene::runtime::AssetHandle asset{};
+        scene::runtime::InstanceHandle instance{};
+        uint32_t node = kNoNode;
+        uint32_t assetGroup = 0;
+        uint32_t group = 0;
+        AnimState state{};
+        AnimPlayback playback{};
+    };
+    struct SkinInstance {
+        scene::runtime::AssetHandle asset{};
+        scene::runtime::InstanceHandle instance{};
+        uint32_t slot = 0;
+        uint32_t skin = 0;
+        uint32_t assetGroup = 0;
+        uint32_t group = 0;
+        uint32_t paletteBase = 0;
+        uint32_t jointCount = 0;
+        glm::mat4 bindWorld{1.0F};
+        glm::mat4 invBindWorld{1.0F};
+        AnimState state{};
+        AnimPlayback playback{};
+        std::vector<glm::vec4> jointBindSpheres;
+        float morphMaxDisp = 0.0F;
+    };
+    struct MorphEntity {
+        scene::runtime::AssetHandle asset{};
+        scene::runtime::InstanceHandle instance{};
+        uint32_t slot = 0;
+        uint32_t node = kNoNode;
+        uint32_t assetGroup = 0;
+        uint32_t group = 0;
+        AnimState state{};
+        AnimPlayback playback{};
+    };
+    struct AnimLight {
+        scene::runtime::AssetHandle asset{};
+        scene::runtime::LightHandle light{};
+        uint32_t node = kNoNode;
+        uint32_t cpuLight = 0;
+        AnimState state{};
+        AnimPlayback playback{};
+    };
+    struct GroupSkin {
+        scene::runtime::AssetHandle asset{};
+        uint32_t skin = 0;
+        uint32_t assetGroup = 0;
+        glm::mat4 bindWorld{1.0F};
+    };
+    void registerSkinInstance(const SkinInstance& reg);
+    void ensureJointCapacity(uint32_t needed);
+    void uploadSkinArrays();
+    void updateAnimation(float dt);
+    void updateMorphWeights(const PoseSample& pose, const MorphEntity& entry, const scene::runtime::SceneAsset& asset);
+
     void registerInstanceResources();
     void collectRetired(uint64_t frameIndex);
     void retireBuffer(Buffer&& buffer);
@@ -236,6 +341,32 @@ class SceneRuntime {
     Buffer entityPrevTransforms_;
     Buffer instanceMaterials_;
     Buffer instanceFlags_;
+    Buffer jointMatrices_;
+    Buffer entitySkins_;
+    Buffer entityBounds_;
+    Buffer morphWeights_;
+    std::vector<AnimEntity> animEntities_;
+    std::vector<SkinInstance> skinInstances_;
+    std::vector<MorphEntity> morphEntities_;
+    std::vector<AnimLight> animLights_;
+    std::unordered_map<uint32_t, GroupSkin> groupSkins_;
+    std::unordered_map<uint32_t, GroupSkin> groupAssets_;
+    auto defaultAnimState() const -> AnimState;
+    auto assetForInstance(scene::runtime::InstanceHandle handle) const -> const scene::runtime::SceneAsset*;
+    std::unordered_map<uint32_t, int32_t> skinBySlot_;
+    std::unordered_map<uint32_t, uint32_t> nodeBySlot_;
+    std::unordered_map<uint32_t, uint32_t> assetGroupBySlot_;
+    std::unordered_map<uint32_t, uint32_t> sceneBySlot_;
+    std::unordered_map<uint32_t, glm::vec3> rootMotionBySlot_;
+    std::unordered_map<uint64_t, PoseSample> poseCache_;
+    std::vector<Transform3x4> jointMatricesCpu_;
+    std::vector<uint32_t> entitySkinsCpu_;
+    std::vector<float4> entityBoundsCpu_;
+    std::vector<float> morphWeightsCpu_;
+    uint32_t morphStride_ = 0;
+    uint32_t jointCapacity_ = 0;
+    uint32_t jointUsed_ = 0;
+    bool skinPaletteFilled_ = false;
     std::vector<Transform3x4> entityTransformsCpu_;
     std::vector<uint32_t> entityMeshGroupsCpu_;
     std::vector<Transform3x4> entityPrevTransformsCpu_;
@@ -248,6 +379,10 @@ class SceneRuntime {
     std::vector<uint32_t> packedSlots_;
     std::vector<uint32_t> packedMaterials_;
     std::vector<uint32_t> packedFlags_;
+    std::vector<uint32_t> packedNodes_;
+    std::vector<int32_t> packedSkins_;
+    std::vector<uint32_t> packedScenes_;
+    std::vector<uint32_t> packedAssetGroups_;
     std::vector<Retired> retired_;
     uint32_t frameSlot_ = 0;
     uint64_t frameIndex_ = 0;

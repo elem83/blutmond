@@ -59,6 +59,7 @@ class RuntimeCore {
     auto spawn(const SpawnDesc& desc) -> InstanceHandle;
     void despawn(InstanceHandle handle);
     void setTransform(InstanceHandle handle, const glm::mat4& world, bool teleport = false);
+    void setLoadedWorld(InstanceHandle handle, const glm::mat4& world);
     void setMaterial(InstanceHandle handle, uint32_t materialRow);
     void setVisible(InstanceHandle handle, bool visible);
     void setCastShadows(InstanceHandle handle, bool castShadows);

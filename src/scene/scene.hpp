@@ -96,7 +96,10 @@ class Scene {
                 .meshes = cpuMeshes_,
                 .lodCounts = lodCounts_,
                 .materials = cpuMaterials_,
-                .entityRadiusScale = cpuEntityRadius_};
+                .entityRadiusScale = cpuEntityRadius_,
+                .entityNodes = cpuEntityNodes_,
+                .entitySkins = cpuEntitySkins_,
+                .entityAssetGroups = cpuEntityAssetGroups_};
     }
     auto gpuScenePointers() const -> GPUScenePointers;
 
@@ -123,6 +126,9 @@ class Scene {
     std::vector<GPUMesh> cpuMeshes_;
     std::vector<GPUMaterial> cpuMaterials_;
     std::vector<uint32_t> cpuEntityGroups_;
+    std::vector<uint32_t> cpuEntityNodes_;
+    std::vector<int32_t> cpuEntitySkins_;
+    std::vector<uint32_t> cpuEntityAssetGroups_;
     std::vector<glm::mat4> cpuEntityWorld_;
     std::vector<float> cpuEntityRadius_;  // worldRadiusScale of every entity
     std::array<Buffer, kFramesInFlight>

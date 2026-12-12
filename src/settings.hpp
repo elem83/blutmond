@@ -6,6 +6,7 @@
 #include "render/gtao_math.hpp"
 #include "render/pgi_math.hpp"
 #include "render/shadow_math.hpp"
+#include "scene/animation.hpp"
 #include "scene/camera.hpp"
 #include "scene/material_rules.hpp"
 #include "scene/shots.hpp"
@@ -75,7 +76,14 @@ struct RenderSettings {
     bool flatAlbedo = false;  // --flat-albedo: every surface gets albedo 0.5 (no metalness): lighting only, no texture
                               // detail (the flicker tool)
     bool noAmbient = false;   // --no-ambient: the sky ambient placeholder term is left out
-    bool noShadows = false;   // --no-shadows: the sun is unoccluded (GlobalData::enable_shadows = 0)
+    bool noShadows = false;
+    bool noAnim = false;
+    uint32_t animClip = 0;
+    int32_t animClip2 = -1;
+    float animBlend = 0.0F;
+    float animSpeed = 1.0F;
+    std::string animMode = "loop";
+    float animRootMotion = 0.0F;
     uint32_t assetTest = 0;
     bool useAssetCache = true;
     bool rebuildAssetCache = false;

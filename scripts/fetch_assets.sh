@@ -99,6 +99,54 @@ fetch_package() {
     echo "$name: scene.gltf -> ${gltf#"$dir"/}"
 }
 
+fetch_glb() {
+    local name="$1" dirname="$2" url="$3" file="$4" min_free_kb="$5"
+    local dir="$SCENES_DIR/$dirname"
+    local dest="$dir/$file"
+    mkdir -p "$dir"
+
+    if [[ -f "$dest" && "$(head -c 4 "$dest" 2>/dev/null)" == "glTF" ]]; then
+        echo "$name: already present ($dest)"
+        return 0
+    fi
+
+    local free_kb rc
+    free_kb="$(df -Pk "$dir" | awk 'NR==2 {print $4}')"
+    if [[ -n "$free_kb" && "$free_kb" -lt "$min_free_kb" ]]; then
+        echo "error: only $((free_kb / 1024)) MB free in $dir, need at least $((min_free_kb / 1024)) MB" >&2
+        return 1
+    fi
+
+    echo "$name: downloading $url"
+    rc=0
+    curl -L --fail -C - -o "$dest.part" "$url" || rc=$?
+    if [[ $rc -eq 33 && -s "$dest.part" ]]; then
+        echo "$name: nothing left to resume, treating $dest.part as complete"
+    elif [[ $rc -ne 0 ]]; then
+        echo "error: download failed (curl exit $rc); rerun to resume" >&2
+        return 1
+    fi
+    mv "$dest.part" "$dest"
+    if [[ "$(head -c 4 "$dest" 2>/dev/null)" != "glTF" ]]; then
+        echo "error: downloaded file failed verification; deleted it, rerun to download again" >&2
+        rm -f "$dest"
+        return 1
+    fi
+    echo "$name: $dest"
+}
+
+fetch_commercial_refrigerator() {
+    fetch_glb commercial-refrigerator CommercialRefrigerator \
+        "${BLUTMOND_FRIDGE_URL:-https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CommercialRefrigerator/glTF-Binary/CommercialRefrigerator.glb}" \
+        CommercialRefrigerator.glb "$((1024 * 1024))"
+}
+
+fetch_cesium_man() {
+    fetch_glb cesium-man CesiumMan \
+        "${BLUTMOND_CESIUMMAN_URL:-https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/CesiumMan/glTF-Binary/CesiumMan.glb}" \
+        CesiumMan.glb "$((1024 * 1024))"
+}
+
 fetch_intel_sponza() {
     fetch_package intel-sponza "${BLUTMOND_SPONZA_URL:-https://cdrdv2.intel.com/v1/dl/getContent/830833}" main_sponza.zip main_sponza "~4 GB" "$MIN_FREE_KB" all
 }
@@ -123,5 +171,7 @@ case "$NAME" in
     intel-sponza-curtains) fetch_intel_sponza_curtains ;;
     intel-sponza-ivy) fetch_intel_sponza_ivy ;;
     intel-sponza-trees) fetch_intel_sponza_trees ;;
-    *) echo "error: unknown asset '$NAME' (known: intel-sponza, intel-sponza-curtains, intel-sponza-ivy, intel-sponza-trees)" >&2; exit 2 ;;
+    commercial-refrigerator) fetch_commercial_refrigerator ;;
+    cesium-man) fetch_cesium_man ;;
+    *) echo "error: unknown asset '$NAME' (known: intel-sponza, intel-sponza-curtains, intel-sponza-ivy, intel-sponza-trees, commercial-refrigerator, cesium-man)" >&2; exit 2 ;;
 esac

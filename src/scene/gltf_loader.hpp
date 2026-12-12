@@ -63,16 +63,59 @@ struct CpuMaterial {
     std::string name;
 };
 
+inline constexpr uint32_t kNoNode = 0xFFFFFFFFU;
+inline constexpr int32_t kNoSkin = -1;
+
+struct CpuNode {
+    glm::vec3 translation{0.0F};
+    glm::vec4 rotation{0.0F, 0.0F, 0.0F, 1.0F};
+    glm::vec3 scale{1.0F};
+    int32_t parent = -1;
+    std::vector<uint32_t> children;
+    std::vector<float> weights;
+};
+
+struct CpuSkin {
+    std::vector<uint32_t> joints;
+    std::vector<glm::mat4> inverseBindMatrices;
+};
+
+enum class AnimPath : uint8_t { Translation, Rotation, Scale, Weights };
+
+enum class AnimInterp : uint8_t { Step, Linear, CubicSpline };
+
+struct CpuSampler {
+    std::vector<float> times;
+    std::vector<glm::vec4> values;
+    AnimInterp interpolation = AnimInterp::Linear;
+};
+
+struct CpuChannel {
+    uint32_t node = kNoNode;
+    AnimPath path = AnimPath::Translation;
+    CpuSampler sampler;
+};
+
+struct CpuAnimation {
+    std::string name;
+    float duration = 0.0F;
+    std::vector<CpuChannel> channels;
+};
+
 // One glTF primitive (a triangle list with one material). Becomes one LOD chain.
 struct CpuMeshGroup {
-    MeshInput mesh;  // always has normals (generated if missing), uvs (zero if missing) and indices
+    MeshInput mesh;
     uint32_t materialIndex = 0;
+    int32_t skinIndex = kNoSkin;
+    std::vector<float> morphWeights;
     std::string name;
 };
 
 struct CpuEntity {
     glm::mat4 world{1.0F};
     uint32_t meshGroupIndex = 0;
+    uint32_t nodeIndex = kNoNode;
+    int32_t skinIndex = kNoSkin;
 };
 
 struct CpuLight {
@@ -82,17 +125,21 @@ struct CpuLight {
     float intensity = 1.0F;  // glTF units: candela (point/spot), lux (directional)
     float range = 0.0F;      // 0 = infinite
     glm::vec3 position{0.0F};
-    glm::vec3 direction{0.0F, 0.0F, -1.0F};  // the node's -Z axis in world space, normalised
+    glm::vec3 direction{0.0F, 0.0F, -1.0F};
     float innerConeAngle = 0.0F;
     float outerConeAngle = 0.0F;
+    uint32_t nodeIndex = kNoNode;
 };
 
 struct CpuScene {
     std::vector<CpuMeshGroup> meshGroups;
-    std::vector<CpuMaterial> materials;  // [0] is the default material (used by primitives without one)
-    std::vector<CpuTexture> textures;    // [0] is the white placeholder
+    std::vector<CpuMaterial> materials;
+    std::vector<CpuTexture> textures;
     std::vector<CpuEntity> entities;
     std::vector<CpuLight> lights;
+    std::vector<CpuNode> nodes;
+    std::vector<CpuSkin> skins;
+    std::vector<CpuAnimation> animations;
 };
 
 auto loadGltf(const std::filesystem::path& path) -> std::expected<CpuScene, std::string>;

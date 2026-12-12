@@ -184,7 +184,8 @@ auto Transparent::prepare(const InstanceSource& source, const CameraInfo& camera
                               .meshIndex = static_cast<uint32_t>(base + lod),
                               .materialIndex = materialIndex,
                               .meshletCount = mesh.meshlet_count,
-                              .blendMode = material.blend_mode});
+                              .blendMode = material.blend_mode,
+                              .entityIndex = e < source.entityIndex.size() ? source.entityIndex[e] : static_cast<uint32_t>(e)});
     }
     const std::vector<TransparentDraw> list = buildTransparentDrawList(candidates, camera);
     const Buffer& ring = draws_[slot % kFramesInFlight];

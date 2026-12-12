@@ -44,8 +44,10 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const uint corner = vertexId % 3u;
     const uint3 idx = loadTriangleIndices(mesh, ml, triangle);
     const uint vi = corner == 0u ? idx.x : (corner == 1u ? idx.y : idx.z);
-    const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
-    const float3 world = transformPoint(xf, mesh.positions[vi]);
+    const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
+    const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
+    const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
+                                                  : transformPoint(g->scene.entity_transforms[mi.entity_index], localPos);
     outv.position = mul(g->camera.view_proj, float4(world, 1.0));
     outv.uv = mesh.uvs != nullptr ? mesh.uvs[vi] : float2(0.0, 0.0);
     outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
@@ -114,6 +116,7 @@ void meshMain(uint lane : SV_GroupIndex,
     const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
     const Meshlet ml = mesh.meshlets[mi.meshlet_index];
     const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
+    const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const uint materialFlags = g->scene.materials[bmMaterialRow(g->scene, mi.material_index)].flags;
     const bool hasUvs = mesh.uvs != nullptr;
 
@@ -121,7 +124,9 @@ void meshMain(uint lane : SV_GroupIndex,
 
     for (uint v = lane; v < ml.vertex_count; v += 32) {
         const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + v];
-        const float3 world = transformPoint(xf, mesh.positions[vi]);
+        const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
+        const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
+                                                      : transformPoint(xf, localPos);
         const float4 clip = mul(g->camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
         verts[v].position = clip;

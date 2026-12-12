@@ -30,6 +30,18 @@ struct InstanceMaterials {
 struct InstanceFlags {
     static constexpr std::string_view name = "scene.instance_flags";
 };
+struct JointMatrices {
+    static constexpr std::string_view name = "scene.joint_matrices";
+};
+struct EntitySkins {
+    static constexpr std::string_view name = "scene.entity_skins";
+};
+struct EntityBounds {
+    static constexpr std::string_view name = "scene.entity_bounds";
+};
+struct MorphWeights {
+    static constexpr std::string_view name = "scene.morph_weights";
+};
 struct Instances {
     static constexpr std::string_view name = "scene.instances";
 };
@@ -75,6 +87,10 @@ inline constexpr EntityMeshGroups kEntityMeshGroups{};
 inline constexpr EntityPrevTransforms kEntityPrevTransforms{};
 inline constexpr InstanceMaterials kInstanceMaterials{};
 inline constexpr InstanceFlags kInstanceFlags{};
+inline constexpr JointMatrices kJointMatrices{};
+inline constexpr EntitySkins kEntitySkins{};
+inline constexpr EntityBounds kEntityBounds{};
+inline constexpr MorphWeights kMorphWeights{};
 inline constexpr Instances kInstances{};
 inline constexpr PgiIrradiance kPgiIrradiance{};
 inline constexpr PgiVisibility kPgiVisibility{};

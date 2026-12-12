@@ -17,4 +17,8 @@ struct InstanceSource {
     std::span<const uint32_t> entityIndex;
     std::span<const uint32_t> entityMaterial;
     std::span<const uint32_t> entityFlags;
+    std::span<const uint32_t> entityNodes;
+    std::span<const int32_t> entitySkins;
+    std::span<const uint32_t> entityScenes;
+    std::span<const uint32_t> entityAssetGroups;
 };

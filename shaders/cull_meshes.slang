@@ -25,14 +25,24 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
 
     if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
         const Transform3x4 xf = g->scene.entity_transforms[inst.entity_index];
-        const WorldSphere s = transformSphere(xf, meshes[inst.mesh_index].bounding_sphere, inst.radius_scale);
+        const bool skinned = meshes[inst.mesh_index].joints != nullptr;
+        WorldSphere s = transformSphere(xf, meshes[inst.mesh_index].bounding_sphere, inst.radius_scale);
+        if (skinned && g->scene.entity_bounds != nullptr) {
+            const float4 bounds = g->scene.entity_bounds[inst.entity_index];
+            if (bounds.w > 0.0) {
+                s.center = bounds.xyz;
+                s.radius = bounds.w;
+            } else {
+                s.radius *= 2.0;
+            }
+        }
         if (!sphereInFrustum(g, s)) {
             if (statsEnabled(g, pc.pass)) {
                 InterlockedAdd(g->readback->meshes_culled_frustum, 1);
             }
             return;
         }
-        if ((pc.settings & CULL_SETTING_HIZ) != 0 && (pc.settings & CULL_SETTING_NO_HIZ_MESHES) == 0 && hizOccludedMesh(g, xf, meshes[inst.mesh_index].aabb, pc.pass)) {
+        if ((pc.settings & CULL_SETTING_HIZ) != 0 && (pc.settings & CULL_SETTING_NO_HIZ_MESHES) == 0 && !skinned && hizOccludedMesh(g, xf, meshes[inst.mesh_index].aabb, pc.pass)) {
             if (statsEnabled(g, pc.pass)) {
                 InterlockedAdd(g->readback->meshes_culled_occlusion, 1);
             }

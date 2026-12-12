@@ -1,5 +1,6 @@
 #include "scene/scene_runtime.hpp"
 
+#include "scene/animation.hpp"
 #include "scene/asset_cache.hpp"
 
 #include "frame/scene_keys.hpp"
@@ -19,6 +20,7 @@
 #include "settings.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <filesystem>
 #include <format>
 #include <print>
@@ -149,6 +151,8 @@ void SceneRuntime::removeSceneResources() {
                                        frame::scene_keys::kEntityMeshGroups.name,
                                        frame::scene_keys::kEntityPrevTransforms.name,
                                        frame::scene_keys::kInstanceMaterials.name, frame::scene_keys::kInstanceFlags.name,
+                                       frame::scene_keys::kJointMatrices.name, frame::scene_keys::kEntitySkins.name,
+                                       frame::scene_keys::kEntityBounds.name, frame::scene_keys::kMorphWeights.name,
                                        frame::scene_keys::kInstances.name,
                                        frame::scene_keys::kPgiIrradiance.name, frame::scene_keys::kPgiVisibility.name,
                                        frame::scene_keys::kPgiGiHalf.name, frame::scene_keys::kPgiProbes.name,
@@ -245,15 +249,451 @@ auto SceneRuntime::spawn(const scene::runtime::MeshHandle mesh,
         }
         row = materialRecord->row;
     }
-    return core_.spawn({.group = record->group,
-                        .material = row,
-                        .world = world,
-                        .radiusScale = worldRadiusScale(world),
-                        .teleport = teleport});
+    const scene::runtime::InstanceHandle instance = core_.spawn({.group = record->group,
+                                                                 .material = row,
+                                                                 .world = world,
+                                                                 .radiusScale = worldRadiusScale(world),
+                                                                 .teleport = teleport});
+    const auto skinIt = groupSkins_.find(record->group);
+    if (skinIt != groupSkins_.end()) {
+        SkinInstance reg;
+        reg.asset = skinIt->second.asset;
+        reg.instance = instance;
+        reg.slot = instance.index;
+        reg.skin = skinIt->second.skin;
+        reg.assetGroup = skinIt->second.assetGroup;
+        reg.group = record->group;
+        reg.bindWorld = skinIt->second.bindWorld;
+        reg.invBindWorld = glm::inverse(reg.bindWorld);
+        reg.state = defaultAnimState();
+        registerSkinInstance(reg);
+    } else if (instance.index < entitySkinsCpu_.size()) {
+        entitySkinsCpu_[instance.index] = INVALID_SKIN;
+    }
+    if (collection_ != nullptr) {
+        const InstanceSource src = collection_->instanceSource();
+        const size_t base = static_cast<size_t>(record->group) * MAX_LODS;
+        if (base < src.meshes.size() && src.meshes[base].morph_count != 0) {
+            const auto groupIt = groupAssets_.find(record->group);
+            MorphEntity entry;
+            entry.instance = instance;
+            entry.slot = instance.index;
+            entry.assetGroup = groupIt != groupAssets_.end() ? groupIt->second.assetGroup : 0;
+            entry.asset = groupIt != groupAssets_.end() ? groupIt->second.asset : scene::runtime::AssetHandle{};
+            entry.group = record->group;
+            entry.state = defaultAnimState();
+            if (entry.asset.index != scene::runtime::kInvalidIndex) {
+                morphEntities_.push_back(entry);
+            }
+        }
+    }
+    return instance;
 }
 
 void SceneRuntime::despawn(const scene::runtime::InstanceHandle handle) {
+    std::erase_if(skinInstances_, [&](const SkinInstance& reg) {
+        return reg.instance.index == handle.index && reg.instance.generation == handle.generation;
+    });
+    std::erase_if(morphEntities_, [&](const MorphEntity& entry) {
+        return entry.instance.index == handle.index && entry.instance.generation == handle.generation;
+    });
+    std::erase_if(animEntities_, [&](const AnimEntity& entry) {
+        return entry.instance.index == handle.index && entry.instance.generation == handle.generation;
+    });
+    skinBySlot_.erase(handle.index);
+    nodeBySlot_.erase(handle.index);
+    assetGroupBySlot_.erase(handle.index);
+    sceneBySlot_.erase(handle.index);
+    if (handle.index < entitySkinsCpu_.size()) {
+        entitySkinsCpu_[handle.index] = INVALID_SKIN;
+    }
     core_.despawn(handle);
+}
+
+auto SceneRuntime::defaultAnimState() const -> AnimState {
+    return {.clip = lastSettings_.animateClip,
+            .clip2 = lastSettings_.animateClip2,
+            .blend = lastSettings_.animateBlend,
+            .timeOffset = 0.0F,
+            .speed = lastSettings_.animateSpeed,
+            .mode = lastSettings_.animateMode,
+            .rootMotion = lastSettings_.animateRootMotion,
+            .rootNode = kNoNode};
+}
+
+auto SceneRuntime::instanceRootMotionOffset(const scene::runtime::InstanceHandle handle) const -> glm::vec3 {
+    for (const SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            const auto it = rootMotionBySlot_.find(reg.slot);
+            return it != rootMotionBySlot_.end() ? it->second : glm::vec3{0.0F};
+        }
+    }
+    for (const AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            const auto it = rootMotionBySlot_.find(entry.instance.index);
+            return it != rootMotionBySlot_.end() ? it->second : glm::vec3{0.0F};
+        }
+    }
+    return glm::vec3{0.0F};
+}
+
+void SceneRuntime::setInstanceAnimation(const scene::runtime::InstanceHandle handle, const AnimState& state) {
+    const auto apply = [&state](AnimState& targetState, AnimPlayback& playback) {
+        targetState = state;
+        playback.localTime = state.timeOffset;
+        playback.playing = true;
+        playback.hasClip = true;
+    };
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state, entry.playback);
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.state, reg.playback);
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state, entry.playback);
+        }
+    }
+    skinPaletteFilled_ = false;
+}
+
+auto SceneRuntime::assetForInstance(const scene::runtime::InstanceHandle handle) const
+    -> const scene::runtime::SceneAsset* {
+    for (const AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            return assets_.tryGet(entry.asset);
+        }
+    }
+    for (const SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            return assets_.tryGet(reg.asset);
+        }
+    }
+    for (const MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            return assets_.tryGet(entry.asset);
+        }
+    }
+    return nullptr;
+}
+
+auto SceneRuntime::instanceClipCount(const scene::runtime::InstanceHandle handle) const -> uint32_t {
+    const scene::runtime::SceneAsset* asset = assetForInstance(handle);
+    return asset != nullptr ? static_cast<uint32_t>(asset->cpu.animations.size()) : 0U;
+}
+
+auto SceneRuntime::instanceClipName(const scene::runtime::InstanceHandle handle, const uint32_t clip) const
+    -> std::string {
+    const scene::runtime::SceneAsset* asset = assetForInstance(handle);
+    if (asset == nullptr || clip >= asset->cpu.animations.size()) {
+        return {};
+    }
+    return asset->cpu.animations[clip].name;
+}
+
+auto SceneRuntime::instanceClipDuration(const scene::runtime::InstanceHandle handle, const uint32_t clip) const
+    -> float {
+    const scene::runtime::SceneAsset* asset = assetForInstance(handle);
+    if (asset == nullptr || clip >= asset->cpu.animations.size()) {
+        return 0.0F;
+    }
+    return asset->cpu.animations[clip].duration;
+}
+
+auto SceneRuntime::instanceClipIndex(const scene::runtime::InstanceHandle handle,
+                                     const std::string_view name) const -> int32_t {
+    const uint32_t count = instanceClipCount(handle);
+    for (uint32_t clip = 0; clip < count; ++clip) {
+        if (instanceClipName(handle, clip) == name) {
+            return static_cast<int32_t>(clip);
+        }
+    }
+    return -1;
+}
+
+auto SceneRuntime::playAnimation(const scene::runtime::InstanceHandle handle, const uint32_t clip,
+                                 const AnimMode mode, const float speed) -> bool {
+    if (clip >= instanceClipCount(handle)) {
+        return false;
+    }
+    const auto apply = [clip, mode, speed](AnimState& state, AnimPlayback& playback) {
+        state.clip = clip;
+        state.clip2 = -1;
+        state.blend = 0.0F;
+        state.timeOffset = 0.0F;
+        state.speed = speed;
+        state.mode = mode;
+        playback.localTime = 0.0F;
+        playback.playing = true;
+        playback.hasClip = true;
+    };
+    bool applied = false;
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state, entry.playback);
+            applied = true;
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.state, reg.playback);
+            applied = true;
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state, entry.playback);
+            applied = true;
+        }
+    }
+    if (applied) {
+        skinPaletteFilled_ = false;
+    }
+    return applied;
+}
+
+auto SceneRuntime::playAnimation(const scene::runtime::InstanceHandle handle, const std::string_view clipName,
+                                 const AnimMode mode, const float speed) -> bool {
+    const int32_t clip = instanceClipIndex(handle, clipName);
+    if (clip < 0) {
+        return false;
+    }
+    return playAnimation(handle, static_cast<uint32_t>(clip), mode, speed);
+}
+
+void SceneRuntime::pauseAnimation(const scene::runtime::InstanceHandle handle) {
+    const auto apply = [](AnimPlayback& playback) { playback.playing = false; };
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.playback);
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+}
+
+void SceneRuntime::resumeAnimation(const scene::runtime::InstanceHandle handle) {
+    const auto apply = [](AnimPlayback& playback) {
+        if (playback.hasClip) {
+            playback.playing = true;
+        }
+    };
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.playback);
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+}
+
+void SceneRuntime::stopAnimation(const scene::runtime::InstanceHandle handle) {
+    const auto apply = [](AnimPlayback& playback) {
+        playback.playing = false;
+        playback.hasClip = false;
+        playback.localTime = 0.0F;
+    };
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.playback);
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+    skinPaletteFilled_ = false;
+}
+
+void SceneRuntime::seekAnimation(const scene::runtime::InstanceHandle handle, const float seconds) {
+    const float clamped = std::max(seconds, 0.0F);
+    const auto apply = [clamped](AnimPlayback& playback) { playback.localTime = clamped; };
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.playback);
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.playback);
+        }
+    }
+    skinPaletteFilled_ = false;
+}
+
+void SceneRuntime::setAnimationSpeed(const scene::runtime::InstanceHandle handle, const float speed) {
+    if (!std::isfinite(speed)) {
+        return;
+    }
+    const auto apply = [speed](AnimState& state) { state.speed = speed; };
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state);
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.state);
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state);
+        }
+    }
+}
+
+auto SceneRuntime::setAnimationBlend(const scene::runtime::InstanceHandle handle, const uint32_t clip,
+                                     const float weight) -> bool {
+    if (clip >= instanceClipCount(handle)) {
+        return false;
+    }
+    const float clamped = std::clamp(weight, 0.0F, 1.0F);
+    const auto apply = [clip, clamped](AnimState& state) {
+        state.clip2 = static_cast<int32_t>(clip);
+        state.blend = clamped;
+    };
+    bool applied = false;
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state);
+            applied = true;
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.state);
+            applied = true;
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state);
+            applied = true;
+        }
+    }
+    if (applied) {
+        skinPaletteFilled_ = false;
+    }
+    return applied;
+}
+
+auto SceneRuntime::setAnimationBlend(const scene::runtime::InstanceHandle handle, const std::string_view clipName,
+                                     const float weight) -> bool {
+    const int32_t clip = instanceClipIndex(handle, clipName);
+    if (clip < 0) {
+        return false;
+    }
+    return setAnimationBlend(handle, static_cast<uint32_t>(clip), weight);
+}
+
+void SceneRuntime::setAnimationRootMotion(const scene::runtime::InstanceHandle handle, const float factor) {
+    const auto apply = [factor](AnimState& state) { state.rootMotion = factor; };
+    for (AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state);
+        }
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            apply(reg.state);
+        }
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            apply(entry.state);
+        }
+    }
+}
+
+auto SceneRuntime::instanceAnimationState(const scene::runtime::InstanceHandle handle) const
+    -> std::optional<InstanceAnimationState> {
+    const AnimState* foundState = nullptr;
+    const AnimPlayback* foundPlayback = nullptr;
+    scene::runtime::AssetHandle foundAsset{};
+    for (const AnimEntity& entry : animEntities_) {
+        if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+            foundState = &entry.state;
+            foundPlayback = &entry.playback;
+            foundAsset = entry.asset;
+            break;
+        }
+    }
+    if (foundState == nullptr) {
+        for (const SkinInstance& reg : skinInstances_) {
+            if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+                foundState = &reg.state;
+                foundPlayback = &reg.playback;
+                foundAsset = reg.asset;
+                break;
+            }
+        }
+    }
+    if (foundState == nullptr) {
+        for (const MorphEntity& entry : morphEntities_) {
+            if (entry.instance.index == handle.index && entry.instance.generation == handle.generation) {
+                foundState = &entry.state;
+                foundPlayback = &entry.playback;
+                foundAsset = entry.asset;
+                break;
+            }
+        }
+    }
+    if (foundState == nullptr || foundPlayback == nullptr) {
+        return std::nullopt;
+    }
+    InstanceAnimationState result{};
+    result.hasClip = foundPlayback->hasClip;
+    result.playing = foundPlayback->hasClip && foundPlayback->playing;
+    result.clip = foundState->clip;
+    result.clip2 = foundState->clip2;
+    result.blend = foundState->blend;
+    result.speed = foundState->speed;
+    result.mode = foundState->mode;
+    result.rootMotion = foundState->rootMotion;
+    result.time = foundPlayback->localTime;
+    if (foundPlayback->hasClip) {
+        if (const scene::runtime::SceneAsset* asset = assets_.tryGet(foundAsset);
+            asset != nullptr && foundState->clip < asset->cpu.animations.size()) {
+            result.duration = asset->cpu.animations[foundState->clip].duration;
+        }
+    }
+    result.normalizedTime = result.duration > 0.0F ? result.time / result.duration : 0.0F;
+    result.finished = foundPlayback->hasClip && foundState->mode == AnimMode::Once && result.duration > 0.0F &&
+                      result.time >= result.duration;
+    return result;
 }
 
 void SceneRuntime::setTransform(const scene::runtime::InstanceHandle handle, const glm::mat4& world,
@@ -325,7 +765,7 @@ void SceneRuntime::applyEnvironment(SunSettings& sun) const {
     }
 }
 
-void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameIndex) {
+void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameIndex, const float dt) {
     frameSlot_ = frameSlot;
     frameIndex_ = frameIndex;
     resources_.setFrameSlot(frameSlot);
@@ -334,11 +774,54 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
         collection_->beginFrame(frameIndex);
     }
     core_.apply(frameIndex);
+    if (rt_ != nullptr && rt_->hasTlas() && (!skinInstances_.empty() || !morphEntities_.empty())) {
+        rt_->prepareDynamicBlas(instanceSource());
+    }
     drainAssets(false);
     if (assetsDirty_) {
         assetsDirty_ = false;
         (void)rebuildFromAssets();
     }
+    if (!animEntities_.empty() || !skinInstances_.empty() || !morphEntities_.empty() || !animLights_.empty()) {
+        if (lastSettings_.animate) {
+            updateAnimation(dt);
+        } else if (!skinPaletteFilled_) {
+            updateAnimation(0.0F);
+        }
+    }
+    if (rt_ != nullptr && rt_->hasTlas() && (!skinInstances_.empty() || !morphEntities_.empty()) &&
+        collection_ != nullptr) {
+        const InstanceSource src = collection_->instanceSource();
+        std::vector<SkinJob> jobs;
+        const auto addJob = [&](uint32_t slot, uint32_t group) {
+            const size_t base = static_cast<size_t>(group) * MAX_LODS;
+            if (base >= src.meshes.size() || src.meshes[base].vertex_count == 0) {
+                return;
+            }
+            const VkDeviceAddress vertsAddr = rt_->skinVertsAddressFor(slot);
+            if (vertsAddr == 0) {
+                return;
+            }
+            for (const SkinJob& existing : jobs) {
+                if (existing.entity_index == slot) {
+                    return;
+                }
+            }
+            jobs.push_back({.verts = {vertsAddr},
+                            .entity_index = slot,
+                            .mesh_index = static_cast<uint32_t>(base),
+                            .vertex_count = src.meshes[base].vertex_count,
+                            .pad0 = 0});
+        };
+        for (const SkinInstance& reg : skinInstances_) {
+            addJob(reg.slot, reg.group);
+        }
+        for (const MorphEntity& entry : morphEntities_) {
+            addJob(entry.slot, entry.group);
+        }
+        rt_->setSkinJobs(jobs);
+    }
+
     const bool instancesDirty = core_.instancesDirty();
     const bool lightsDirty = core_.lightsDirty();
     core_.packIfDirty();
@@ -366,6 +849,25 @@ void SceneRuntime::initRuntimeFromCollection() {
     core_.reset();
     meshTable_.clear();
     materialTable_.clear();
+    animEntities_.clear();
+    skinInstances_.clear();
+    morphEntities_.clear();
+    animLights_.clear();
+    groupSkins_.clear();
+    groupAssets_.clear();
+    skinBySlot_.clear();
+    nodeBySlot_.clear();
+    assetGroupBySlot_.clear();
+    sceneBySlot_.clear();
+    morphWeightsCpu_.clear();
+    entityBoundsCpu_.clear();
+    morphStride_ = 0;
+    entitySkinsCpu_.clear();
+    jointMatricesCpu_.clear();
+    jointMatrices_ = {};
+    jointCapacity_ = 0;
+    jointUsed_ = 0;
+    skinPaletteFilled_ = false;
     if (collection_ == nullptr) {
         instanceCapacity_ = 0;
         return;
@@ -378,6 +880,35 @@ void SceneRuntime::initRuntimeFromCollection() {
         (void)materialTable_.emplace(MaterialRecord{.row = m});
     }
     if (lastSettings_.spawnLoadedInstances) {
+        std::vector<scene::runtime::AssetHandle> assetByScene(collection_->sceneCount());
+        std::unordered_map<uint64_t, std::vector<char>> affectedByAsset;
+        for (uint32_t i = 0; i < assets_.capacity(); ++i) {
+            const scene::runtime::SceneAsset* asset = assets_.liveAt(i);
+            if (asset == nullptr || asset->sceneIndex < 0 ||
+                static_cast<size_t>(asset->sceneIndex) >= assetByScene.size()) {
+                continue;
+            }
+            const scene::runtime::AssetHandle handle = assets_.handleAt(i);
+            assetByScene[static_cast<size_t>(asset->sceneIndex)] = handle;
+            for (const CpuMeshGroup& group : asset->cpu.meshGroups) {
+                morphStride_ = std::max(morphStride_, static_cast<uint32_t>(group.mesh.morphPositions.size()));
+            }
+            std::vector<char> affected(asset->cpu.nodes.size(), 0);
+            const AnimState fallbackState = defaultAnimState();
+            for (const uint32_t node : affectedNodes(asset->cpu, fallbackState.clip)) {
+                if (node < affected.size()) {
+                    affected[node] = 1;
+                }
+            }
+            if (fallbackState.clip2 >= 0) {
+                for (const uint32_t node : affectedNodes(asset->cpu, static_cast<uint32_t>(fallbackState.clip2))) {
+                    if (node < affected.size()) {
+                        affected[node] = 1;
+                    }
+                }
+            }
+            affectedByAsset[(static_cast<uint64_t>(handle.index) << 32U) | handle.generation] = std::move(affected);
+        }
         for (size_t e = 0; e < source.entityGroups.size(); ++e) {
             scene::runtime::InstanceRecord record;
             record.group = source.entityGroups[e];
@@ -387,7 +918,62 @@ void SceneRuntime::initRuntimeFromCollection() {
                 e < source.entityRadiusScale.size() ? source.entityRadiusScale[e] : worldRadiusScale(record.world);
             record.visible = true;
             record.castShadows = true;
-            core_.insertLoadedInstance(record);
+            const scene::runtime::InstanceHandle instance = core_.insertLoadedInstance(record);
+            const uint32_t sceneIndex = e < source.entityScenes.size() ? source.entityScenes[e] : 0;
+            const scene::runtime::AssetHandle asset =
+                sceneIndex < assetByScene.size() ? assetByScene[sceneIndex] : scene::runtime::AssetHandle{};
+            const int32_t skin = e < source.entitySkins.size() ? source.entitySkins[e] : kNoSkin;
+            const uint32_t node = e < source.entityNodes.size() ? source.entityNodes[e] : kNoNode;
+            const size_t meshBase = static_cast<size_t>(record.group) * MAX_LODS;
+            const bool hasAsset = asset.index != scene::runtime::kInvalidIndex;
+            const uint32_t assetGroup = e < source.entityAssetGroups.size() ? source.entityAssetGroups[e] : 0;
+            nodeBySlot_[instance.index] = node;
+            assetGroupBySlot_[instance.index] = assetGroup;
+            sceneBySlot_[instance.index] = sceneIndex;
+            if (hasAsset) {
+                groupAssets_.emplace(record.group, GroupSkin{.asset = asset,
+                                                              .skin = skin >= 0 ? static_cast<uint32_t>(skin) : 0,
+                                                              .assetGroup = assetGroup,
+                                                              .bindWorld = record.world});
+            }
+            const bool meshSkinned = meshBase < source.meshes.size() && source.meshes[meshBase].joints.address != 0;
+            if (hasAsset && skin >= 0 && meshSkinned) {
+                SkinInstance reg;
+                reg.asset = asset;
+                reg.instance = instance;
+                reg.slot = instance.index;
+                reg.skin = static_cast<uint32_t>(skin);
+                reg.assetGroup = assetGroup;
+                reg.group = record.group;
+                reg.bindWorld = record.world;
+                reg.invBindWorld = glm::inverse(record.world);
+                reg.state = defaultAnimState();
+                registerSkinInstance(reg);
+                groupSkins_.emplace(record.group, GroupSkin{.asset = asset,
+                                                             .skin = static_cast<uint32_t>(skin),
+                                                             .assetGroup = assetGroup,
+                                                             .bindWorld = record.world});
+            } else if (hasAsset && node != kNoNode) {
+                const uint64_t key = (static_cast<uint64_t>(asset.index) << 32U) | asset.generation;
+                const auto it = affectedByAsset.find(key);
+                if (it != affectedByAsset.end() && node < it->second.size() && it->second[node] != 0) {
+                    animEntities_.push_back({.asset = asset,
+                                             .instance = instance,
+                                             .node = node,
+                                             .assetGroup = assetGroup,
+                                             .group = record.group,
+                                             .state = defaultAnimState()});
+                }
+            }
+            if (hasAsset && meshBase < source.meshes.size() && source.meshes[meshBase].morph_count != 0) {
+                morphEntities_.push_back({.asset = asset,
+                                          .instance = instance,
+                                          .slot = instance.index,
+                                          .node = node,
+                                          .assetGroup = assetGroup,
+                                          .group = record.group,
+                                          .state = defaultAnimState()});
+            }
         }
     }
     entityTransforms_ = {};
@@ -395,6 +981,9 @@ void SceneRuntime::initRuntimeFromCollection() {
     entityPrevTransforms_ = {};
     instanceMaterials_ = {};
     instanceFlags_ = {};
+    entitySkins_ = {};
+    entityBounds_ = {};
+    morphWeights_ = {};
     instanceRing_.clear();
     instanceCapacity_ = 0;
     ensureInstanceCapacity(std::max<uint32_t>(1, static_cast<uint32_t>(core_.instanceTable().capacity())));
@@ -413,6 +1002,9 @@ void SceneRuntime::ensureInstanceCapacity(const uint32_t needed) {
         retireBuffer(std::move(entityPrevTransforms_));
         retireBuffer(std::move(instanceMaterials_));
         retireBuffer(std::move(instanceFlags_));
+        retireBuffer(std::move(entitySkins_));
+        retireBuffer(std::move(entityBounds_));
+        retireBuffer(std::move(morphWeights_));
         for (Buffer& buffer : instanceRing_) {
             retireBuffer(std::move(buffer));
         }
@@ -423,6 +1015,9 @@ void SceneRuntime::ensureInstanceCapacity(const uint32_t needed) {
     entityPrevTransformsCpu_.resize(capacity);
     instanceMaterialsCpu_.resize(capacity);
     instanceFlagsCpu_.resize(capacity);
+    entitySkinsCpu_.resize(capacity, INVALID_SKIN);
+    entityBoundsCpu_.resize(capacity, float4{0.0F, 0.0F, 0.0F, 0.0F});
+    morphWeightsCpu_.resize(static_cast<size_t>(capacity) * std::max(morphStride_, 1U) * 2, 0.0F);
     if (ctx_ != nullptr) {
         entityTransforms_ = createBuffer(*ctx_, sizeof(Transform3x4) * capacity,
                                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
@@ -434,6 +1029,12 @@ void SceneRuntime::ensureInstanceCapacity(const uint32_t needed) {
                                           MemKind::HostSequential);
         instanceFlags_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                       MemKind::HostSequential);
+        entitySkins_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                    MemKind::HostSequential);
+        entityBounds_ = createBuffer(*ctx_, sizeof(float4) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                     MemKind::HostSequential);
+        morphWeights_ = createBuffer(*ctx_, sizeof(float) * capacity * std::max(morphStride_, 1U) * 2,
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
         instanceRing_.resize(kFramesInFlight);
         for (Buffer& buffer : instanceRing_) {
             buffer = createBuffer(*ctx_, kInstanceHeadBytes + (VkDeviceSize{capacity} * sizeof(MeshInstance)),
@@ -484,6 +1085,381 @@ void SceneRuntime::uploadInstanceArrays() {
     flushBuffer(*ctx_, instanceFlags_, 0, elementBytes);
 }
 
+void SceneRuntime::ensureJointCapacity(const uint32_t needed) {
+    if (needed <= jointCapacity_) {
+        return;
+    }
+    const uint32_t capacity = nextPow2(std::max(needed, 1U));
+    jointMatricesCpu_.resize(static_cast<size_t>(capacity) * 2);
+    jointCapacity_ = capacity;
+    if (ctx_ == nullptr) {
+        return;
+    }
+    retireBuffer(std::move(jointMatrices_));
+    jointMatrices_ = createBuffer(*ctx_, sizeof(Transform3x4) * capacity * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                  MemKind::HostSequential);
+    registerInstanceResources();
+}
+
+void SceneRuntime::registerSkinInstance(const SkinInstance& reg) {
+    const scene::runtime::SceneAsset* asset = assets_.tryGet(reg.asset);
+    if (asset == nullptr || reg.skin >= asset->cpu.skins.size()) {
+        return;
+    }
+    const CpuSkin& skin = asset->cpu.skins[reg.skin];
+    const uint32_t jointCount = static_cast<uint32_t>(skin.joints.size());
+    if (jointCount == 0) {
+        return;
+    }
+    ensureJointCapacity(jointUsed_ + jointCount);
+    SkinInstance copy = reg;
+    copy.paletteBase = jointUsed_;
+    copy.jointCount = jointCount;
+    jointUsed_ += jointCount;
+    if (copy.slot >= entitySkinsCpu_.size()) {
+        entitySkinsCpu_.resize(static_cast<size_t>(copy.slot) + 1, INVALID_SKIN);
+    }
+    entitySkinsCpu_[copy.slot] = copy.paletteBase;
+    skinBySlot_[copy.slot] = static_cast<int32_t>(copy.skin);
+    if (copy.assetGroup < asset->cpu.meshGroups.size()) {
+        const MeshInput& mesh = asset->cpu.meshGroups[copy.assetGroup].mesh;
+        const size_t vertCount = mesh.positions.size();
+        copy.jointBindSpheres.assign(jointCount, glm::vec4{0.0F, 0.0F, 0.0F, -1.0F});
+        std::vector<glm::vec3> mins(jointCount, glm::vec3{1e30F});
+        std::vector<glm::vec3> maxs(jointCount, glm::vec3{-1e30F});
+        const auto influence = [&](size_t v, uint32_t jointIdx) -> bool {
+            const uint4 first = v < mesh.joints.size() ? mesh.joints[v] : uint4{0U};
+            const uint4 second = v < mesh.joints2.size() ? mesh.joints2[v] : uint4{0U};
+            for (uint32_t k = 0; k < 4; ++k) {
+                if (first[k] == jointIdx) {
+                    return true;
+                }
+                if (second[k] == jointIdx) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (size_t j = 0; j < jointCount; ++j) {
+            const glm::mat4 ibm = j < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[j] : glm::mat4{1.0F};
+            for (size_t v = 0; v < vertCount; ++v) {
+                if (!influence(v, static_cast<uint32_t>(j))) {
+                    continue;
+                }
+                const glm::vec3 p{ibm * glm::vec4{mesh.positions[v], 1.0F}};
+                mins[j] = glm::min(mins[j], p);
+                maxs[j] = glm::max(maxs[j], p);
+            }
+            if (maxs[j].x >= mins[j].x) {
+                const glm::vec3 center = (mins[j] + maxs[j]) * 0.5F;
+                const float radius = glm::length((maxs[j] - mins[j]) * 0.5F);
+                copy.jointBindSpheres[j] = {center, radius};
+            }
+        }
+        float disp = 0.0F;
+        for (const std::vector<float3>& target : mesh.morphPositions) {
+            for (const float3& d : target) {
+                disp = std::max(disp, glm::length(d));
+            }
+        }
+        copy.morphMaxDisp = disp;
+    }
+    skinInstances_.push_back(std::move(copy));
+    skinPaletteFilled_ = false;
+}
+
+void SceneRuntime::uploadSkinArrays() {
+    if (ctx_ == nullptr) {
+        return;
+    }
+    if (jointMatrices_.handle() != VK_NULL_HANDLE && jointMatrices_.mapped != nullptr && jointCapacity_ != 0 &&
+        jointUsed_ != 0) {
+        const VkDeviceSize usedBytes = sizeof(Transform3x4) * jointUsed_;
+        std::memcpy(jointMatrices_.mapped, jointMatricesCpu_.data(), static_cast<size_t>(usedBytes));
+        flushBuffer(*ctx_, jointMatrices_, 0, usedBytes);
+        std::memcpy(static_cast<std::byte*>(jointMatrices_.mapped) + static_cast<size_t>(sizeof(Transform3x4) * jointCapacity_),
+                    jointMatricesCpu_.data() + jointCapacity_, static_cast<size_t>(usedBytes));
+        flushBuffer(*ctx_, jointMatrices_, sizeof(Transform3x4) * jointCapacity_, usedBytes);
+    }
+    if (entitySkins_.handle() != VK_NULL_HANDLE && entitySkins_.mapped != nullptr && instanceCapacity_ != 0) {
+        entitySkinsCpu_.resize(instanceCapacity_, INVALID_SKIN);
+        const VkDeviceSize bytes = sizeof(uint32_t) * instanceCapacity_;
+        std::memcpy(entitySkins_.mapped, entitySkinsCpu_.data(), static_cast<size_t>(bytes));
+        flushBuffer(*ctx_, entitySkins_, 0, bytes);
+    }
+    if (entityBounds_.handle() != VK_NULL_HANDLE && entityBounds_.mapped != nullptr && instanceCapacity_ != 0 &&
+        !skinInstances_.empty()) {
+        uint32_t maxSlot = 0;
+        for (const SkinInstance& reg : skinInstances_) {
+            maxSlot = std::max(maxSlot, reg.slot);
+        }
+        entityBoundsCpu_.resize(instanceCapacity_, float4{0.0F, 0.0F, 0.0F, 0.0F});
+        const size_t count = std::min<size_t>(static_cast<size_t>(maxSlot) + 1, instanceCapacity_);
+        const VkDeviceSize bytes = sizeof(float4) * count;
+        std::memcpy(entityBounds_.mapped, entityBoundsCpu_.data(), static_cast<size_t>(bytes));
+        flushBuffer(*ctx_, entityBounds_, 0, bytes);
+    }
+    if (morphWeights_.handle() != VK_NULL_HANDLE && morphWeights_.mapped != nullptr && instanceCapacity_ != 0 &&
+        !morphEntities_.empty()) {
+        uint32_t maxSlot = 0;
+        for (const MorphEntity& entry : morphEntities_) {
+            maxSlot = std::max(maxSlot, entry.slot);
+        }
+        const size_t stride = std::max(morphStride_, 1U);
+        const size_t total = (static_cast<size_t>(std::min(maxSlot + 1, instanceCapacity_)) * stride * 2);
+        morphWeightsCpu_.resize(static_cast<size_t>(instanceCapacity_) * stride * 2, 0.0F);
+        const VkDeviceSize bytes = sizeof(float) * total;
+        std::memcpy(morphWeights_.mapped, morphWeightsCpu_.data(), static_cast<size_t>(bytes));
+        flushBuffer(*ctx_, morphWeights_, 0, bytes);
+    }
+}
+
+void SceneRuntime::updateMorphWeights(const PoseSample& pose, const MorphEntity& entry,
+                                      const scene::runtime::SceneAsset& asset) {
+    if (morphStride_ == 0 || entry.slot >= instanceCapacity_) {
+        return;
+    }
+    const size_t base = static_cast<size_t>(entry.slot) * morphStride_ * 2;
+    for (size_t t = 0; t < morphStride_ && base + morphStride_ + t < morphWeightsCpu_.size(); ++t) {
+        morphWeightsCpu_[base + morphStride_ + t] = morphWeightsCpu_[base + t];
+    }
+    std::vector<float> weights;
+    if (entry.node != kNoNode && entry.node < pose.weights.size()) {
+        weights = pose.weights[entry.node];
+    }
+    if (weights.empty() && entry.assetGroup < asset.cpu.meshGroups.size()) {
+        weights = asset.cpu.meshGroups[entry.assetGroup].morphWeights;
+    }
+    if (weights.empty()) {
+        weights.assign(morphStride_, 0.0F);
+    }
+    for (size_t t = 0; t < morphStride_ && t < weights.size(); ++t) {
+        morphWeightsCpu_[base + t] = weights[t];
+    }
+}
+
+void SceneRuntime::updateAnimation(const float dt) {
+    const float step = dt > 0.0F ? std::min(dt, 0.1F) : 0.0F;
+    const auto advancePlayback = [step](AnimState& state, AnimPlayback& playback) {
+        if (step > 0.0F && playback.playing && playback.hasClip && std::isfinite(state.speed)) {
+            playback.localTime += step * state.speed;
+            if (!std::isfinite(playback.localTime)) {
+                playback.localTime = 0.0F;
+            }
+        }
+    };
+    for (AnimEntity& entry : animEntities_) {
+        advancePlayback(entry.state, entry.playback);
+    }
+    for (SkinInstance& reg : skinInstances_) {
+        advancePlayback(reg.state, reg.playback);
+    }
+    for (MorphEntity& entry : morphEntities_) {
+        advancePlayback(entry.state, entry.playback);
+    }
+    for (AnimLight& entry : animLights_) {
+        advancePlayback(entry.state, entry.playback);
+    }
+    if (jointCapacity_ != 0 && jointUsed_ != 0) {
+        std::memcpy(jointMatricesCpu_.data() + jointCapacity_, jointMatricesCpu_.data(),
+                    static_cast<size_t>(jointUsed_) * sizeof(Transform3x4));
+    }
+    std::unordered_map<uint64_t, std::vector<glm::mat4>> palettes;
+    const auto stateKey = [](const scene::runtime::AssetHandle handle, const AnimState& state,
+                             const AnimPlayback& playback) -> uint64_t {
+        uint64_t key = (static_cast<uint64_t>(handle.index) << 32U) | handle.generation;
+        const auto mix = [&key](uint64_t v) { key = key * 1099511628211ULL ^ (v + 0x9e3779b97f4a7c15ULL + (key << 6U) + (key >> 2U)); };
+        mix(static_cast<uint64_t>(playback.hasClip ? state.clip : 0xFFFFFFFFU));
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(state.clip2 + 2)));
+        uint32_t blendBits = 0;
+        std::memcpy(&blendBits, &state.blend, sizeof(blendBits));
+        mix(blendBits);
+        uint32_t timeBits = 0;
+        const float effective =
+            playback.hasClip ? std::round(playback.localTime * 240.0F) / 240.0F : 0.0F;
+        std::memcpy(&timeBits, &effective, sizeof(timeBits));
+        mix(timeBits);
+        mix(static_cast<uint64_t>(state.mode));
+        return key;
+    };
+    for (auto& entry : poseCache_) {
+        entry.second.clearPose();
+    }
+    std::unordered_set<uint64_t> sampledKeys;
+    {
+        struct PoseJob {
+            const scene::runtime::SceneAsset* asset = nullptr;
+            AnimState state{};
+            float time = 0.0F;
+            bool bindPose = false;
+            PoseSample* out = nullptr;
+        };
+        const auto runJob = [](const PoseJob& job) {
+            if (job.bindPose) {
+                *job.out = sampleBindPose(job.asset->cpu);
+            } else {
+                samplePoseInto(job.asset->cpu, job.state, job.time, *job.out);
+            }
+        };
+        std::vector<PoseJob> jobs;
+        const auto collectJob = [&](const scene::runtime::AssetHandle handle, const AnimState& state,
+                                    const AnimPlayback& playback) {
+            const uint64_t key = stateKey(handle, state, playback);
+            if (!sampledKeys.insert(key).second) {
+                return;
+            }
+            const scene::runtime::SceneAsset* asset = assets_.tryGet(handle);
+            if (asset == nullptr) {
+                sampledKeys.erase(key);
+                return;
+            }
+            AnimState jobState = state;
+            jobState.speed = 1.0F;
+            jobState.timeOffset = 0.0F;
+            const float jobTime =
+                playback.hasClip ? std::round(playback.localTime * 240.0F) / 240.0F : 0.0F;
+            PoseSample& slot = poseCache_[key];
+            jobs.push_back(
+                {.asset = asset, .state = jobState, .time = jobTime, .bindPose = !playback.hasClip, .out = &slot});
+        };
+        for (const AnimEntity& entry : animEntities_) {
+            collectJob(entry.asset, entry.state, entry.playback);
+        }
+        for (const SkinInstance& reg : skinInstances_) {
+            collectJob(reg.asset, reg.state, reg.playback);
+        }
+        for (const MorphEntity& entry : morphEntities_) {
+            collectJob(entry.asset, entry.state, entry.playback);
+        }
+        for (const AnimLight& entry : animLights_) {
+            collectJob(entry.asset, entry.state, entry.playback);
+        }
+        if (pool_ != nullptr && jobs.size() >= 4) {
+            std::vector<std::future<void>> futures;
+            futures.reserve(jobs.size());
+            for (const PoseJob& job : jobs) {
+                futures.push_back(pool_->submit([job, &runJob]() { runJob(job); }));
+            }
+            for (std::future<void>& future : futures) {
+                future.get();
+            }
+        } else {
+            for (const PoseJob& job : jobs) {
+                runJob(job);
+            }
+        }
+    }
+    const auto poseFor = [&](const scene::runtime::AssetHandle handle, const AnimState& state,
+                             const AnimPlayback& playback) -> const PoseSample* {
+        const uint64_t key = stateKey(handle, state, playback);
+        if (sampledKeys.find(key) == sampledKeys.end()) {
+            return nullptr;
+        }
+        const auto it = poseCache_.find(key);
+        return it != poseCache_.end() ? &it->second : nullptr;
+    };
+
+    for (const AnimEntity& entry : animEntities_) {
+        const scene::runtime::SceneAsset* asset = assets_.tryGet(entry.asset);
+        const PoseSample* pose = poseFor(entry.asset, entry.state, entry.playback);
+        if (asset == nullptr || pose == nullptr || entry.node >= pose->worlds.size()) {
+            continue;
+        }
+        if (pose->rootNode != kNoNode) {
+            rootMotionBySlot_[entry.instance.index] =
+                glm::mat3{asset->world} * glm::vec3{pose->rootDelta[3]};
+        }
+        core_.setLoadedWorld(entry.instance, asset->world * pose->rootDelta * pose->worlds[entry.node]);
+    }
+
+    for (const MorphEntity& entry : morphEntities_) {
+        const scene::runtime::SceneAsset* asset = assets_.tryGet(entry.asset);
+        const PoseSample* pose = poseFor(entry.asset, entry.state, entry.playback);
+        if (asset == nullptr || pose == nullptr) {
+            continue;
+        }
+        updateMorphWeights(*pose, entry, *asset);
+    }
+
+    for (const SkinInstance& reg : skinInstances_) {
+        const scene::runtime::SceneAsset* asset = assets_.tryGet(reg.asset);
+        const PoseSample* pose = poseFor(reg.asset, reg.state, reg.playback);
+        if (asset == nullptr || pose == nullptr) {
+            continue;
+        }
+        const uint64_t key = stateKey(reg.asset, reg.state, reg.playback) * 131U + reg.skin;
+        auto it = palettes.find(key);
+        if (it == palettes.end()) {
+            it = palettes.emplace(key, skinMatrices(asset->cpu, pose->worlds, reg.skin, asset->world)).first;
+        }
+        const scene::runtime::InstanceRecord* record = core_.instance(reg.instance);
+        const glm::mat4 worldNow = record != nullptr ? record->world : reg.bindWorld;
+        const glm::mat4 prefix = worldNow * reg.invBindWorld;
+        const glm::mat4 rootPremix = pose->rootNode != kNoNode
+                                         ? asset->world * pose->rootDelta * glm::inverse(asset->world)
+                                         : glm::mat4{1.0F};
+        if (pose->rootNode != kNoNode) {
+            rootMotionBySlot_[reg.slot] = glm::mat3{asset->world} * glm::vec3{pose->rootDelta[3]};
+        }
+        std::vector<glm::mat4> premixedPalette(it->second.size());
+        for (size_t j = 0; j < it->second.size(); ++j) {
+            premixedPalette[j] = rootPremix * it->second[j];
+        }
+        const uint32_t count = std::min(reg.jointCount, static_cast<uint32_t>(premixedPalette.size()));
+        glm::vec3 boundCenter{0.0F};
+        float boundRadius = 0.0F;
+        bool boundInit = false;
+        for (uint32_t j = 0; j < count; ++j) {
+            jointMatricesCpu_[reg.paletteBase + j] = toTransform3x4(prefix * premixedPalette[j]);
+            if (j < reg.jointBindSpheres.size() && reg.jointBindSpheres[j].w >= 0.0F) {
+                const glm::mat4 world = prefix * premixedPalette[j];
+                const glm::vec3 center{world * glm::vec4{glm::vec3{reg.jointBindSpheres[j]}, 1.0F}};
+                const glm::vec3 col0{world[0]}, col1{world[1]}, col2{world[2]};
+                const float scale = std::max({glm::length(col0), glm::length(col1), glm::length(col2)});
+                const float radius = reg.jointBindSpheres[j].w * scale;
+                if (!boundInit) {
+                    boundCenter = center;
+                    boundRadius = radius;
+                    boundInit = true;
+                } else {
+                    const float dist = glm::length(center - boundCenter);
+                    if (dist + radius > boundRadius) {
+                        const float newRadius = 0.5F * (dist + radius + boundRadius);
+                        const float shift = dist > 1e-12F ? (newRadius - radius) / dist : 0.0F;
+                        boundCenter += (center - boundCenter) * shift;
+                        boundRadius = newRadius;
+                    }
+                }
+            }
+        }
+        if (reg.slot < entityBoundsCpu_.size()) {
+            entityBoundsCpu_[reg.slot] = boundInit ? float4{boundCenter, boundRadius + reg.morphMaxDisp}
+                                                   : float4{0.0F, 0.0F, 0.0F, 0.0F};
+        }
+    }
+
+    for (const AnimLight& entry : animLights_) {
+        const scene::runtime::SceneAsset* asset = assets_.tryGet(entry.asset);
+        const PoseSample* pose = poseFor(entry.asset, entry.state, entry.playback);
+        if (asset == nullptr || pose == nullptr || entry.node >= pose->worlds.size() ||
+            entry.cpuLight >= asset->cpu.lights.size()) {
+            continue;
+        }
+        CpuLight light = asset->cpu.lights[entry.cpuLight];
+        const glm::mat4 world = asset->world * pose->rootDelta * pose->worlds[entry.node];
+        light.position = glm::vec3{world * glm::vec4{light.position, 1.0F}};
+        const glm::vec3 dir = glm::mat3{world} * light.direction;
+        light.direction = glm::length(dir) > 1e-20F ? glm::normalize(dir) : light.direction;
+        const std::vector<GpuLight> converted =
+            toGpuLights(std::span<const CpuLight>{&light, 1}, rt_ != nullptr && rt_->hasTlas() ? 0U : LIGHT_FLAG_NO_SHADOW);
+        if (!converted.empty()) {
+            core_.updateLight(entry.light, converted.front());
+        }
+    }
+    skinPaletteFilled_ = true;
+    uploadSkinArrays();
+}
+
 void SceneRuntime::registerInstanceResources() {
     if (ctx_ == nullptr) {
         return;
@@ -504,6 +1480,10 @@ void SceneRuntime::registerInstanceResources() {
     reg(frame::scene_keys::kEntityPrevTransforms, entityPrevTransforms_);
     reg(frame::scene_keys::kInstanceMaterials, instanceMaterials_);
     reg(frame::scene_keys::kInstanceFlags, instanceFlags_);
+    reg(frame::scene_keys::kJointMatrices, jointMatrices_);
+    reg(frame::scene_keys::kEntitySkins, entitySkins_);
+    reg(frame::scene_keys::kEntityBounds, entityBounds_);
+    reg(frame::scene_keys::kMorphWeights, morphWeights_);
 
     if (resources_.contains(frame::scene_keys::kInstances)) {
         resources_.remove(frame::scene_keys::kInstances);
@@ -556,6 +1536,10 @@ auto SceneRuntime::instanceSource() -> InstanceSource {
     packedSlots_.resize(packed.size());
     packedMaterials_.resize(packed.size());
     packedFlags_.resize(packed.size());
+    packedNodes_.resize(packed.size());
+    packedSkins_.resize(packed.size());
+    packedScenes_.resize(packed.size());
+    packedAssetGroups_.resize(packed.size());
     for (size_t i = 0; i < packed.size(); ++i) {
         packedWorlds_[i] = packed[i].world;
         packedGroups_[i] = packed[i].group;
@@ -563,6 +1547,15 @@ auto SceneRuntime::instanceSource() -> InstanceSource {
         packedSlots_[i] = packed[i].slot;
         packedMaterials_[i] = packed[i].material;
         packedFlags_[i] = packed[i].flags;
+        const uint32_t slot = packed[i].slot;
+        const auto nodeIt = nodeBySlot_.find(slot);
+        packedNodes_[i] = nodeIt != nodeBySlot_.end() ? nodeIt->second : kNoNode;
+        const auto skinIt = skinBySlot_.find(slot);
+        packedSkins_[i] = skinIt != skinBySlot_.end() ? skinIt->second : kNoSkin;
+        const auto sceneIt = sceneBySlot_.find(slot);
+        packedScenes_[i] = sceneIt != sceneBySlot_.end() ? sceneIt->second : 0;
+        const auto groupIt = assetGroupBySlot_.find(slot);
+        packedAssetGroups_[i] = groupIt != assetGroupBySlot_.end() ? groupIt->second : 0;
     }
     const InstanceSource base = collection_->instanceSource();
     return {.entityGroups = packedGroups_,
@@ -573,7 +1566,11 @@ auto SceneRuntime::instanceSource() -> InstanceSource {
             .entityRadiusScale = packedRadii_,
             .entityIndex = packedSlots_,
             .entityMaterial = packedMaterials_,
-            .entityFlags = packedFlags_};
+            .entityFlags = packedFlags_,
+            .entityNodes = packedNodes_,
+            .entitySkins = packedSkins_,
+            .entityScenes = packedScenes_,
+            .entityAssetGroups = packedAssetGroups_};
 }
 
 auto SceneRuntime::buildInstances(const CameraInfo& camera, const uint32_t frameIndex,
@@ -613,6 +1610,23 @@ auto SceneRuntime::gpuScenePointers() const -> GPUScenePointers {
     }
     pointers.entity_prev_transforms = {entityPrevTransforms_.addr};
     pointers.instance_flags = {instanceFlags_.addr};
+    if (jointMatrices_.handle() != VK_NULL_HANDLE) {
+        pointers.joint_matrices = {jointMatrices_.addr};
+    }
+    if (entitySkins_.handle() != VK_NULL_HANDLE) {
+        pointers.entity_skins = {entitySkins_.addr};
+    }
+    if (entityBounds_.handle() != VK_NULL_HANDLE) {
+        pointers.entity_bounds = {entityBounds_.addr};
+    }
+    if (morphWeights_.handle() != VK_NULL_HANDLE) {
+        pointers.morph_weights = {morphWeights_.addr};
+    }
+    pointers.joint_stride = jointCapacity_;
+    pointers.morph_stride = morphStride_;
+    if (rt_ != nullptr) {
+        pointers.entity_skin_verts = {rt_->skinVertsAddress()};
+    }
     return pointers;
 }
 
@@ -833,6 +1847,7 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
 
     uint32_t loaded = 0;
     std::vector<CpuLight> cpuLights;
+    std::vector<scene::runtime::AssetHandle> cpuLightAssets;
     for (uint32_t i = 0; i < assets_.capacity(); ++i) {
         scene::runtime::SceneAsset* asset = assets_.liveAt(i);
         if (asset == nullptr || asset->state != scene::runtime::AssetState::Ready) {
@@ -841,6 +1856,10 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
         includeBounds(asset->cpu, asset->world);
         if (!asset->builtin) {
             cpuLights.insert(cpuLights.end(), asset->cpu.lights.begin(), asset->cpu.lights.end());
+            const scene::runtime::AssetHandle handle = assets_.handleAt(i);
+            for (size_t li = 0; li < asset->cpu.lights.size(); ++li) {
+                cpuLightAssets.push_back(handle);
+            }
         }
         asset->sceneIndex = collection_->addScene(asset->cpu, asset->lods, settings.maxTextureSize, asset->world,
                                                   settings.transparencyMode, settings.compressTextures,
@@ -914,8 +1933,41 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
     lights_->upload(*ctx_, poolLights);
 
     initRuntimeFromCollection();
-    for (const GpuLight& light : poolLights) {
-        (void)core_.insertLoadedLight(light);
+    {
+        std::vector<scene::runtime::LightHandle> lightHandles;
+        lightHandles.reserve(poolLights.size());
+        for (const GpuLight& light : poolLights) {
+            lightHandles.push_back(core_.insertLoadedLight(light));
+        }
+        if (settings.debugLights == 0) {
+            size_t poolIndex = 0;
+            for (size_t ci = 0; ci < cpuLights.size(); ++ci) {
+                const CpuLight& cpu = cpuLights[ci];
+                if (cpu.type == CpuLight::Type::Directional || cpu.intensity <= 0.0F ||
+                    (cpu.color.r <= 0.0F && cpu.color.g <= 0.0F && cpu.color.b <= 0.0F)) {
+                    continue;
+                }
+                if (cpu.nodeIndex != kNoNode && poolIndex < lightHandles.size() &&
+                    ci < cpuLightAssets.size()) {
+                    const scene::runtime::SceneAsset* asset = assets_.tryGet(cpuLightAssets[ci]);
+                    uint32_t assetLightIndex = 0;
+                    if (asset != nullptr) {
+                        for (size_t li = 0; li < asset->cpu.lights.size(); ++li) {
+                            if (asset->cpu.lights[li].nodeIndex == cpu.nodeIndex &&
+                                asset->cpu.lights[li].type == cpu.type) {
+                                assetLightIndex = static_cast<uint32_t>(li);
+                            }
+                        }
+                    }
+                    animLights_.push_back({.asset = cpuLightAssets[ci],
+                                           .light = lightHandles[poolIndex],
+                                           .node = cpu.nodeIndex,
+                                           .cpuLight = assetLightIndex,
+                                           .state = defaultAnimState()});
+                }
+                ++poolIndex;
+            }
+        }
     }
 
     ensureInstanceCapacity(static_cast<uint32_t>(core_.instanceTable().capacity()));

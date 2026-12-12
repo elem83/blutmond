@@ -70,6 +70,9 @@ using ::SceneLoadSettings;
 using ::SceneRuntime;
 using Scene = SceneRuntime;
 using LoadResult = SceneRuntime::LoadResult;
+using InstanceAnimationState = SceneRuntime::InstanceAnimationState;
+using ::AnimMode;
+using ::AnimState;
 
 using ::AutoExposureState;
 using ::Camera;

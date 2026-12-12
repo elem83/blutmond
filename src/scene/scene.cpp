@@ -174,6 +174,9 @@ void Scene::clear(bool shutdown) {
     cpuMeshes_.clear();
     cpuMaterials_.clear();
     cpuEntityGroups_.clear();
+    cpuEntityNodes_.clear();
+    cpuEntitySkins_.clear();
+    cpuEntityAssetGroups_.clear();
     cpuEntityWorld_.clear();
     cpuEntityRadius_.clear();
     instanceRing_ = {};
@@ -378,12 +381,18 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     std::vector<Transform3x4> transforms;
     transforms.reserve(filter.kept.size());
     cpuEntityGroups_ = filter.groups;
+    cpuEntityNodes_.reserve(filter.kept.size());
+    cpuEntitySkins_.reserve(filter.kept.size());
+    cpuEntityAssetGroups_.reserve(filter.kept.size());
     cpuEntityWorld_.reserve(filter.kept.size());
     for (const uint32_t i : filter.kept) {
         const glm::mat4 world = scene.entities[i].world * worldTransform;
         transforms.push_back(toTransform3x4(world));
         cpuEntityWorld_.push_back(world);
         cpuEntityRadius_.push_back(worldRadiusScale(world));
+        cpuEntityNodes_.push_back(scene.entities[i].nodeIndex);
+        cpuEntitySkins_.push_back(scene.entities[i].skinIndex);
+        cpuEntityAssetGroups_.push_back(scene.entities[i].meshGroupIndex);
     }
     counts_.entities = static_cast<uint32_t>(transforms.size());
     counts_.lights = static_cast<uint32_t>(scene.lights.size());
@@ -603,9 +612,15 @@ void Scene::loadMeshes(const CpuScene& scene, const std::vector<std::vector<Buil
                    .micro_indices = {base + lod.offsets.micro},
                    .indirect_vertices = {base + lod.offsets.indirect},
                    .primitive_indices = {base + blas.indexOffset},
-                   .positions = {base + blas.vertexOffset},
-                   .uvs = {lod.hasUvs ? base + lod.offsets.uvs : 0},
-                   .normals = {lod.hasNormals ? base + lod.offsets.normals : 0}};
+                    .positions = {base + blas.vertexOffset},
+                    .uvs = {lod.hasUvs ? base + lod.offsets.uvs : 0},
+                    .normals = {lod.hasNormals ? base + lod.offsets.normals : 0},
+                    .joints = {lod.hasJoints ? base + lod.offsets.joints : 0},
+                    .weights = {lod.hasJoints ? base + lod.offsets.weights : 0},
+                    .morph_positions = {lod.morphCount != 0 ? base + lod.offsets.morphPositions : 0},
+                    .morph_normals = {lod.morphCount != 0 ? base + lod.offsets.morphNormals : 0},
+                    .morph_count = lod.morphCount,
+                    .pad_ = 0U};
             counts_.meshBytes += lod.blob.size();
             counts_.meshlets += lod.meshletCount;
             counts_.triangles += lod.triangleCount;

@@ -6,6 +6,7 @@
 #include "gfx/graph.hpp"
 #include "gfx/resources.hpp"
 #include "gfx/swapchain.hpp"
+#include "shared/skinjob.inl"
 #include "scene/blas_input.hpp"
 #include "scene/scene.hpp"
 #include "shared/types.inl"
@@ -14,6 +15,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 #include <volk.h>
 
@@ -96,6 +98,17 @@ class RtScene {
 
     auto recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& targets, uint32_t frameIndex) -> bool;
     void prepareTlas(const InstanceSource& source, uint32_t frameSlot, uint64_t frameIndex);
+    void prepareDynamicBlas(const InstanceSource& source);
+    auto recordBlasRefit(rg::RenderGraph& graph) -> std::vector<rg::BufferHandle>;
+    void recordSkinCompute(rg::RenderGraph& graph);
+    void setSkinJobs(std::span<const SkinJob> jobs);
+    auto skinVertsAddressFor(uint32_t slot) const -> VkDeviceAddress;
+    auto skinVertsAddress() const -> VkDeviceAddress {
+        return skinVertAddrs_.addr;
+    }
+    auto hasDynamicBlas() const -> bool {
+        return !dynBlas_.empty();
+    }
     auto tlasRuntime(uint32_t frameSlot) const -> const TlasRuntime& {
         return tlasRuntime_[frameSlot % kFramesInFlight];
     }
@@ -138,6 +151,9 @@ class RtScene {
     void commitTlas(uint32_t frameSlot, const rg::FinalStates& states, rg::BufferHandle tlas);
     void commitScratch(uint32_t frameSlot, const rg::FinalStates& states, rg::BufferHandle scratch);
     void buildBlasFromSource(const InstanceSource& source, bool compact);
+    void ensureDynamicBlas(uint32_t slot, const GPUMesh& mesh, bool opaque);
+    void ensureSkinVertCapacity(uint32_t slot);
+    void growDynScratch(uint64_t needed);
     void fillInstances(std::span<VkAccelerationStructureInstanceKHR> out, size_t& count) const;
     void fillInstances(const SceneCollection& collection, std::span<VkAccelerationStructureInstanceKHR> out,
                        size_t& count) const;
@@ -163,7 +179,29 @@ class RtScene {
 
     std::vector<Buffer> blasStorage_;
     std::vector<vkw::AccelerationStructure> blas_;
-    std::vector<VkDeviceAddress> blasAddress_;  // per mesh group, 0 = no BLAS
+    std::vector<VkDeviceAddress> blasAddress_;
+    struct DynBlas {
+        Buffer verts;
+        Buffer storage;
+        vkw::AccelerationStructure blas;
+        VkDeviceAddress address = 0;
+        VkDeviceAddress indexAddress = 0;
+        uint32_t vertexCount = 0;
+        uint32_t primitiveCount = 0;
+        uint64_t scratchSize = 0;
+        bool opaque = true;
+        bool dirty = false;
+    };
+    std::unordered_map<uint32_t, DynBlas> dynBlas_;
+    Buffer dynScratch_;
+    uint64_t dynScratchBytes_ = 0;
+    Buffer skinVertAddrs_;
+    std::vector<uint64_t> skinVertAddrCpu_;
+    uint32_t skinVertCapacity_ = 0;
+    vkw::Pipeline skinPipeline_;
+    Buffer skinJobsBuffer_;
+    std::vector<SkinJob> skinJobsCpu_;
+    uint32_t skinJobMaxVerts_ = 0;
     std::array<Buffer, kFramesInFlight> tlasBuffers_;
     std::array<vkw::AccelerationStructure, kFramesInFlight> tlas_;
     std::array<Buffer, kFramesInFlight> tlasScratch_;
