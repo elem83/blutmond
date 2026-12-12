@@ -98,6 +98,7 @@ struct ContextConfig {
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
     uint32_t queueFamily = 0;
+    bool disableRayTracing = false;
 };
 
 auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context;

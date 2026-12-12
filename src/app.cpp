@@ -34,7 +34,7 @@ auto adoptHost(const RenderSettings& settings) -> std::optional<HostDevice> {
     if (!settings.adoptOwnDevice) {
         return std::nullopt;
     }
-    return createHostDevice(settings.validationStrict);
+    return createHostDevice(settings.validationStrict, settings.noRt);
 }
 
 auto adoptContextConfig(const RenderSettings& settings, const HostDevice& host) -> ContextConfig {
@@ -47,6 +47,7 @@ auto adoptContextConfig(const RenderSettings& settings, const HostDevice& host) 
         .device = host.device.get(),
         .queue = host.queue,
         .queueFamily = host.queueFamily,
+        .disableRayTracing = settings.noRt,
     };
 }
 

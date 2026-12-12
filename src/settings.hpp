@@ -77,6 +77,7 @@ struct RenderSettings {
                               // detail (the flicker tool)
     bool noAmbient = false;   // --no-ambient: the sky ambient placeholder term is left out
     bool noShadows = false;
+    bool noRt = false;
     bool noAnim = false;
     uint32_t animClip = 0;
     int32_t animClip2 = -1;

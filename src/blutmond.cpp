@@ -24,6 +24,7 @@ auto makeDeviceSettings(const Config& config) -> Settings {
     Settings settings = defaultRenderSettings();
     settings.headless = config.window == nullptr;
     settings.validationStrict = config.validationLayers;
+    settings.noRt = config.disableRayTracing;
     // device only reads Settings::size when it creates the offscreen (headless) swapchain.
     settings.size = std::array<uint32_t, 2>{config.extent.width, config.extent.height};
     return settings;

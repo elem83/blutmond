@@ -29,7 +29,7 @@ constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
 }  // namespace
 
-auto createHostDevice(const bool validationStrict) -> HostDevice {
+auto createHostDevice(const bool validationStrict, const bool disableRayTracing) -> HostDevice {
     HostDevice host;
     vkw::chk(volkInitialize() == VK_SUCCESS);
     if (const uint32_t apiVersion = volkGetInstanceVersion(); apiVersion < VK_API_VERSION_1_3) {
@@ -110,7 +110,7 @@ auto createHostDevice(const bool validationStrict) -> HostDevice {
     host.phys = chosen;
     host.queueFamily = static_cast<uint32_t>(chosenFamily);
 
-    const DeviceCaps caps = queryDeviceCaps(host.phys, false);
+    const DeviceCaps caps = queryDeviceCaps(host.phys, false, disableRayTracing);
     EnabledDevice created = createDeviceFromCaps(host.phys, host.queueFamily, caps, false);
     host.device = std::move(created.device);
     vkGetDeviceQueue(host.device.get(), host.queueFamily, 0, &host.queue);

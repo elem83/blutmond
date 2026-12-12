@@ -107,6 +107,7 @@ struct Config {
     GLFWwindow* window = nullptr;                     // null: headless, the engine supplies every target
     VkExtent2D extent{.width = 1280, .height = 720};  // initial LDR extent; ignored when `window` is set
     bool validationLayers = false;
+    bool disableRayTracing = false;
 };
 
 auto makeDeviceSettings(const Config& config) -> Settings;

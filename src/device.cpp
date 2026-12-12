@@ -66,9 +66,10 @@ Device::Device(const RenderSettings& settings, const std::optional<ContextConfig
       window_(adopt ? vkw::Window{} : createWindow(settings)),
       ctx_(adopt ? createContext(*adopt, nullptr)
                  : createContext({.validationStrict = settings.validationStrict,
-                                  .headless = settings.headless,
-                                  .needSwapchain = true},
-                                 window_.get())),
+                                   .headless = settings.headless,
+                                   .needSwapchain = true,
+                                   .disableRayTracing = settings.noRt},
+                                  window_.get())),
       swapchain_(adopt ? nullptr
                        : std::make_unique<Swapchain>(ctx_, window_.get(), initialSize(window_.get(), settings).width,
                                                      initialSize(window_.get(), settings).height)),

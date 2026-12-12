@@ -67,7 +67,7 @@ auto diffSettings(const RenderSettings& a, const RenderSettings& b) -> SettingsD
                 a.frames != b.frames || a.screenshot != b.screenshot || a.gpuTiming != b.gpuTiming ||
                 a.rgDump != b.rgDump || a.rgAlias != b.rgAlias || a.frameDump != b.frameDump ||
                 a.frameDumpPath != b.frameDumpPath || a.dryRun != b.dryRun ||
-                a.validationStrict != b.validationStrict ||
+                a.validationStrict != b.validationStrict || a.noRt != b.noRt ||
                 a.headless != b.headless || a.deterministic != b.deterministic ||
                 pgiInteriorChanged(a.pgi, b.pgi);
 

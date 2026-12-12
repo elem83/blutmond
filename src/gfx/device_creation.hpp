@@ -26,7 +26,7 @@ struct EnabledDevice {
     FeatureSet features;
 };
 
-auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain) -> DeviceCaps;
+auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain, bool disableRayTracing = false) -> DeviceCaps;
 
 auto createDeviceFromCaps(VkPhysicalDevice phys, uint32_t queueFamily, const DeviceCaps& caps, bool needSwapchain)
     -> EnabledDevice;

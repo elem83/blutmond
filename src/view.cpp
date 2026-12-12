@@ -102,7 +102,7 @@ View::View(frame::CreateMode mode, const RenderSettings& settings, const VkExten
         reflection_.emplace(mode, extent, settings.reflectionScale);
     }
     transparent_.emplace(mode);
-    if (settings.transparentShadows) {
+    if (settings.transparentShadows && !settings.noRt) {
         transmittance_.emplace(mode);
     }
     debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));

@@ -108,6 +108,8 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.noAmbient = true;
         } else if (arg == "--no-shadows") {
             opts.noShadows = true;
+        } else if (arg == "--no-rt") {
+            opts.noRt = true;
         } else if (arg == "--no-anim") {
             opts.noAnim = true;
         } else if (arg == "--bc-encode") {

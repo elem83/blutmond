@@ -184,7 +184,7 @@ auto wave32Available(const FeatureSet& f) -> bool {
            (f.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
 }
 
-auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain) -> DeviceCaps {
+auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain, bool disableRayTracing) -> DeviceCaps {
     const auto exts = enumerateDeviceExtensions(phys);
     DeviceCaps caps;
     for (const char* e : requiredDeviceExtensions(needSwapchain)) {
@@ -217,6 +217,12 @@ auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain) -> DeviceCaps {
                                caps.hasDeferredHostOperationsExt && caps.features.rayQuery &&
                                caps.features.accelerationStructure &&
                                caps.features.descriptorBindingAccelerationStructureUpdateAfterBind;
+    if (disableRayTracing) {
+        caps.rayTracingSupported = false;
+        caps.features.rayQuery = false;
+        caps.features.accelerationStructure = false;
+        caps.features.descriptorBindingAccelerationStructureUpdateAfterBind = false;
+    }
     return caps;
 }
 
@@ -510,7 +516,7 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
     ctx.phys = chosen;
     ctx.queueFamily = static_cast<uint32_t>(chosenFamily);
 
-    const DeviceCaps caps = queryDeviceCaps(ctx.phys, config.needSwapchain);
+    const DeviceCaps caps = queryDeviceCaps(ctx.phys, config.needSwapchain, config.disableRayTracing);
     auto missing = missingFeatures(caps.features);
     for (const auto& m : missing) {
         std::println(stderr, "missing GPU feature: {}", m);
@@ -535,9 +541,15 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
                  wave32Available(caps.features) ? " (wave32 available)" : " (wave32 unavailable)");
 
     if (!caps.rayTracingSupported) {
-        std::println(stderr,
-                     "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
-                     "reflections fall back to raster / SSR");
+        if (config.disableRayTracing) {
+            std::println(stderr,
+                         "warning: --no-rt: ray tracing disabled by request: shadows, probe GI, glass refraction and "
+                         "RT reflections fall back to raster / SSR");
+        } else {
+            std::println(stderr,
+                         "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
+                         "reflections fall back to raster / SSR");
+        }
     }
     if (!caps.meshSupported) {
         std::println(stderr,
@@ -703,7 +715,7 @@ auto adoptContext(const ContextConfig& config) -> Context {
                      VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
 
-    const DeviceCaps caps = queryDeviceCaps(ctx.phys, config.needSwapchain);
+    const DeviceCaps caps = queryDeviceCaps(ctx.phys, config.needSwapchain, config.disableRayTracing);
     ctx.features = caps.features;
     if (!caps.meshSupported) {
         ctx.features.meshShader = false;
@@ -726,9 +738,15 @@ auto adoptContext(const ContextConfig& config) -> Context {
     std::println("Adopted device: {}", &ctx.props.properties.deviceName[0]);
 
     if (!caps.rayTracingSupported) {
-        std::println(stderr,
-                     "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
-                     "reflections fall back to raster / SSR");
+        if (config.disableRayTracing) {
+            std::println(stderr,
+                         "warning: --no-rt: ray tracing disabled by request: shadows, probe GI, glass refraction and "
+                         "RT reflections fall back to raster / SSR");
+        } else {
+            std::println(stderr,
+                         "warning: ray tracing unavailable on this device: shadows, probe GI, glass refraction and RT "
+                         "reflections fall back to raster / SSR");
+        }
     }
     if (!caps.meshSupported) {
         std::println(stderr,

@@ -16,4 +16,4 @@ struct HostDevice {
     VkQueue queue = VK_NULL_HANDLE;
 };
 
-auto createHostDevice(bool validationStrict) -> HostDevice;
+auto createHostDevice(bool validationStrict, bool disableRayTracing = false) -> HostDevice;
