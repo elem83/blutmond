@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NAME="${1:-intel-sponza}"
+KNOWN_ASSETS=(intel-sponza intel-sponza-curtains intel-sponza-ivy intel-sponza-trees commercial-refrigerator cesium-man)
+NAMES=("$@")
+if [[ ${#NAMES[@]} -eq 0 ]]; then
+    NAMES=("${KNOWN_ASSETS[@]}")
+fi
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 SCENES_DIR="${BLUTMOND_SCENES_DIR:-$ROOT/assets/scenes}"
 MIN_FREE_KB="${BLUTMOND_MIN_FREE_KB:-$((8 * 1024 * 1024))}"
@@ -166,12 +170,27 @@ fetch_intel_sponza_trees() {
         "${BLUTMOND_MIN_FREE_KB_ADDON:-$((4 * 1024 * 1024))}" referenced
 }
 
-case "$NAME" in
-    intel-sponza) fetch_intel_sponza ;;
-    intel-sponza-curtains) fetch_intel_sponza_curtains ;;
-    intel-sponza-ivy) fetch_intel_sponza_ivy ;;
-    intel-sponza-trees) fetch_intel_sponza_trees ;;
-    commercial-refrigerator) fetch_commercial_refrigerator ;;
-    cesium-man) fetch_cesium_man ;;
-    *) echo "error: unknown asset '$NAME' (known: intel-sponza, intel-sponza-curtains, intel-sponza-ivy, intel-sponza-trees, commercial-refrigerator, cesium-man)" >&2; exit 2 ;;
-esac
+for NAME in "${NAMES[@]}"; do
+    found=0
+    for known in "${KNOWN_ASSETS[@]}"; do
+        if [[ "$NAME" == "$known" ]]; then
+            found=1
+            break
+        fi
+    done
+    if ((!found)); then
+        echo "error: unknown asset '$NAME' (known: ${KNOWN_ASSETS[*]})" >&2
+        exit 2
+    fi
+done
+
+for NAME in "${NAMES[@]}"; do
+    case "$NAME" in
+        intel-sponza) fetch_intel_sponza ;;
+        intel-sponza-curtains) fetch_intel_sponza_curtains ;;
+        intel-sponza-ivy) fetch_intel_sponza_ivy ;;
+        intel-sponza-trees) fetch_intel_sponza_trees ;;
+        commercial-refrigerator) fetch_commercial_refrigerator ;;
+        cesium-man) fetch_cesium_man ;;
+    esac
+done
