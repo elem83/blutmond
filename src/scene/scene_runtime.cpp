@@ -384,6 +384,7 @@ void SceneRuntime::despawn(const scene::runtime::InstanceHandle handle) {
         return entry.instance.index == handle.index && entry.instance.generation == handle.generation;
     });
     skinBySlot_.erase(handle.index);
+    skinOverrides_.erase((static_cast<uint64_t>(handle.index) << 32U) | handle.generation);
     nodeBySlot_.erase(handle.index);
     assetGroupBySlot_.erase(handle.index);
     sceneBySlot_.erase(handle.index);
@@ -721,6 +722,21 @@ void SceneRuntime::setAnimationRootMotion(const scene::runtime::InstanceHandle h
     }
 }
 
+void SceneRuntime::setInstanceSkinOverride(const scene::runtime::InstanceHandle handle,
+                                           const std::span<const glm::mat4> palette) {
+    const uint64_t key = (static_cast<uint64_t>(handle.index) << 32U) | handle.generation;
+    std::vector<glm::mat4>& stored = skinOverrides_[key];
+    stored.assign(palette.begin(), palette.end());
+    skinPaletteFilled_ = false;
+}
+
+void SceneRuntime::clearInstanceSkinOverride(const scene::runtime::InstanceHandle handle) {
+    const uint64_t key = (static_cast<uint64_t>(handle.index) << 32U) | handle.generation;
+    if (skinOverrides_.erase(key) != 0U) {
+        skinPaletteFilled_ = false;
+    }
+}
+
 auto SceneRuntime::instanceAnimationState(const scene::runtime::InstanceHandle handle) const
     -> std::optional<InstanceAnimationState> {
     const AnimState* foundState = nullptr;
@@ -857,6 +873,7 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
         collection_->beginFrame(frameIndex);
     }
     core_.apply(frameIndex);
+    const bool instancesDirty = core_.instancesDirty();
     if (rt_ != nullptr && rt_->hasTlas() && (!skinInstances_.empty() || !morphEntities_.empty())) {
         rt_->prepareDynamicBlas(instanceSource());
     }
@@ -905,13 +922,13 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
         rt_->setSkinJobs(jobs);
     }
 
-    const bool instancesDirty = core_.instancesDirty();
     const bool lightsDirty = core_.lightsDirty();
+    const bool anyInstancesDirty = instancesDirty || core_.instancesDirty();
     core_.packIfDirty();
     if (ctx_ == nullptr) {
         return;
     }
-    if (instancesDirty) {
+    if (anyInstancesDirty) {
         ensureInstanceCapacity(static_cast<uint32_t>(core_.instanceTable().capacity()));
         uploadInstanceArrays();
     }
@@ -934,6 +951,7 @@ void SceneRuntime::initRuntimeFromCollection() {
     materialTable_.clear();
     animEntities_.clear();
     skinInstances_.clear();
+    skinOverrides_.clear();
     morphEntities_.clear();
     animLights_.clear();
     groupSkins_.clear();
@@ -1474,27 +1492,37 @@ void SceneRuntime::updateAnimation(const float dt) {
     for (const SkinInstance& reg : skinInstances_) {
         const scene::runtime::SceneAsset* asset = assets_.tryGet(reg.asset);
         const PoseSample* pose = poseFor(reg.asset, reg.state, reg.playback);
-        if (asset == nullptr || pose == nullptr) {
+        const uint64_t overrideKey = (static_cast<uint64_t>(reg.instance.index) << 32U) | reg.instance.generation;
+        const auto overrideIt = skinOverrides_.find(overrideKey);
+        if (asset == nullptr || (pose == nullptr && overrideIt == skinOverrides_.end())) {
             continue;
-        }
-        const uint64_t key = stateKey(reg.asset, reg.state, reg.playback) * 131U + reg.skin;
-        auto it = palettes.find(key);
-        if (it == palettes.end()) {
-            it = palettes.emplace(key, skinMatrices(asset->cpu, pose->worlds, reg.skin, asset->world)).first;
         }
         const scene::runtime::InstanceRecord* record = core_.instance(reg.instance);
         const glm::mat4 worldNow = record != nullptr ? record->world : reg.bindWorld;
         const glm::mat4 prefix = worldNow * reg.invBindWorld;
-        const glm::mat4 rootPremix = pose->rootNode != kNoNode
+        const glm::mat4 rootPremix = pose != nullptr && pose->rootNode != kNoNode
                                          ? asset->world * pose->rootDelta * glm::inverse(asset->world)
                                          : glm::mat4{1.0F};
-        if (pose->rootNode != kNoNode) {
+        if (pose != nullptr && pose->rootNode != kNoNode) {
             rootMotionBySlot_[reg.slot] = glm::mat3{asset->world} * glm::vec3{pose->rootDelta[3]};
         }
-        std::vector<glm::mat4> premixedPalette(it->second.size());
-        for (size_t j = 0; j < it->second.size(); ++j) {
-            premixedPalette[j] = rootPremix * it->second[j];
+        std::vector<glm::mat4> premixedStorage;
+        const std::vector<glm::mat4>* premixedPalettePtr = nullptr;
+        if (overrideIt != skinOverrides_.end()) {
+            premixedPalettePtr = &overrideIt->second;
+        } else {
+            const uint64_t key = stateKey(reg.asset, reg.state, reg.playback) * 131U + reg.skin;
+            auto it = palettes.find(key);
+            if (it == palettes.end()) {
+                it = palettes.emplace(key, skinMatrices(asset->cpu, pose->worlds, reg.skin, asset->world)).first;
+            }
+            premixedStorage.resize(it->second.size());
+            for (size_t j = 0; j < it->second.size(); ++j) {
+                premixedStorage[j] = rootPremix * it->second[j];
+            }
+            premixedPalettePtr = &premixedStorage;
         }
+        const std::vector<glm::mat4>& premixedPalette = *premixedPalettePtr;
         const uint32_t count = std::min(reg.jointCount, static_cast<uint32_t>(premixedPalette.size()));
         glm::vec3 boundCenter{0.0F};
         float boundRadius = 0.0F;
