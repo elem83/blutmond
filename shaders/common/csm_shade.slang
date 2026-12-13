@@ -8,7 +8,7 @@ float csmSampleDepth(CsmData* c, uint cascade, float2 uv)
     uv = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
     const uint slot = c->depth_slots[cascade];
     const uint samp = c->sampler_slot != 0u ? c->sampler_slot : 0u;
-    return tex[NonUniformResourceIndex(slot)].Sample(smp[NonUniformResourceIndex(samp)], uv).x;
+    return tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(samp)], uv, 0.0).x;
 }
 
 float csmCompare(CsmData* c, uint cascade, float2 uv, float receiverDepth)
