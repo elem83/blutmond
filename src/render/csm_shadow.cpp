@@ -215,7 +215,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                           [this, workAddr, meshletsAddr](VkCommandBuffer cmd, const rg::PassContext&) {
                               transferResetBarrier(cmd);
                               const WorkExpansionHead work{
-                                  .counter = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .args = {workAddr + CullPasses::kWorkHeadBytes}};
+                                  .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .lock = 0, .args = {workAddr + CullPasses::kWorkHeadBytes}};
                               vkCmdUpdateBuffer(cmd, work_.handle(), 0, sizeof(work), &work);
                               const MeshletInstancesHead head{
                                   .count = 0,

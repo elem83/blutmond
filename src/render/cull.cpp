@@ -209,7 +209,7 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
         graph.addPass(pass == 1 ? "cull_init" : "cull_init_pass2", std::move(usages),
                       [this, pass, workAddr, meshletsAddr, clearBytes](VkCommandBuffer cmd, const rg::PassContext&) {
                           const WorkExpansionHead work{
-                              .counter = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .args = {workAddr + kWorkHeadBytes}};
+                              .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .lock = 0, .args = {workAddr + kWorkHeadBytes}};
                           vkCmdUpdateBuffer(cmd, work_.handle(), 0, sizeof(work), &work);
                           if (pass == 1) {
                               vkCmdFillBuffer(cmd, stats_.handle(), 0, sizeof(Readback), 0);

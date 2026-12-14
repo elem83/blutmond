@@ -11,9 +11,8 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     GlobalData* g = pc.globals;
     GPUMesh* meshes = g->scene.meshes;
 
-    const uint64_t counter = work->counter;
-    const uint threadCount = uint(counter);
-    const uint argCount = min(uint(counter >> 32), pc.args_capacity);
+    const uint threadCount = work->thread_count;
+    const uint argCount = min(work->arg_count, pc.args_capacity);
     const uint t = tid.x;
     const bool hizTest = (pc.settings & (CULL_SETTING_HIZ | CULL_SETTING_NO_HIZ_MESHLETS)) == CULL_SETTING_HIZ;
 

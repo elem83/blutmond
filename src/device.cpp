@@ -14,9 +14,13 @@ constexpr uint32_t kDefaultWidth = 1280;
 constexpr uint32_t kDefaultHeight = 720;
 
 auto initGlfw(const RenderSettings& settings) -> std::unique_ptr<vkw::GlfwGuard> {
+#if !defined(__APPLE__)
     if (settings.headless) {
         return nullptr;
     }
+#else
+    (void)settings;
+#endif
     if (glfwInit() == GLFW_FALSE) {
         std::println(stderr, "GLFW initialization failed");
         std::exit(1);
@@ -26,7 +30,19 @@ auto initGlfw(const RenderSettings& settings) -> std::unique_ptr<vkw::GlfwGuard>
 
 auto createWindow(const RenderSettings& settings) -> vkw::Window {
     if (settings.headless) {
+#if defined(__APPLE__)
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_ICONIFIED, GLFW_TRUE);
+        vkw::Window window{glfwCreateWindow(static_cast<int>(kDefaultWidth), static_cast<int>(kDefaultHeight),
+                                            "blutmond", nullptr, nullptr)};
+        if (!window) {
+            std::println(stderr, "Window creation failed");
+            std::exit(1);
+        }
+        return window;
+#else
         return {};
+#endif
     }
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);

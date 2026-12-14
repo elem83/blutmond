@@ -51,10 +51,16 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
     }
 
     WorkExpansionHead* work = pc.work;
-    uint64_t old;
-    InterlockedAdd(work->counter, (uint64_t(1) << 32) | uint64_t(meshletCount), old);
-    const uint slot = uint(old >> 32);
-    const uint firstThread = uint(old);
+    uint locked = 1;
+    while (locked != 0) {
+        InterlockedCompareExchange(work->lock, 0, 1, locked);
+    }
+    const uint slot = work->arg_count;
+    const uint firstThread = work->thread_count;
+    work->arg_count = slot + 1;
+    work->thread_count = firstThread + meshletCount;
+    uint ignoredLock;
+    InterlockedExchange(work->lock, 0, ignoredLock);
 
     if (slot >= pc.args_capacity) {
         InterlockedOr(pc.meshlet_head->overflow, CULL_OVERFLOW_ARGS);

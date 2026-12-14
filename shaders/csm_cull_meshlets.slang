@@ -22,9 +22,8 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     MeshletInstancesHead* head = pc.meshlet_head;
     GlobalData* g = pc.globals;
     GPUMesh* meshes = g->scene.meshes;
-    const uint64_t counter = work->counter;
-    const uint threadCount = uint(counter);
-    const uint argCount = min(uint(counter >> 32), pc.args_capacity);
+    const uint threadCount = work->thread_count;
+    const uint argCount = min(work->arg_count, pc.args_capacity);
     const uint t = tid.x;
     bool visible = false;
     bool masked = false;

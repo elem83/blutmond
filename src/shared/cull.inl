@@ -82,10 +82,12 @@ struct MeshInstancesHead {
 };
 
 struct WorkExpansionHead {
-    uint64_t counter;
+    uint thread_count;
+    uint arg_count;
     uint dispatchX;
     uint dispatchY;
     uint dispatchZ;
+    uint lock;
     BM_PTR(uint2) args;  // (mesh_instance_index, first_thread)
 };
 
@@ -153,10 +155,12 @@ static_assert(offsetof(MeshInstancesHead, count) == 0);
 static_assert(offsetof(MeshInstancesHead, instances) == 8);
 static_assert(sizeof(MeshInstancesHead) == 16 && alignof(MeshInstancesHead) == 8);
 
-static_assert(offsetof(WorkExpansionHead, counter) == 0);
+static_assert(offsetof(WorkExpansionHead, thread_count) == 0);
+static_assert(offsetof(WorkExpansionHead, arg_count) == 4);
 static_assert(offsetof(WorkExpansionHead, dispatchX) == 8);
 static_assert(offsetof(WorkExpansionHead, dispatchY) == 12);
 static_assert(offsetof(WorkExpansionHead, dispatchZ) == 16);
+static_assert(offsetof(WorkExpansionHead, lock) == 20);
 static_assert(offsetof(WorkExpansionHead, args) == 24);
 static_assert(sizeof(WorkExpansionHead) == 32 && alignof(WorkExpansionHead) == 8);
 
