@@ -78,7 +78,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         sun.rtInstances = 0;
         sun.rtInstanceCount = 0;
     }
-    const gfx::DeviceAddress globals = view.globals().upload(
+    const DeviceRef<GlobalData> globals = view.globals().upload(
         slot,
         makeGlobalData(pointers, cameraInfo, view.havePrevCamera ? view.prevCameraInfo : cameraInfo,
                        {extent.width, extent.height}, static_cast<uint32_t>(frameIndex), debugView,

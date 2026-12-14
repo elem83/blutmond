@@ -35,7 +35,7 @@ Transmittance::Transmittance(const Context& ctx, Bindless& bindless) : bindless_
 
 Transmittance::~Transmittance() = default;
 
-auto Transmittance::record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, gfx::DeviceAddress globals,
+auto Transmittance::record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, DeviceRef<GlobalData> globals,
                            gfx::Extent2D extent, uint32_t scale, uint32_t rays, uint32_t maxGlassLayers)
     -> rg::TextureHandle {
     const gfx::Extent2D size = transmittanceExtent(extent, scale);

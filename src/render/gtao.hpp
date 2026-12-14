@@ -96,7 +96,7 @@ class Gtao final : public ScreenResources {
         return gtaoExtent(renderExtent_, scale_);
     }
 
-    auto record(rg::RenderGraph& graph, const GtaoRgInputs& in, gfx::DeviceAddress globals, const GtaoSettings& settings,
+    auto record(rg::RenderGraph& graph, const GtaoRgInputs& in, DeviceRef<GlobalData> globals, const GtaoSettings& settings,
                 const std::function<void(uint32_t)>& stageDone = {}) -> rg::TextureHandle;
 
    private:

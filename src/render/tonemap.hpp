@@ -31,7 +31,7 @@ class Tonemap final : public ScreenResources {
         return ldrSlot_;
     }
 
-    void record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, gfx::DeviceAddress globals,
+    void record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, DeviceRef<GlobalData> globals,
                 std::optional<rg::BufferHandle> exposureState = std::nullopt, const TonemapRgAux& aux = {});
 
    private:

@@ -5,24 +5,27 @@
 
 #include <glm/glm.hpp>
 
-GlobalsRing::GlobalsRing(const Context& ctx) : ctx_(&ctx) {
-    for (Buffer& b : buffers_) {
-        b = createBuffer(ctx, sizeof(GlobalData), gfx::BufferUsage::Storage, MemKind::HostSequential);
+GlobalsRing::GlobalsRing(const Context& ctx, Bindless& bindless) : ctx_(&ctx) {
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        buffers_[i] = createBuffer(ctx, sizeof(GlobalData), gfx::BufferUsage::Storage, MemKind::HostSequential);
+        slots_[i] = bindless.addHeapBuffer(BufferHeapKind::GlobalData, buffers_[i]).value_or(0xFFFFFFFFU);
     }
 }
 
 GlobalsRing::GlobalsRing(frame::CreateMode mode) : ctx_(nullptr) {
     assert(mode == frame::CreateMode::Declare);
+    slots_.fill(0xFFFFFFFFU);
 }
 
-auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> gfx::DeviceAddress {
+auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> DeviceRef<GlobalData> {
+    const uint32_t slot = slots_[frameIndex % kFramesInFlight];
     if (ctx_ == nullptr) {
-        return 0x1000U + static_cast<gfx::DeviceAddress>(frameIndex % kFramesInFlight) * sizeof(GlobalData);
+        return {.slot = slot, .elem = 0};
     }
     const Buffer& b = buffers_[frameIndex % kFramesInFlight];
     std::memcpy(b.mapped, &data, sizeof(data));
     flushBuffer(*ctx_, b, 0, sizeof(data));
-    return b.addr;
+    return {.slot = slot, .elem = 0};
 }
 
 auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,

@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/cull_util.slang"
 #include "../src/shared/csm.inl"
 
@@ -25,8 +26,8 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
 {
     WorkExpansionHead* work = pc.work;
     MeshletInstancesHead* head = pc.meshlet_head;
-    GlobalData* g = pc.globals;
-    GPUMesh* meshes = g->scene.meshes;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    GPUMesh* meshes = g.scene.meshes;
     const uint threadCount = work->thread_count;
     const uint argCount = min(work->arg_count, pc.args_capacity);
     const uint t = tid.x;
@@ -52,17 +53,17 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                 pc.instance_materials != nullptr ? pc.instance_materials[entityIndex] : MESH_INSTANCE_MATERIAL_USE_MESH;
             materialIndex = overrideMaterial != MESH_INSTANCE_MATERIAL_USE_MESH ? overrideMaterial
                                                                                 : meshes[meshIndex].material_index;
-            materialIndex = bmMaterialRow(g->scene, materialIndex);
+            materialIndex = bmMaterialRow(g.scene, materialIndex);
             masked = (inst.flags & MESH_INSTANCE_FLAG_ALPHA_MASKED) != 0;
             visible = true;
             if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
                 const bool skinned = meshes[meshIndex].joints != nullptr;
-                WorldSphere s = transformSphere(g->scene.entity_transforms[entityIndex],
+                WorldSphere s = transformSphere(g.scene.entity_transforms[entityIndex],
                                                 skinned ? meshes[meshIndex].bounding_sphere
                                                         : meshes[meshIndex].meshlet_bounds[meshletIndex],
                                                 inst.radius_scale);
-                if (skinned && g->scene.entity_bounds != nullptr) {
-                    const float4 bounds = g->scene.entity_bounds[entityIndex];
+                if (skinned && g.scene.entity_bounds != nullptr) {
+                    const float4 bounds = g.scene.entity_bounds[entityIndex];
                     if (bounds.w > 0.0) {
                         s.center = bounds.xyz;
                         s.radius = bounds.w;

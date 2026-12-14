@@ -3,6 +3,17 @@
 #include "../../src/shared/globals.inl"
 
 [[vk::binding(4, 0)]] RWStructuredBuffer<Readback> bmReadbacks[];
+[[vk::binding(5, 0)]] RWStructuredBuffer<GlobalData> bmGlobalsHeap[];
+
+GlobalData bmLoadGlobals(BMRef r)
+{
+    return bmGlobalsHeap[r.slot][r.elem];
+}
+
+GlobalData bmLoadGlobalsElem(BMRef r, uint i)
+{
+    return bmGlobalsHeap[r.slot][r.elem + i];
+}
 
 bool bmIsNull(BMRef r)
 {

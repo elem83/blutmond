@@ -52,7 +52,7 @@ Shading::Shading(frame::CreateMode mode, gfx::Extent2D /*extent*/) : bindless_(n
     assert(mode == frame::CreateMode::Declare);
 }
 
-void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, gfx::DeviceAddress globals,
+void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, DeviceRef<GlobalData> globals,
                      const ShadingRgInputs& in, gfx::Extent2D hdrExtent) {
     constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
     rg::PassUsageVisitor usages;
@@ -113,7 +113,7 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, gfx::D
         "shade_opaque", std::move(usages),
         [this, hdrHandle, globals, in, hdrExtent](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
             const frame::FrameRuntime* runtime = ctx.frame<frame::FrameRuntime>();
-            const gfx::DeviceAddress globalsAddress = runtime != nullptr ? runtime->shading.globals : globals;
+            const DeviceRef<GlobalData> globalsAddress = runtime != nullptr ? runtime->shading.globals : globals;
             const gfx::Extent2D extent =
                 runtime != nullptr && runtime->shading.extent.width != 0 ? runtime->shading.extent : hdrExtent;
             const uint32_t groupsX = (extent.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;

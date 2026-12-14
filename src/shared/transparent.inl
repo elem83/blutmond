@@ -16,7 +16,7 @@ struct TransparentDraw {
 
 // forward_glass.slang: one push block shared by the mesh and fragment stages.
 struct TransparentPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(TransparentDraw) draws;
     uint draw_index;
     uint scene_color_slot;          // full mip-chain scene-colour copy (refraction source)

@@ -17,12 +17,12 @@ float csmCompare(CsmData* c, uint cascade, float2 uv, float receiverDepth)
     return receiverDepth >= stored ? 1.0 : 0.0;
 }
 
-float csmVisibility(CsmData* c, GlobalData* g, uint2 px, float3 P, float3 Ng)
+float csmVisibility(CsmData* c, GlobalData g, uint2 px, float3 P, float3 Ng)
 {
     if (c == nullptr) {
         return 1.0;
     }
-    const float viewZ = -mul(g->camera.view, float4(P, 1.0)).z;
+    const float viewZ = -mul(g.camera.view, float4(P, 1.0)).z;
     uint cascade = c->cascade_count;
     [loop]
     for (uint i = 0u; i < c->cascade_count; ++i) {
@@ -44,7 +44,7 @@ float csmVisibility(CsmData* c, GlobalData* g, uint2 px, float3 P, float3 Ng)
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || receiverDepth < 0.0 || receiverDepth > 1.0) {
         return 1.0;
     }
-    const float bias = c->cascades[cascade].texel_world * 1.5 + g->shadow_bias;
+    const float bias = c->cascades[cascade].texel_world * 1.5 + g.shadow_bias;
     const float3 Pb = P + Ng * bias;
     const float4 lpb = mul(c->cascades[cascade].view_proj, float4(Pb, 1.0));
     const float3 ndcB = lpb.xyz / lpb.w;
@@ -76,7 +76,7 @@ float csmVisibility(CsmData* c, GlobalData* g, uint2 px, float3 P, float3 Ng)
         return 1.0;
     }
     const float avgBlocker = blockerSum / blockerCount;
-    const float sunTan = g->sun_tan_radius > 0.0 ? g->sun_tan_radius : 0.0174551;
+    const float sunTan = g.sun_tan_radius > 0.0 ? g.sun_tan_radius : 0.0174551;
     const float penumbraWorld = clamp(avgBlocker * sunTan, texelWorld * 0.5, texelWorld * 24.0);
     const float penumbraTexels = penumbraWorld / texelWorld;
     float lit = 0.0;

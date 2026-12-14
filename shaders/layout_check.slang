@@ -34,7 +34,7 @@
 
 // All other probes hang off one pointer (the push constant range is only 128 bytes).
 struct ProbePtrs {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(CameraInfo) cameras;
     BM_PTR(GPUMesh) meshes;
     BM_PTR(GPUMaterial) materials;
@@ -82,21 +82,21 @@ void csMain(uint3 tid : SV_DispatchThreadID)
 
     ProbePtrs q = *pc.ptrs;
     // pointer path
-    acc += float(q.globals[i].frame_index + q.globals[i].debug_view + q.globals[i].render_size.x + q.globals[i].hiz.slot + q.globals[i].hiz.mip_count + q.globals[i].hiz.size.y) +
-           q.globals[i].sun_direction.x + q.globals[i].sun_color.y + q.globals[i].sun_azimuth + q.globals[i].sun_elevation + q.globals[i].exposure + q.globals[i].ambient + q.globals[i].camera_prev.near_plane +
-           q.globals[i].camera.view[1][2] + q.globals[i].camera.frustum_planes[3].w;
+    acc += float(bmLoadGlobalsElem(q.globals, i).frame_index + bmLoadGlobalsElem(q.globals, i).debug_view + bmLoadGlobalsElem(q.globals, i).render_size.x + bmLoadGlobalsElem(q.globals, i).hiz.slot + bmLoadGlobalsElem(q.globals, i).hiz.mip_count + bmLoadGlobalsElem(q.globals, i).hiz.size.y) +
+           bmLoadGlobalsElem(q.globals, i).sun_direction.x + bmLoadGlobalsElem(q.globals, i).sun_color.y + bmLoadGlobalsElem(q.globals, i).sun_azimuth + bmLoadGlobalsElem(q.globals, i).sun_elevation + bmLoadGlobalsElem(q.globals, i).exposure + bmLoadGlobalsElem(q.globals, i).ambient + bmLoadGlobalsElem(q.globals, i).camera_prev.near_plane +
+           bmLoadGlobalsElem(q.globals, i).camera.view[1][2] + bmLoadGlobalsElem(q.globals, i).camera.frustum_planes[3].w;
     acc += q.cameras[i].view_proj[2][3] + q.cameras[i].inv_proj[3][1] + q.cameras[i].position.z + q.cameras[i].frustum_planes[4].x;
     acc += q.meshes[i].lod_error + q.meshes[i].aabb.max.z + q.meshes[i].bounding_sphere.radius + float(q.meshes[i].meshlet_count);
     acc += q.materials[i].emissive.z + q.materials[i].base_color.w + q.materials[i].alpha_cutoff + float(q.materials[i].sampler_index) + q.materials[i].normal_scale;
     acc += float(q.meshlets[i].micro_indices_offset) + q.spheres[i].center.y + q.aabbs[i].min.x;
     acc += float(q.meshInstances[i].flags + uint(q.meshInstances[i].radius_scale) + q.meshletInstances[i].mesh_instance_index + q.meshInstancesHeads[i].count);
     acc += float(q.workHeads[i].dispatchZ + q.meshletHeads[i].list_count[1] + q.commands[i].z + q.readback[i].reserved[2] + q.readback[i].triangles_culled_occlusion);
-    acc += float(q.scenePtrs[i].meshes != nullptr) + float(q.scenePtrs[i].entity_prev_transforms != nullptr) + float(q.scenePtrs[i].instance_flags != nullptr) + float(q.scenePtrs[i].joint_matrices != nullptr) + float(q.scenePtrs[i].entity_skins != nullptr) + float(q.meshes[i].joints != nullptr) + float(q.meshes[i].weights != nullptr) + float(q.scenePtrs[i].entity_bounds != nullptr) + float(q.scenePtrs[i].entity_skin_verts != nullptr) + float(q.scenePtrs[i].morph_weights != nullptr) + float(q.scenePtrs[i].morph_stride + q.scenePtrs[i].joint_stride) + float(q.meshes[i].morph_positions != nullptr) + float(q.meshes[i].morph_normals != nullptr) + float(q.meshes[i].morph_count) + q.exposureStates[i].exposure + q.exposureStates[i].avg_luminance + float(q.globals[i].exposure_state != nullptr) + float(q.globals[i].shading_flags) + q.globals[i].shadow_bias + float(q.globals[i].enable_shadows + q.globals[i].shadow_rays) + float(q.globals[i].pgi != nullptr) + q.globals[i].view_proj_unjittered[1][2] + q.globals[i].prev_view_proj_unjittered[3][1] + q.globals[i].taa_jitter.y + q.globals[i].taa_jitter_prev.x + float(q.globals[i].taa_enabled + q.globals[i].taa_debug + q.globals[i].taa_pad) + q.globals[i].taa_sharpen + q.globals[i].sun_tan_radius + float(q.globals[i].shadow_filter_iterations + q.globals[i].shadow_flags + q.globals[i].shadow_pad);
+    acc += float(q.scenePtrs[i].meshes != nullptr) + float(q.scenePtrs[i].entity_prev_transforms != nullptr) + float(q.scenePtrs[i].instance_flags != nullptr) + float(q.scenePtrs[i].joint_matrices != nullptr) + float(q.scenePtrs[i].entity_skins != nullptr) + float(q.meshes[i].joints != nullptr) + float(q.meshes[i].weights != nullptr) + float(q.scenePtrs[i].entity_bounds != nullptr) + float(q.scenePtrs[i].entity_skin_verts != nullptr) + float(q.scenePtrs[i].morph_weights != nullptr) + float(q.scenePtrs[i].morph_stride + q.scenePtrs[i].joint_stride) + float(q.meshes[i].morph_positions != nullptr) + float(q.meshes[i].morph_normals != nullptr) + float(q.meshes[i].morph_count) + q.exposureStates[i].exposure + q.exposureStates[i].avg_luminance + float(bmLoadGlobalsElem(q.globals, i).exposure_state != nullptr) + float(bmLoadGlobalsElem(q.globals, i).shading_flags) + bmLoadGlobalsElem(q.globals, i).shadow_bias + float(bmLoadGlobalsElem(q.globals, i).enable_shadows + bmLoadGlobalsElem(q.globals, i).shadow_rays) + float(bmLoadGlobalsElem(q.globals, i).pgi != nullptr) + bmLoadGlobalsElem(q.globals, i).view_proj_unjittered[1][2] + bmLoadGlobalsElem(q.globals, i).prev_view_proj_unjittered[3][1] + bmLoadGlobalsElem(q.globals, i).taa_jitter.y + bmLoadGlobalsElem(q.globals, i).taa_jitter_prev.x + float(bmLoadGlobalsElem(q.globals, i).taa_enabled + bmLoadGlobalsElem(q.globals, i).taa_debug + bmLoadGlobalsElem(q.globals, i).taa_pad) + bmLoadGlobalsElem(q.globals, i).taa_sharpen + bmLoadGlobalsElem(q.globals, i).sun_tan_radius + float(bmLoadGlobalsElem(q.globals, i).shadow_filter_iterations + bmLoadGlobalsElem(q.globals, i).shadow_flags + bmLoadGlobalsElem(q.globals, i).shadow_pad);
     acc += float(q.pgis[i].grid_dim.z + q.pgis[i].cascade_count + q.pgis[i].trace_res + q.pgis[i].rays + q.pgis[i].update_period + q.pgis[i].warm_updates + q.pgis[i].tiles_x + q.pgis[i].tiles_y + q.pgis[i].probes_per_cascade + q.pgis[i].irr_slot + q.pgis[i].vis_slot + q.pgis[i].sampler_slot + q.pgis[i].irr_storage + q.pgis[i].vis_storage + q.pgis[i].flags + q.pgis[i].gi_half_slot + q.pgis[i].gi_half_storage);
     acc += q.pgis[i].hysteresis + q.pgis[i].vis_hysteresis + q.pgis[i].normal_bias + q.pgis[i].view_bias + q.pgis[i].max_radiance + q.pgis[i].ambient_fill + q.pgis[i].reserved + q.pgis[i].reloc_max + q.pgis[i].reloc_min_front + q.pgis[i].off_above + q.pgis[i].on_below + q.pgis[i].cascades[3].max_dist + q.pgis[i].cascades[5].inv_spacing + q.pgis[i].cascades[2].spacing + float(q.pgis[i].cascades[1].base.y + q.pgis[i].cascades[4].base.z);
     acc += float(q.pgis[i].probes != nullptr) + float(q.pgis[i].trace != nullptr) + float(q.pgiProbes[i].lattice.y + q.pgiProbes[i].info) + q.pgiProbes[i].offset.z + q.pgiProbes[i].bad;
-    acc += float(q.globals[i].lights != nullptr) + float(q.globals[i].lights_mask != nullptr) + q.globals[i].light_count + q.globals[i].lights_pad[0];
-    acc += float(q.globals[i].lights[i].intensity) + q.lights[i].outer_cos + q.lights[i].flags + float(q.lights[i].flags) + q.lights[i].radius + q.lights[i].direction.x + q.lights[i].inner_cos + q.lights[i].color.y;
+    acc += float(bmLoadGlobalsElem(q.globals, i).lights != nullptr) + float(bmLoadGlobalsElem(q.globals, i).lights_mask != nullptr) + bmLoadGlobalsElem(q.globals, i).light_count + bmLoadGlobalsElem(q.globals, i).lights_pad[0];
+    acc += float(bmLoadGlobalsElem(q.globals, i).lights[i].intensity) + q.lights[i].outer_cos + q.lights[i].flags + float(q.lights[i].flags) + q.lights[i].radius + q.lights[i].direction.x + q.lights[i].inner_cos + q.lights[i].color.y;
     acc += q.lightRegions[i].lights[0].position.x + float(q.lightRegions[i].mask[0]) + q.lightRegions[i].lights[63].direction.z;
     acc += float(q.rtInstances[i].mesh_index + q.rtInstances[i].entity_index + q.rtInstances[i].material_index + q.rtInstances[i].reserved);
     acc += float(q.csm[i].cascade_count + q.csm[i].sampler_slot + q.csm[i].flags + q.csm[i].size + q.csm[i].depth_slots[2]) + q.csm[i].splits.z + q.csm[i].cascades[3].texel_world + q.csm[i].cascades[1].split_far + q.csm[i].cascades[2].view_proj[1][2] + q.csm[i].cascades[0].planes[4].w;
@@ -108,8 +108,8 @@ void csMain(uint3 tid : SV_DispatchThreadID)
     *q.workHeads[i].args = uint2(1, 2);
     *q.meshInstancesHeads[i].instances = (MeshInstance)0;
     *q.meshletHeads[i].instances = (MeshletInstance)0;
-    if (!bmIsNull(q.globals[i].readback)) {
-        bmReadbacks[q.globals[i].readback.slot][q.globals[i].readback.elem] = (Readback)0;
+    if (!bmIsNull(bmLoadGlobalsElem(q.globals, i).readback)) {
+        bmReadbacks[bmLoadGlobalsElem(q.globals, i).readback.slot][bmLoadGlobalsElem(q.globals, i).readback.elem] = (Readback)0;
     }
 
     // buffer path

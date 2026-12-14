@@ -40,7 +40,7 @@ constexpr auto packTriangleId(uint meshletInstanceIndex, uint triangle) -> uint 
 #endif
 
 struct VisbufferPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(MeshletInstancesHead) head;
     uint list;
     uint pass;
@@ -49,7 +49,7 @@ struct VisbufferPush {
 };
 
 struct DebugViewPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(MeshletInstancesHead) head;
     uint visbuffer_slot;
     uint depth_slot;

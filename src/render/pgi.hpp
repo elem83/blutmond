@@ -87,9 +87,9 @@ class Pgi final : public ScreenResources {
 
     auto prepare(uint32_t ringSlot, const glm::vec3& camera) -> gfx::DeviceAddress;
 
-    void record(rg::RenderGraph& graph, const PgiRgInputs& in, gfx::DeviceAddress globals);
+    void record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<GlobalData> globals);
 
-    void recordDebugProbes(rg::RenderGraph& graph, gfx::DeviceAddress globals, rg::TextureHandle ldr, uint32_t ldrSlot,
+    void recordDebugProbes(rg::RenderGraph& graph, DeviceRef<GlobalData> globals, rg::TextureHandle ldr, uint32_t ldrSlot,
                            rg::TextureHandle depth, rg::TextureHandle irradianceHandle,
                            rg::BufferHandle probes, uint32_t cascade);
 

@@ -2,7 +2,7 @@
 #include "visbuffer.inl"
 
 struct TransmittancePush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(MeshletInstancesHead) head;
     uint visbuffer_slot;
     uint depth_slot;

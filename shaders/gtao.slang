@@ -14,6 +14,7 @@
 // frame: reverse-Z infinite, Vulkan Y down. XeGTAO's view space has z FORWARD (the renderer's looks down -z): only z is flipped, the algorithm
 // is otherwise unchanged (every dot / cross product is consistent under that reflection).
 #include "common/bindless.slang"
+#include "common/buffer_heap.slang"
 #include "common/gbuffer_math.slang"
 #include "common/shadow_geometry.slang"
 #include "common/gtao.slang"
@@ -40,12 +41,12 @@ uint2 gtaoMipSize(uint mip)
 
 groupshared float sScratch[8][8];
 
-float gtaoViewDepthAt(GlobalData* g, int2 p)
+float gtaoViewDepthAt(GlobalData g, int2 p)
 {
     p = min(p, int2(pc.size) - 1);
-    const uint2 fp = min(uint2(p) * pc.scale, g->render_size - 1u);
+    const uint2 fp = min(uint2(p) * pc.scale, g.render_size - 1u);
     const float d = depthTex[pc.depth_slot].Load(int3(int2(fp), 0));
-    return d > 0.0 ? min(g->camera.near_plane / d, GTAO_SKY_DEPTH) : GTAO_SKY_DEPTH;
+    return d > 0.0 ? min(g.camera.near_plane / d, GTAO_SKY_DEPTH) : GTAO_SKY_DEPTH;
 }
 
 void gtaoStoreMip(uint mip, uint2 texel, float value)
@@ -59,7 +60,7 @@ void gtaoStoreMip(uint mip, uint2 texel, float value)
 [numthreads(8, 8, 1)]
 void gtaoPrefilter(uint3 dtid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 baseCoord = dtid.xy;
     const int2 p0 = int2(baseCoord * 2u);
     const float d0 = gtaoViewDepthAt(g, p0);
@@ -115,14 +116,14 @@ float3 gtaoXeViewPosition(float2 screenPos, float z, float2 ndcMul, float2 ndcAd
 [numthreads(8, 8, 1)]
 void gtaoMain(uint3 dtid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 pixCoord = dtid.xy;
     if (any(pixCoord >= pc.size)) {
         return;
     }
     const int2 ip = int2(pixCoord);
     const int mipMax = int(pc.mip_count) - 1;
-    const float2 renderSize = float2(g->render_size);
+    const float2 renderSize = float2(g.render_size);
     const float2 pixelSize = float(pc.scale) / renderSize;  // one working texel in normalised screen units
     const float4 tanT = viewRayTanTransform(g);
     const float2 ndcMul = 2.0 * tanT.zw;
@@ -139,8 +140,8 @@ void gtaoMain(uint3 dtid : SV_DispatchThreadID)
     }
 
     // The geometric normal, in XeGTAO's view space (z forward).
-    const uint2 fp = min(pixCoord * pc.scale, g->render_size - 1u);
-    const float3 Nview = mul((float3x3)g->camera.view, unpackOct(normalTex[pc.normal_slot].Load(int3(int2(fp), 0))));
+    const uint2 fp = min(pixCoord * pc.scale, g.render_size - 1u);
+    const float3 Nview = mul((float3x3)g.camera.view, unpackOct(normalTex[pc.normal_slot].Load(int3(int2(fp), 0))));
     const float3 viewspaceNormal = normalize(float3(Nview.x, Nview.y, -Nview.z));
 
     // Move the centre slightly towards the camera to avoid imprecision artifacts of the depth buffer (XeGTAO: 0.99999 for FP32 depths).
@@ -155,7 +156,7 @@ void gtaoMain(uint3 dtid : SV_DispatchThreadID)
     const float falloffAdd = falloffFrom / falloffRange + 1.0;
 
     float visibility = 0.0;
-    const float2 localNoise = gtaoR2Noise(pixCoord, g->frame_index);
+    const float2 localNoise = gtaoR2Noise(pixCoord, g.frame_index);
     const float noiseSlice = localNoise.x;
     const float noiseSample = localNoise.y;
     const float pixelTooCloseThreshold = 1.3;  // an offset under about a pixel is pushed out to the minimum distance
@@ -320,14 +321,14 @@ void gtaoDenoise(uint3 dtid : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void gtaoTemporal(uint3 dtid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = dtid.xy;
     if (any(px >= pc.size)) {
         return;
     }
     const int2 ip = int2(px);
     const int2 hiPx = int2(pc.size) - 1;
-    const uint2 fp = min(px * pc.scale, g->render_size - 1u);
+    const uint2 fp = min(px * pc.scale, g.render_size - 1u);
     const float d = depthTex[pc.depth_slot].Load(int3(int2(fp), 0));
     if (!(d > 0.0)) {
         rg16fImg[pc.out_slot][px] = float2(1.0, 0.0);
@@ -347,10 +348,10 @@ void gtaoTemporal(uint3 dtid : SV_DispatchThreadID)
         }
     }
 
-    const float viewZ = g->camera.near_plane / d;
+    const float viewZ = g.camera.near_plane / d;
     const float4 tanT = viewRayTanTransform(g);
     const float3 viewPos = viewPositionFromDepth(tanT, pixelCenterToNdc(g, float2(fp) + 0.5), viewZ);
-    const float3 worldPos = g->camera.position + mul(viewPos, (float3x3)g->camera.view);
+    const float3 worldPos = g.camera.position + mul(viewPos, (float3x3)g.camera.view);
 
     float ao = cur;
     if ((pc.flags & GTAO_PUSH_HISTORY_VALID) != 0u) {
@@ -358,7 +359,7 @@ void gtaoTemporal(uint3 dtid : SV_DispatchThreadID)
         if (all(abs(velocity) < TAA_INVALID_VELOCITY * 0.5)) {
             const float2 prevPos = float2(px) + 0.5 - velocity / float(pc.scale);
             if (all(prevPos >= 0.0) && all(prevPos < float2(pc.size))) {
-                const float expectedPrevZ = -mul(g->camera_prev.view, float4(worldPos, 1.0)).z;
+                const float expectedPrevZ = -mul(g.camera_prev.view, float4(worldPos, 1.0)).z;
                 const float2 pos = prevPos - 0.5;
                 const int2 base = int2(floor(pos));
                 const float2 f = pos - float2(base);

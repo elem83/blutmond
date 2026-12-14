@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/bindless.slang"
 #include "common/raytracing.slang"
 #include "common/shadow_math.slang"
@@ -20,22 +21,22 @@
 static const float TRANSMITTANCE_FILTER_DEPTH_TOLERANCE = 0.02;
 static const float TRANSMITTANCE_FILTER_MIN_DEPTH = 1.0e-4;
 
-uint2 transmittanceImageSize(GlobalData* g)
+uint2 transmittanceImageSize(GlobalData g)
 {
-    return (g->render_size + (pc.scale - 1u)) / pc.scale;
+    return (g.render_size + (pc.scale - 1u)) / pc.scale;
 }
 
-uint2 fullPixelOfTransmittance(GlobalData* g, uint2 texel)
+uint2 fullPixelOfTransmittance(GlobalData g, uint2 texel)
 {
-    return min(texel * pc.scale, g->render_size - 1u);
+    return min(texel * pc.scale, g.render_size - 1u);
 }
 
-float transmittanceViewDepth(GlobalData* g, float depth)
+float transmittanceViewDepth(GlobalData g, float depth)
 {
-    return depth > 0.0 ? g->camera.near_plane / depth : 0.0;
+    return depth > 0.0 ? g.camera.near_plane / depth : 0.0;
 }
 
-float3 filterTransmittance(GlobalData* g, uint2 texel, uint2 size, float centreDepth)
+float3 filterTransmittance(GlobalData g, uint2 texel, uint2 size, float centreDepth)
 {
     const float centreZ = transmittanceViewDepth(g, centreDepth);
     float3 sum = float3(0.0);
@@ -63,7 +64,7 @@ float3 filterTransmittance(GlobalData* g, uint2 texel, uint2 size, float centreD
 [numthreads(8, 8, 1)]
 void transmittanceTrace(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 size = transmittanceImageSize(g);
     const uint2 texel = tid.xy;
     if (any(texel >= size)) {
@@ -74,12 +75,12 @@ void transmittanceTrace(uint3 tid : SV_DispatchThreadID)
     const uint id = visTex[pc.visbuffer_slot].Load(int3(int2(px), 0));
     if (id != INVALID_TRIANGLE_ID) {
         const TriangleGeometry geo = visgeo_triangle_data(id, g, pc.head, float2(px) + 0.5, false);
-        const float3 L = g->sun_direction;
+        const float3 L = g.sun_direction;
         const uint rays = max(pc.rays, 1u);
         const float rotation = shadowSpatialRotation(px);
         float3 sum = float3(0.0);
         for (uint k = 0u; k < rays; ++k) {
-            const float3 dir = sunDiskDirection(L, g->sun_tan_radius, vogelDiskSample(k, rays, rotation));
+            const float3 dir = sunDiskDirection(L, g.sun_tan_radius, vogelDiskSample(k, rays, rotation));
             if (dot(dir, geo.geometricNormal) <= 0.0) {
                 sum += float3(1.0, 1.0, 1.0);
                 continue;
@@ -96,7 +97,7 @@ void transmittanceTrace(uint3 tid : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void transmittanceFilter(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 size = transmittanceImageSize(g);
     const uint2 texel = tid.xy;
     if (any(texel >= size)) {

@@ -74,10 +74,8 @@ def main() -> int:
         for ident, n in pointer_strides + buffer_strides:
             if name in cpp_sizes and n != cpp_sizes[name]:
                 errors.append(f"{name}: sizeof slang {n} != C++ {cpp_sizes[name]} ({ident})")
-        if not pointer_strides:
-            errors.append(f"{name}: no pointer ArrayStride found (size through a pointer not verified)")
-        if not buffer_strides:
-            errors.append(f"{name}: no buffer ArrayStride found (size through a StructuredBuffer not verified)")
+        if not pointer_strides and not buffer_strides:
+            errors.append(f"{name}: no ArrayStride found (sizeof not verified)")
 
     if errors:
         print("layout_check: C++/Slang layout mismatch (is -fvk-use-scalar-layout set?)", file=sys.stderr)

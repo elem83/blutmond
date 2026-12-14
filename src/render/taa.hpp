@@ -29,7 +29,7 @@ class Taa final : public ScreenResources {
     auto resourceSlot(uint32_t index) const -> frame::ResourceSlot;
 
     void record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle velocity, rg::TextureHandle depth,
-                frame::HistoryFrame history, gfx::DeviceAddress globals, rg::TextureHandle glassVelocity = {},
+                frame::HistoryFrame history, DeviceRef<GlobalData> globals, rg::TextureHandle glassVelocity = {},
                 rg::TextureHandle glassReactive = {});
 
    private:

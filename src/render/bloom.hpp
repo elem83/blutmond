@@ -38,7 +38,7 @@ class Bloom final : public ScreenResources {
     // Description of the chain as a frame-graph transient: half the render extent, mipCount() mips.
     auto chainDesc() const -> rg::TextureDesc;
 
-    void record(rg::RenderGraph& graph, rg::TextureHandle chainHandle, rg::TextureHandle hdr, gfx::DeviceAddress globals,
+    void record(rg::RenderGraph& graph, rg::TextureHandle chainHandle, rg::TextureHandle hdr, DeviceRef<GlobalData> globals,
                 std::optional<rg::BufferHandle> exposureState = std::nullopt, bool karis = true);
 
    private:

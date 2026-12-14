@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/visbuffer_decode.slang"
 #include "common/color.slang"
 #include "common/hiz.slang"
@@ -37,25 +38,25 @@ float3 hashColor(uint value)
 [shader("fragment")]
 float4 fsMain(float4 fragCoord : SV_Position) : SV_Target0
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const int2 px = int2(fragCoord.xy);
     const uint id = utex[pc.visbuffer_slot].Load(int3(px, 0));
 
     if (pc.view == DEBUG_VIEW_HIZ_MIP) {
-        if (g->hiz.mip_count == 0u) {
+        if (g.hiz.mip_count == 0u) {
             return float4(0.35, 0.0, 0.0, 1.0);
         }
-        const uint mip = min(pc.hiz_mip, g->hiz.mip_count - 1u);
-        const uint2 dim = max(uint2(1, 1), g->hiz.size >> mip);
-        const float2 uv = fragCoord.xy / float2(g->render_size);
+        const uint mip = min(pc.hiz_mip, g.hiz.mip_count - 1u);
+        const uint2 dim = max(uint2(1, 1), g.hiz.size >> mip);
+        const float2 uv = fragCoord.xy / float2(g.render_size);
         const uint2 texel = min(uint2(uv * float2(dim)), dim - 1u);
-        const float d = floatTex[g->hiz.slot].Load(int3(int(texel.x), int(texel.y), int(mip)));
+        const float d = floatTex[g.hiz.slot].Load(int3(int(texel.x), int(texel.y), int(mip)));
         if (d <= 0.0) {
             return float4(0.0, 0.0, 0.0, 1.0);
         }
-        const float viewDistance = g->camera.near_plane / d;
+        const float viewDistance = g.camera.near_plane / d;
         const float shade = 1.0 / (1.0 + viewDistance * 0.1);
-        const float2 cellPx = float2(g->render_size) / float2(dim);
+        const float2 cellPx = float2(g.render_size) / float2(dim);
         const float2 inCell = frac(uv * float2(dim)) * cellPx;
         const float edge = (inCell.x < 1.0 || inCell.y < 1.0) && cellPx.x >= 4.0 ? 0.75 : 1.0;
         return float4(float3(shade * edge), 1.0);
@@ -73,7 +74,7 @@ float4 fsMain(float4 fragCoord : SV_Position) : SV_Target0
         if (d <= 0.0) {
             return float4(0.0, 0.0, 0.0, 1.0);
         }
-        const float viewDistance = g->camera.near_plane / d;  // reverse-Z infinite: depth = near / -z
+        const float viewDistance = g.camera.near_plane / d;  // reverse-Z infinite: depth = near / -z
         return float4(float3(1.0 / (1.0 + viewDistance * 0.1)), 1.0);
     }
     if (id == INVALID_TRIANGLE_ID) {
@@ -99,7 +100,7 @@ float4 fsMain(float4 fragCoord : SV_Position) : SV_Target0
     }
 
     const VisTriangle tri = loadVisTriangle(g, pc.head, id);
-    const float2 ndc = (fragCoord.xy / float2(g->render_size)) * 2.0 - 1.0;
+    const float2 ndc = (fragCoord.xy / float2(g.render_size)) * 2.0 - 1.0;
     const float3 b = clipBarycentrics(tri.clip[0], tri.clip[1], tri.clip[2], ndc);
     const float3 n = normalize(tri.normal[0] * b.x + tri.normal[1] * b.y + tri.normal[2] * b.z);
     return float4(n * 0.5 + 0.5, 1.0);  // DEBUG_VIEW_WORLD_NORMAL (the only view left)

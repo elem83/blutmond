@@ -8,7 +8,7 @@ constexpr uint SHADOW_PUSH_HISTORY_VALID = 1U;
 #endif
 
 struct ShadowPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     uint depth_slot;
     uint normal_slot;
     uint velocity_slot;

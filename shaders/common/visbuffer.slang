@@ -21,26 +21,26 @@ float transformHandedness(Transform3x4 xf)
     return d < 0.0 ? -1.0 : 1.0;
 }
 
-uint skinPaletteBase(GlobalData* g, GPUMesh mesh, uint entity)
+uint skinPaletteBase(GlobalData g, GPUMesh mesh, uint entity)
 {
-    if (mesh.joints == nullptr || mesh.weights == nullptr || g->scene.joint_matrices == nullptr ||
-        g->scene.entity_skins == nullptr)
+    if (mesh.joints == nullptr || mesh.weights == nullptr || g.scene.joint_matrices == nullptr ||
+        g.scene.entity_skins == nullptr)
     {
         return INVALID_SKIN;
     }
-    return g->scene.entity_skins[entity];
+    return g.scene.entity_skins[entity];
 }
 
-float3 morphedPositionAt(GlobalData* g, GPUMesh mesh, uint entity, uint vi, uint weightOffset)
+float3 morphedPositionAt(GlobalData g, GPUMesh mesh, uint entity, uint vi, uint weightOffset)
 {
     if (mesh.joints != nullptr) { vi = min(vi, mesh.vertex_count - 1u); }
     float3 p = mesh.positions[vi];
-    if (mesh.morph_positions != nullptr && g->scene.morph_weights != nullptr && g->scene.morph_stride != 0u)
+    if (mesh.morph_positions != nullptr && g.scene.morph_weights != nullptr && g.scene.morph_stride != 0u)
     {
-        const uint targets = min(mesh.morph_count, g->scene.morph_stride);
+        const uint targets = min(mesh.morph_count, g.scene.morph_stride);
         for (uint t = 0; t < targets; ++t)
         {
-            const float w = g->scene.morph_weights[entity * g->scene.morph_stride * 2u + weightOffset + t];
+            const float w = g.scene.morph_weights[entity * g.scene.morph_stride * 2u + weightOffset + t];
             if (w != 0.0)
             {
                 p += w * mesh.morph_positions[t * mesh.vertex_count + vi];
@@ -50,16 +50,16 @@ float3 morphedPositionAt(GlobalData* g, GPUMesh mesh, uint entity, uint vi, uint
     return p;
 }
 
-float3 morphedNormalAt(GlobalData* g, GPUMesh mesh, uint entity, uint vi, uint weightOffset)
+float3 morphedNormalAt(GlobalData g, GPUMesh mesh, uint entity, uint vi, uint weightOffset)
 {
     if (mesh.joints != nullptr) { vi = min(vi, mesh.vertex_count - 1u); }
     float3 n = mesh.normals[vi];
-    if (mesh.morph_normals != nullptr && g->scene.morph_weights != nullptr && g->scene.morph_stride != 0u)
+    if (mesh.morph_normals != nullptr && g.scene.morph_weights != nullptr && g.scene.morph_stride != 0u)
     {
-        const uint targets = min(mesh.morph_count, g->scene.morph_stride);
+        const uint targets = min(mesh.morph_count, g.scene.morph_stride);
         for (uint t = 0; t < targets; ++t)
         {
-            const float w = g->scene.morph_weights[entity * g->scene.morph_stride * 2u + weightOffset + t];
+            const float w = g.scene.morph_weights[entity * g.scene.morph_stride * 2u + weightOffset + t];
             if (w != 0.0)
             {
                 n += w * mesh.morph_normals[t * mesh.vertex_count + vi];
@@ -71,22 +71,22 @@ float3 morphedNormalAt(GlobalData* g, GPUMesh mesh, uint entity, uint vi, uint w
     return n;
 }
 
-float3 morphedPosition(GlobalData* g, GPUMesh mesh, uint entity, uint vi)
+float3 morphedPosition(GlobalData g, GPUMesh mesh, uint entity, uint vi)
 {
     return morphedPositionAt(g, mesh, entity, vi, 0u);
 }
 
-float3 morphedPositionPrev(GlobalData* g, GPUMesh mesh, uint entity, uint vi)
+float3 morphedPositionPrev(GlobalData g, GPUMesh mesh, uint entity, uint vi)
 {
-    return morphedPositionAt(g, mesh, entity, vi, g->scene.morph_stride);
+    return morphedPositionAt(g, mesh, entity, vi, g.scene.morph_stride);
 }
 
-float3 morphedNormal(GlobalData* g, GPUMesh mesh, uint entity, uint vi)
+float3 morphedNormal(GlobalData g, GPUMesh mesh, uint entity, uint vi)
 {
     return morphedNormalAt(g, mesh, entity, vi, 0u);
 }
 
-float3 skinPoint(GlobalData* g, GPUMesh mesh, uint entity, uint paletteBase, uint vi, float3 localPos)
+float3 skinPoint(GlobalData g, GPUMesh mesh, uint entity, uint paletteBase, uint vi, float3 localPos)
 {
     float3 result = float3(0.0, 0.0, 0.0);
     [unroll]
@@ -98,19 +98,19 @@ float3 skinPoint(GlobalData* g, GPUMesh mesh, uint entity, uint paletteBase, uin
         const float w = weights[k & 3u];
         if (w > 0.0)
         {
-            result += w * transformPoint(g->scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g->scene.joint_stride - 1u)], localPos);
+            result += w * transformPoint(g.scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g.scene.joint_stride - 1u)], localPos);
         }
     }
     return result;
 }
 
-float3* dynSkinVerts(GlobalData* g, uint entity)
+float3* dynSkinVerts(GlobalData g, uint entity)
 {
-    if (g->scene.entity_skin_verts == nullptr)
+    if (g.scene.entity_skin_verts == nullptr)
     {
         return nullptr;
     }
-    return g->scene.entity_skin_verts[entity];
+    return g.scene.entity_skin_verts[entity];
 }
 
 float3 transformNormal(Transform3x4 xf, float3 n)
@@ -122,7 +122,7 @@ float3 transformNormal(Transform3x4 xf, float3 n)
     return r * transformHandedness(xf);
 }
 
-float3 skinNormal(GlobalData* g, GPUMesh mesh, uint paletteBase, uint vi, float3 localNormal)
+float3 skinNormal(GlobalData g, GPUMesh mesh, uint paletteBase, uint vi, float3 localNormal)
 {
     float3 result = float3(0.0, 0.0, 0.0);
     [unroll]
@@ -134,7 +134,7 @@ float3 skinNormal(GlobalData* g, GPUMesh mesh, uint paletteBase, uint vi, float3
         const float w = weights[k & 3u];
         if (w > 0.0)
         {
-            result += w * transformNormal(g->scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g->scene.joint_stride - 1u)], localNormal);
+            result += w * transformNormal(g.scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g.scene.joint_stride - 1u)], localNormal);
         }
     }
     const float len = length(result);
@@ -167,20 +167,20 @@ struct VisTriangle {
     bool teleport;
 };
 
-VisTriangle loadVisTriangle(GlobalData* g, MeshletInstancesHead* head, uint triangleId, bool needUvs = true)
+VisTriangle loadVisTriangle(GlobalData g, MeshletInstancesHead* head, uint triangleId, bool needUvs = true)
 {
     VisTriangle r;
     const uint instanceIndex = triangleId >> TRIANGLE_ID_BITS;
     const uint tri = triangleId & TRIANGLE_ID_MASK;
     const MeshletInstance mi = head->instances[instanceIndex];
-    const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
+    const GPUMesh mesh = g.scene.meshes[mi.mesh_index];
     const Meshlet ml = mesh.meshlets[mi.meshlet_index];
-    const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
-    const uint instanceFlags = g->scene.instance_flags != nullptr ? g->scene.instance_flags[mi.entity_index] : 0u;
+    const Transform3x4 xf = g.scene.entity_transforms[mi.entity_index];
+    const uint instanceFlags = g.scene.instance_flags != nullptr ? g.scene.instance_flags[mi.entity_index] : 0u;
     const bool moved = (instanceFlags & MESH_INSTANCE_FLAG_MOVED) != 0u;
     const bool teleport = (instanceFlags & MESH_INSTANCE_FLAG_TELEPORT) != 0u;
-    const Transform3x4 prevXf = (moved || teleport) && g->scene.entity_prev_transforms != nullptr
-                                    ? g->scene.entity_prev_transforms[mi.entity_index]
+    const Transform3x4 prevXf = (moved || teleport) && g.scene.entity_prev_transforms != nullptr
+                                    ? g.scene.entity_prev_transforms[mi.entity_index]
                                     : xf;
     const uint3 local = loadTriangleIndices(mesh, ml, tri);
     r.material = mi.material_index;
@@ -196,8 +196,8 @@ VisTriangle loadVisTriangle(GlobalData* g, MeshletInstancesHead* head, uint tria
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
         if (skinBase != INVALID_SKIN) {
             r.worldPos[k] = skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos);
-            const uint prevBase = g->scene.joint_stride != 0u ? skinBase + g->scene.joint_stride : skinBase;
-            r.prevWorldPos[k] = g->scene.joint_stride != 0u
+            const uint prevBase = g.scene.joint_stride != 0u ? skinBase + g.scene.joint_stride : skinBase;
+            r.prevWorldPos[k] = g.scene.joint_stride != 0u
                                     ? skinPoint(g, mesh, mi.entity_index, prevBase, vi,
                                                 morphedPositionPrev(g, mesh, mi.entity_index, vi))
                                     : r.worldPos[k];
@@ -211,7 +211,7 @@ VisTriangle loadVisTriangle(GlobalData* g, MeshletInstancesHead* head, uint tria
             r.normal[k] = hasNormals ? normalize(transformNormal(xf, morphedNormal(g, mesh, mi.entity_index, vi)))
                                      : float3(0.0, 1.0, 0.0);
         }
-        r.clip[k] = mul(g->camera.view_proj, float4(r.worldPos[k], 1.0));
+        r.clip[k] = mul(g.camera.view_proj, float4(r.worldPos[k], 1.0));
         r.uv[k] = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
     }
     r.geoNormal = normalize(cross(r.worldPos[1] - r.worldPos[0], r.worldPos[2] - r.worldPos[0])) * transformHandedness(xf);

@@ -78,7 +78,7 @@ class Shading final : public ScreenResources {
     // Description of the HDR image as a frame-graph transient (full render extent).
     auto hdrDesc() const -> rg::TextureDesc;
 
-    void record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, gfx::DeviceAddress globals,
+    void record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, DeviceRef<GlobalData> globals,
                 const ShadingRgInputs& in, gfx::Extent2D hdrExtent);
 
    private:

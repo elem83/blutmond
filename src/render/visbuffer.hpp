@@ -54,11 +54,11 @@ class Visbuffer final : public ScreenResources {
     }
 
     // rg path: adds the draw of cull `pass` (1 or 2) to the tail graph.
-    void record(rg::RenderGraph& graph, const VisRgResources& res, const CullPasses& cull, gfx::DeviceAddress globals,
+    void record(rg::RenderGraph& graph, const VisRgResources& res, const CullPasses& cull, DeviceRef<GlobalData> globals,
                 int pass, std::optional<rg::TextureHandle> hiz, uint32_t hizMips);
 
     void recordFrame(rg::RenderGraph& graph, CullPasses& cull, Hiz& hiz, const VisRgResources& res,
-                     const CullRgInputs& inputs, gfx::DeviceAddress globals, bool clearPreviousDepth,
+                     const CullRgInputs& inputs, DeviceRef<GlobalData> globals, bool clearPreviousDepth,
                      bool finalHiz = false);
 
    private:

@@ -45,7 +45,7 @@ auto Bloom::chainDesc() const -> rg::TextureDesc {
 }
 
 void Bloom::record(rg::RenderGraph& graph, rg::TextureHandle chainHandle, rg::TextureHandle hdr,
-                   gfx::DeviceAddress globals, std::optional<rg::BufferHandle> exposureState, bool karis) {
+                   DeviceRef<GlobalData> globals, std::optional<rg::BufferHandle> exposureState, bool karis) {
     constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
     const uint32_t levels = mipCount();
     const auto mipRange = [](uint32_t mip) {

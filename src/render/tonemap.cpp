@@ -67,7 +67,7 @@ void Tonemap::resize(gfx::Extent2D /*extent*/) {
     createSlot();
 }
 
-void Tonemap::record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, gfx::DeviceAddress globals,
+void Tonemap::record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, DeviceRef<GlobalData> globals,
                      std::optional<rg::BufferHandle> exposureState, const TonemapRgAux& aux) {
     const bool bloomOn = aux.bloom && aux.bloomStrength > 0.0F;
     const gfx::Extent2D size = ldr_ != nullptr ? ldr_->extent() : declareExtent_;

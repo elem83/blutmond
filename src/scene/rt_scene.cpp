@@ -462,7 +462,7 @@ void RtScene::recordSkinCompute(rg::RenderGraph& graph) {
     graph.addPass("skin_compute",
                   [bindless, pipeline, jobsAddr, jobCount, groupsY](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                       struct SkinPushHost {
-                          uint64_t globals = 0;
+                          DeviceRef<GlobalData> globals{};
                           uint64_t jobs = 0;
                       };
                       SkinPushHost push{.jobs = jobsAddr};

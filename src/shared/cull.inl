@@ -109,7 +109,7 @@ struct VisbufferDrawCommand {
 
 // Push constants (scalar layout, <= 128 bytes).
 struct CullMeshesPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(MeshInstancesHead) mesh_instances;
     BM_PTR(WorkExpansionHead) work;
     BM_PTR(MeshletInstancesHead) meshlet_head;
@@ -120,7 +120,7 @@ struct CullMeshesPush {
 };
 
 struct CullMeshletsPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(MeshInstancesHead) mesh_instances;
     BM_PTR(WorkExpansionHead) work;
     BM_PTR(MeshletInstancesHead) meshlet_head;

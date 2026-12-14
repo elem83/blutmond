@@ -79,7 +79,7 @@ auto Taa::resourceSlot(const uint32_t index) const -> frame::ResourceSlot {
 }
 
 void Taa::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle velocity, rg::TextureHandle depth,
-                 const frame::HistoryFrame history, gfx::DeviceAddress globals,
+                 const frame::HistoryFrame history, DeviceRef<GlobalData> globals,
                  rg::TextureHandle glassVelocity, rg::TextureHandle glassReactive) {
     const gfx::Extent2D extent = graph.referenceExtent();
     const uint32_t groupsX = (extent.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;

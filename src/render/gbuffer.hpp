@@ -66,7 +66,7 @@ class Gbuffer final : public ScreenResources {
     }
 
     // rg path: adds the geometry and surface passes to the tail graph.
-    void record(rg::RenderGraph& graph, const GbufferRgInputs& in, gfx::DeviceAddress globals,
+    void record(rg::RenderGraph& graph, const GbufferRgInputs& in, DeviceRef<GlobalData> globals,
                 gfx::DeviceAddress meshletInstancesHead);
 
    private:

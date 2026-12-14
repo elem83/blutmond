@@ -43,7 +43,7 @@ struct CullRgBuffers {
 
 // The rg inputs of the culling passes.
 struct CullRgInputs {
-    gfx::DeviceAddress globals = 0;        // GlobalData (render/globals.hpp)
+    DeviceRef<GlobalData> globals{};        // GlobalData (render/globals.hpp)
     gfx::DeviceAddress meshInstances = 0;  // MeshInstancesHead; its `count` may be lower than meshInstanceCount
     uint32_t meshInstanceCount = 0;     // sizes the cull_meshes dispatch; clamped to CullPasses::maxMeshInstances()
     uint32_t maxMeshletsPerMesh = 0;    // sizes the first-pass bit key; 0 is treated as 1

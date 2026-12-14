@@ -58,7 +58,7 @@ class ShadowSun final : public ScreenResources {
 
 
     // rg path: adds the passes to the tail graph and returns the image the shading pass samples.
-    auto record(rg::RenderGraph& graph, const ShadowRgInputs& in, gfx::DeviceAddress globals, uint32_t filterIterations,
+    auto record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceRef<GlobalData> globals, uint32_t filterIterations,
                 const std::function<void(uint32_t)>& stageDone = {}) -> rg::TextureHandle;
 
     auto use() const -> ShadowUse {

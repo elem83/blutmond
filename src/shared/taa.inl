@@ -11,7 +11,7 @@ constexpr uint TAA_FLAG_TRANSPARENT = 2U;
 #endif
 
 struct TaaPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     uint hdr_slot;
     uint velocity_slot;
     uint depth_slot;
@@ -26,7 +26,7 @@ struct TaaPush {
 #ifndef __SLANG__
 #include <cstddef>
 
-static_assert(sizeof(TaaPush) == 48 && offsetof(TaaPush, hdr_slot) == 8 && offsetof(TaaPush, flags) == 32 &&
+static_assert(sizeof(TaaPush) == 44 && offsetof(TaaPush, hdr_slot) == 8 && offsetof(TaaPush, flags) == 32 &&
               offsetof(TaaPush, velocity_transparent_slot) == 36 && offsetof(TaaPush, reactive_slot) == 40);
 static_assert(sizeof(TaaPush) <= 128);
 #endif

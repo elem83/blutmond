@@ -54,7 +54,8 @@ class SlotAllocator {
 
 enum class BufferHeapKind : uint32_t {
     Readback = 0,
-    Count = 1,
+    GlobalData = 1,
+    Count = 2,
 };
 
 class Bindless {
@@ -64,7 +65,7 @@ class Bindless {
     static constexpr uint32_t kMaxStorage = 4096;
     static constexpr uint32_t kPushConstantBytes = 128;
     static constexpr uint32_t kBufferHeapBindingBase = 4;
-    static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {64};
+    static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {64, 64};
 
     Bindless(const gfx::Context& ctx, UploadContext& upload);
     ~Bindless();

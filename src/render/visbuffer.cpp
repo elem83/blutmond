@@ -109,7 +109,7 @@ void Visbuffer::resize(gfx::Extent2D extent) {
 }
 
 void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const CullPasses& cull,
-                       gfx::DeviceAddress globals, int pass, std::optional<rg::TextureHandle> hiz, uint32_t hizMips) {
+                       DeviceRef<GlobalData> globals, int pass, std::optional<rg::TextureHandle> hiz, uint32_t hizMips) {
     const bool clear = pass == 1;
     const Buffer commands = cull.commandBuffer();
     const gfx::DeviceAddress head = cull.meshletInstancesHead();
@@ -204,7 +204,7 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
 }
 
 void Visbuffer::recordFrame(rg::RenderGraph& graph, CullPasses& cull, Hiz& hiz, const VisRgResources& res,
-                            const CullRgInputs& inputs, gfx::DeviceAddress globals, bool clearPreviousDepth,
+                            const CullRgInputs& inputs, DeviceRef<GlobalData> globals, bool clearPreviousDepth,
                             bool finalHiz) {
     const bool twoPass = (inputs.settings & CULL_SETTING_HIZ) != 0;
     if (!twoPass) {

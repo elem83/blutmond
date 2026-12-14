@@ -28,7 +28,7 @@ inline auto rgTextureDesc(const ImageDesc& desc) -> rg::TextureDesc {
 
 // Handles and per-frame values shared by the passes of one default frame.
 struct FrameState {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     gfx::DeviceAddress meshInstances = 0;
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;

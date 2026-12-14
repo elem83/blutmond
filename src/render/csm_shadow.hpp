@@ -33,7 +33,7 @@ struct CsmRgTargets {
 };
 
 struct CsmRgInputs {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     gfx::DeviceAddress meshInstances = 0;
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;
