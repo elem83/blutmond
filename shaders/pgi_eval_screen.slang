@@ -11,7 +11,7 @@
 
 [[vk::push_constant]] PgiPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> giImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> giImg[4096];
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

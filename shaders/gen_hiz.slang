@@ -3,8 +3,8 @@
 
 [[vk::push_constant]] GenHizPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> hizImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> hizImg[4096];
 
 groupshared float sTile[16][16];
 groupshared uint sIsLast;

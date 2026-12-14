@@ -16,9 +16,9 @@
 
 [[vk::push_constant]] ShadePush pc;
 
-[[vk::binding(0, 0)]] Texture2D<uint> visTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float4> hdrImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hdrImgF16[];  // fallback HDR format
+[[vk::binding(0, 0)]] Texture2D<uint> visTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float4> hdrImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> hdrImgF16[4096];  // fallback HDR format
 
 float3 sanitizeHdr(float3 c)
 {

@@ -3,7 +3,7 @@
 #include "common/color.slang"
 #include "common/hiz.slang"
 
-[[vk::binding(0, 0)]] Texture2D<uint> utex[];
+[[vk::binding(0, 0)]] Texture2D<uint> utex[16384];
 
 [[vk::push_constant]] DebugViewPush pc;
 

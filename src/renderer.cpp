@@ -23,19 +23,24 @@
 #include <fstream>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
+#ifdef BLUTMOND_BACKEND_VULKAN
 #include <imgui_impl_vulkan.h>
 #include "gfx/backend/vulkan/command_encoder_vulkan.hpp"
 #include "gfx/backend/vulkan/context_vulkan.hpp"
 #include "gfx/backend/vulkan/mapping.hpp"
 #include "vkwrapper.hpp"
+#include <volk.h>
+#endif
 #include <print>
 #include <string>
-#include <volk.h>
 
+#ifdef BLUTMOND_BACKEND_VULKAN
 using vkw::chk;
+#endif
 
 namespace {
 
+#ifdef BLUTMOND_BACKEND_VULKAN
 void imguiCheckVkResult(VkResult err) {
     if (err == VK_SUCCESS) {
         return;
@@ -43,10 +48,15 @@ void imguiCheckVkResult(VkResult err) {
     std::println(stderr, "imgui: Vulkan error {}", static_cast<int>(err));
     std::exit(1);
 }
+#endif
 
 void recordOverlayDraw(gfx::CommandEncoder& cmd) {
+#ifdef BLUTMOND_BACKEND_VULKAN
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(),
                                  static_cast<gfx::backend::vulkan::VulkanCommandEncoder&>(cmd).cmd());
+#else
+    (void)cmd;
+#endif
 }
 
 }  // namespace
@@ -102,7 +112,9 @@ Renderer::~Renderer() {
     gfx::waitIdle(*ctx_);
     gfx::destroyTimestampPool(timestampPool_);
     if (imguiInited_) {
+#ifdef BLUTMOND_BACKEND_VULKAN
         ImGui_ImplVulkan_Shutdown();
+#endif
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
         imguiInited_ = false;
@@ -597,6 +609,7 @@ void Renderer::initOverlay() {
         theme.scale = std::max(scaleX, 1.0F);
         ui::applyTheme(theme);
     }
+#ifdef BLUTMOND_BACKEND_VULKAN
     const auto loader = [](const char* name, void* user) {
         return vkGetInstanceProcAddr(static_cast<VkInstance>(user), name);
     };
@@ -629,6 +642,9 @@ void Renderer::initOverlay() {
         std::println(stderr, "imgui: Vulkan backend initialization failed");
         std::exit(1);
     }
+#else
+    imguiInited_ = false;
+#endif
 }
 
 void Renderer::updateOverlay(const float smoothedFrameMs) {

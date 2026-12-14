@@ -16,12 +16,12 @@ struct SpikePush
 };
 [[vk::push_constant]] ConstantBuffer<SpikePush> push;
 
-[[vk::binding(0, 0)]] Texture2D<float4>               tex[];
-[[vk::binding(1, 0)]] SamplerState                    smp[];
+[[vk::binding(0, 0)]] Texture2D<float4>               tex[16384];
+[[vk::binding(1, 0)]] SamplerState                    smp[64];
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure tlas;
 [[vk::binding(4, 0)]] RWStructuredBuffer<uint64_t>    packed_counter;
 [[vk::binding(5, 0)]] RWStructuredBuffer<float4>      results;
-[[vk::binding(41, 0)]] StructuredBuffer<Mesh>          spikeMeshes[];
+[[vk::binding(41, 0)]] StructuredBuffer<Mesh>          spikeMeshes[64];
 
 struct MeshVertex
 {

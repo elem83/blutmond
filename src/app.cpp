@@ -1,7 +1,9 @@
 #include "app.hpp"
 
 #include "gfx/api/presenter.hpp"
+#ifdef BLUTMOND_BACKEND_VULKAN
 #include "gfx/backend/vulkan/context_vulkan.hpp"
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -18,7 +20,9 @@
 #include <string>
 #include <vector>
 
+#ifdef BLUTMOND_BACKEND_VULKAN
 using vkw::chk;
+#endif
 
 namespace {
 
@@ -34,13 +38,19 @@ auto panelEnv(Device& device, blutmond::ViewResources& resources) -> blutmond::R
 }
 
 auto adoptHost(const RenderSettings& settings) -> std::optional<HostDevice> {
+#ifdef BLUTMOND_BACKEND_VULKAN
     if (!settings.adoptOwnDevice) {
         return std::nullopt;
     }
     return createHostDevice(settings.validationStrict, settings.noRt);
+#else
+    (void)settings;
+    return std::nullopt;
+#endif
 }
 
 auto adoptContextConfig(const RenderSettings& settings, const HostDevice& host) -> ContextConfig {
+#ifdef BLUTMOND_BACKEND_VULKAN
     return ContextConfig{
         .validationStrict = settings.validationStrict,
         .headless = true,
@@ -48,6 +58,11 @@ auto adoptContextConfig(const RenderSettings& settings, const HostDevice& host) 
         .adopted = gfx::makeAdopted(host.instance.get(), host.phys, host.device.get(), host.queue, host.queueFamily),
         .disableRayTracing = settings.noRt,
     };
+#else
+    (void)settings;
+    (void)host;
+    return ContextConfig{};
+#endif
 }
 
 }  // namespace

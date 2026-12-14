@@ -6,7 +6,7 @@
 
 [[vk::push_constant]] BloomPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> bloomImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> bloomImg[4096];
 
 float3 fetch(float2 uv)
 {

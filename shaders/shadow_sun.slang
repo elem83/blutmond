@@ -9,11 +9,11 @@
 
 [[vk::push_constant]] ShadowPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(0, 0)]] Texture2D<uint> normalTex[];  // R32_UINT geometric normals; also the R8_UINT group flags of the spatial mode
-[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> rawImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("r8ui")]] RWTexture2D<uint> flagsImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(0, 0)]] Texture2D<uint> normalTex[16384];  // R32_UINT geometric normals; also the R8_UINT group flags of the spatial mode
+[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> rawImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("r8ui")]] RWTexture2D<uint> flagsImg[4096];
 
 uint2 shadowImageSize(GlobalData g)
 {

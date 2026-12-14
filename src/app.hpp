@@ -3,7 +3,11 @@
 #include <cstdint>
 
 #include "blutmond.hpp"
+#ifdef BLUTMOND_BACKEND_VULKAN
 #include "gfx/backend/vulkan/host_device.hpp"
+#else
+struct HostDevice {};
+#endif
 
 #include <array>
 #include <filesystem>

@@ -10,11 +10,11 @@
 
 [[vk::push_constant]] ReflectionPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<uint> visTex[];
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(0, 0)]] Texture2D<float> aoTex[];
-[[vk::binding(0, 0)]] Texture2D<float2> velocityTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outTex[];
+[[vk::binding(0, 0)]] Texture2D<uint> visTex[16384];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(0, 0)]] Texture2D<float> aoTex[16384];
+[[vk::binding(0, 0)]] Texture2D<float2> velocityTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outTex[4096];
 
 static const float REFLECTION_MAX_DISTANCE = 60.0;
 

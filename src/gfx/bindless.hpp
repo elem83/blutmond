@@ -95,7 +95,7 @@ enum class BufferHeapKind : uint32_t {
 
 class Bindless {
    public:
-    static constexpr uint32_t kMaxSampled = 65536;
+    static constexpr uint32_t kMaxSampled = 16384;
     static constexpr uint32_t kMaxSamplers = 64;
     static constexpr uint32_t kMaxStorage = 4096;
     static constexpr uint32_t kPushConstantBytes = 128;
@@ -131,6 +131,13 @@ class Bindless {
     [[nodiscard]] auto samplerCapacity() const -> uint32_t { return samplerCap_; }
     [[nodiscard]] auto storageCapacity() const -> uint32_t { return storageCap_; }
 
+    [[nodiscard]] auto generation() const -> uint64_t { return generation_; }
+    auto sampledViewAt(uint32_t slot) const -> const gfx::ImageView&;
+    auto storageViewAt(uint32_t slot) const -> const gfx::ImageView&;
+    auto samplerAt(uint32_t slot) const -> const gfx::Sampler&;
+    auto heapBufferAt(BufferHeapKind kind, uint32_t slot) const -> const gfx::Buffer&;
+    auto heapBufferOffsetAt(BufferHeapKind kind, uint32_t slot) const -> uint64_t;
+
    private:
     struct Limits {
         uint32_t sampled;
@@ -157,6 +164,7 @@ class Bindless {
     std::vector<SlotAllocator> heapBuffers_;
     gfx::Image fallback_;
     bool accelerationBinding_ = false;
+    uint64_t generation_ = 0;
 };
 
 inline auto registerHeapBuffer(Bindless* bindless, const BufferHeapKind kind, const gfx::Buffer& buffer,
