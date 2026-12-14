@@ -163,7 +163,6 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
     blas_.clear();
     blasStorage_.clear();
     dynBlas_.clear();
-    dynBlasExcluded_.clear();
     skinVertAddrs_ = {};
     skinVertAddrCpu_.clear();
     skinVertCapacity_ = 0;
@@ -470,9 +469,6 @@ void RtScene::prepareDynamicBlas(const InstanceSource& src) {
         const bool transmissive = mesh.material_index < src.materials.size() &&
                                   src.materials[mesh.material_index].material_class == MATERIAL_CLASS_TRANSMISSIVE;
         const uint32_t slot = e < src.entityIndex.size() ? src.entityIndex[e] : static_cast<uint32_t>(e);
-        if (dynBlasExcluded_.contains(slot)) {
-            continue;
-        }
         ensureDynamicBlas(slot, mesh, !alphaMasked && !transmissive);
     }
     for (const auto& [slot, dyn] : dynBlas_) {
@@ -485,14 +481,6 @@ void RtScene::prepareDynamicBlas(const InstanceSource& src) {
 auto RtScene::skinVertsAddressFor(const uint32_t slot) const -> VkDeviceAddress {
     const auto it = dynBlas_.find(slot);
     return it != dynBlas_.end() ? it->second.verts.addr : 0;
-}
-
-void RtScene::setDynBlasExcluded(const uint32_t slot, const bool excluded) {
-    if (excluded) {
-        dynBlasExcluded_.insert(slot);
-    } else {
-        dynBlasExcluded_.erase(slot);
-    }
 }
 
 void RtScene::setSkinJobs(const std::span<const SkinJob> jobs) {

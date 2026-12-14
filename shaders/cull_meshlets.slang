@@ -87,7 +87,7 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                     }
                     visible = sphereInFrustum(g, s);
                     culledFrustum = !visible;
-                    if (visible && hizTest && boundsValid && !skinned) {
+                    if (visible && hizTest && boundsValid) {
                         culledOcclusion = hizOccludedSphere(g, s, pc.pass);
                         visible = !culledOcclusion;
                     }

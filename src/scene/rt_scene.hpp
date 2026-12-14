@@ -16,7 +16,6 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 #include <volk.h>
 
@@ -103,7 +102,6 @@ class RtScene {
     auto recordBlasRefit(rg::RenderGraph& graph) -> std::vector<rg::BufferHandle>;
     void recordSkinCompute(rg::RenderGraph& graph);
     void setSkinJobs(std::span<const SkinJob> jobs);
-    void setDynBlasExcluded(uint32_t slot, bool excluded);
     auto skinVertsAddressFor(uint32_t slot) const -> VkDeviceAddress;
     auto skinVertsAddress() const -> VkDeviceAddress {
         return skinVertAddrs_.addr;
@@ -195,7 +193,6 @@ class RtScene {
         bool dirty = false;
     };
     std::unordered_map<uint32_t, DynBlas> dynBlas_;
-    std::unordered_set<uint32_t> dynBlasExcluded_;
     Buffer dynScratch_;
     uint64_t dynScratchBytes_ = 0;
     Buffer skinVertAddrs_;
