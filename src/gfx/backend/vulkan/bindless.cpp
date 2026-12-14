@@ -311,16 +311,18 @@ auto Bindless::addSampler(const gfx::Sampler& sampler) -> uint32_t {
     return *slot;
 }
 
-auto Bindless::addHeapBuffer(const BufferHeapKind kind, const gfx::Buffer& buffer) -> std::optional<uint32_t> {
+auto Bindless::addHeapBuffer(const BufferHeapKind kind, const gfx::Buffer& buffer,
+                             const uint64_t byteOffset) -> std::optional<uint32_t> {
     const uint32_t kindIndex = static_cast<uint32_t>(kind);
     const auto slot = heapBuffers_[kindIndex].alloc();
     if (!slot) {
         std::println(stderr, "bindless: out of buffer heap slots kind {} ({})", kindIndex, kBufferHeapCaps[kindIndex]);
         return std::nullopt;
     }
-    const VkDescriptorBufferInfo info{.buffer = gfx::backend::vulkan::vkBuffer(buffer),
-                                      .offset = 0,
-                                      .range = buffer.size != 0 ? buffer.size : VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo info{
+        .buffer = gfx::backend::vulkan::vkBuffer(buffer),
+        .offset = byteOffset,
+        .range = buffer.size > byteOffset ? buffer.size - byteOffset : VK_WHOLE_SIZE};
     const VkWriteDescriptorSet write{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .dstSet = impl_->set,

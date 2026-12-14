@@ -244,6 +244,9 @@ class SceneRuntime {
     auto buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold = 1.0F,
                         float viewportHeight = 1080.0F) -> InstanceUpload;
     auto gpuScenePointers() const -> GPUScenePointers;
+    auto instanceMaterialsRef() const -> DeviceRef<uint> {
+        return {.slot = instanceMaterialsSlot_, .elem = 0};
+    }
     auto instanceMaterialAddress() const -> gfx::DeviceAddress {
         return instanceMaterials_.addr;
     }
@@ -346,6 +349,9 @@ class SceneRuntime {
     scene::runtime::SlotTable<MeshRecord, scene::runtime::MeshHandle> meshTable_;
     scene::runtime::SlotTable<MaterialRecord, scene::runtime::MaterialHandle> materialTable_;
     std::vector<Buffer> instanceRing_;
+    std::array<uint32_t, 2> instanceHeadSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    std::array<uint32_t, 2> instanceSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    uint32_t instanceMaterialsSlot_ = 0xFFFFFFFFU;
     Buffer entityTransforms_;
     Buffer entityMeshGroups_;
     Buffer entityPrevTransforms_;

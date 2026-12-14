@@ -2,12 +2,7 @@
 #include "common/buffer_heap.slang"
 #include "../src/shared/shading.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<CullLightsPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] CullLightsPush pc;
-#endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -25,7 +20,7 @@ void cullLights(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         if (i >= count) {
             radius[i] = 0.0;
         } else {
-            const GpuLight l = g.lights[i];
+            const GpuLight l = bmLoadLight(g.lights, i);
             const float3 v = mul(g.camera.view, float4(l.position, 1.0)).xyz;
             viewCenter[i] = v;
             radius[i] = lightCullRadius(l);
@@ -33,10 +28,10 @@ void cullLights(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
         }
     }
     if (any == 0u) {
-        g.lights_mask[lightsMaskWordIndex(cell, 0)] = 0u;
-        g.lights_mask[lightsMaskWordIndex(cell, 1)] = 0u;
-        g.lights_mask[lightsMaskWordIndex(cell, 2)] = 0u;
-        g.lights_mask[lightsMaskWordIndex(cell, 3)] = 0u;
+        bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 0), 0u);
+        bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 1), 0u);
+        bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 2), 0u);
+        bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 3), 0u);
         return;
     }
     uint4 mask = uint4(0u, 0u, 0u, 0u);
@@ -46,8 +41,8 @@ void cullLights(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID)
             mask[i / 32u] |= 1u << (i % 32u);
         }
     }
-    g.lights_mask[lightsMaskWordIndex(cell, 0)] = mask.x;
-    g.lights_mask[lightsMaskWordIndex(cell, 1)] = mask.y;
-    g.lights_mask[lightsMaskWordIndex(cell, 2)] = mask.z;
-    g.lights_mask[lightsMaskWordIndex(cell, 3)] = mask.w;
+    bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 0), mask.x);
+    bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 1), mask.y);
+    bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 2), mask.z);
+    bmStoreUint(g.lights_mask, lightsMaskWordIndex(cell, 3), mask.w);
 }

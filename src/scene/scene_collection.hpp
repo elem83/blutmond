@@ -48,6 +48,7 @@ class SceneCollection {
     };
 
     SceneCollection(const Context& ctx, Bindless& bindless, UploadContext& upload);
+    auto meshArena() -> MeshArena& { return arena_; }
     ~SceneCollection();
     SceneCollection(const SceneCollection&) = delete;
     auto operator=(const SceneCollection&) -> SceneCollection& = delete;
@@ -97,6 +98,8 @@ class SceneCollection {
     std::vector<SceneEntry> scenes_;
 
     // Combined manifests + CPU copies (indices are scene-concatenated, see the header comment).
+    std::array<uint32_t, 2> instanceHeadSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    std::array<uint32_t, 2> instanceSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
     Buffer combinedMeshManifest_;
     Buffer combinedMaterialManifest_;
     Buffer combinedEntityTransforms_;

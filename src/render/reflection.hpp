@@ -32,6 +32,7 @@ struct ReflectionRgInputs {
     rg::TextureHandle depthHalf{};
     rg::TextureHandle normalHalf{};
     rg::BufferHandle meshlets{};
+    DeviceRef<MeshletInstancesHead> meshletHead{};
     rg::TextureHandle velocity{};
     std::optional<rg::TextureHandle> ao;
     std::optional<rg::TextureHandle> taaRead;  // previous frame's TAA output (SSR source)

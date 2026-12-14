@@ -4,15 +4,10 @@
 
 struct SkinPush {
     BM_REF(GlobalData) globals;
-    BM_PTR(SkinJob) jobs;
+    BM_REF(SkinJob) jobs;
 };
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<SkinPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] SkinPush pc;
-#endif
 
 float3 inverseAffinePoint(Transform3x4 xf, float3 p)
 {
@@ -39,7 +34,7 @@ float3 inverseAffinePoint(Transform3x4 xf, float3 p)
 [numthreads(64, 1, 1)]
 void skinMain(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
 {
-    SkinJob job = pc.jobs[gid.x];
+    SkinJob job = bmLoadSkinJob(pc.jobs, gid.x);
     const uint vi = gid.y * 64u + tid.x;
     if (vi >= job.vertex_count)
     {
@@ -49,14 +44,14 @@ void skinMain(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
     const GPUMesh mesh = bmLoadMesh(g.scene.meshes, job.mesh_index);
     const float3 localPos = morphedPosition(g, mesh, job.entity_index, vi);
     float3 pos = localPos;
-    float3 nrm = mesh.normals != nullptr ? morphedNormal(g, mesh, job.entity_index, vi) : float3(0.0, 0.0, 1.0);
+    float3 nrm = !bmIsNull(mesh.normals) ? morphedNormal(g, mesh, job.entity_index, vi) : float3(0.0, 0.0, 1.0);
     const uint skinBase = skinPaletteBase(g, mesh, job.entity_index);
     if (skinBase != INVALID_SKIN)
     {
         const float3 world = skinPoint(g, mesh, job.entity_index, skinBase, vi, localPos);
         const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, job.entity_index);
         pos = inverseAffinePoint(xf, world);
-        if (mesh.normals != nullptr)
+        if (!bmIsNull(mesh.normals))
         {
             const float3 worldNrm = skinNormal(g, mesh, skinBase, vi, nrm);
             const float3 r0 = xf.row[0].xyz;
@@ -76,6 +71,6 @@ void skinMain(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
         }
     }
     const float len = length(nrm);
-    job.verts[vi * 2u] = pos;
-    job.verts[vi * 2u + 1u] = len > 1e-12 ? nrm / len : float3(0.0, 0.0, 1.0);
+    bmStoreFloat3(job.verts, vi * 2u, pos);
+    bmStoreFloat3(job.verts, vi * 2u + 1u, len > 1e-12 ? nrm / len : float3(0.0, 0.0, 1.0));
 }

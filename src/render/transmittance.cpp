@@ -49,7 +49,7 @@ auto Transmittance::record(rg::RenderGraph& graph, const TransmittanceRgInputs& 
                                                                     rg::TextureHandle src) {
         TransmittancePush push{};
         push.globals = {globals};
-        push.head = {ctx.bufferAddress(in.meshlets)};
+        push.head = in.meshletHead;
         push.visbuffer_slot = ctx.sampledSlot(in.visbuffer);
         push.depth_slot = ctx.sampledSlot(in.depth);
         push.in_slot = src.id != 0 ? ctx.sampledSlot(src) : 0U;

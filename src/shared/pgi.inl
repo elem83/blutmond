@@ -63,8 +63,8 @@ struct PgiProbeState {
 };
 
 struct PgiData {
-    BM_PTR(PgiProbeState) probes;
-    BM_PTR(float4) trace;
+    BM_REF(PgiProbeState) probes;
+    BM_REF(float4) trace;
     int3 grid_dim;
     uint cascade_count;
     uint trace_res;
@@ -146,5 +146,5 @@ static_assert(offsetof(PgiData, reloc_min_front) == 140);
 static_assert(offsetof(PgiData, off_above) == 144);
 static_assert(offsetof(PgiData, on_below) == 148);
 static_assert(offsetof(PgiData, cascades) == 152);
-static_assert(sizeof(PgiData) == 296 && alignof(PgiData) == 8);
+static_assert(sizeof(PgiData) == 296 && alignof(PgiData) == 4);
 #endif

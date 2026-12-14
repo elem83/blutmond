@@ -29,7 +29,8 @@ class DebugView {
     explicit DebugView(frame::CreateMode mode);
 
     void record(rg::RenderGraph& graph, rg::TextureHandle color, rg::TextureHandle visbuffer, rg::TextureHandle depth,
-                rg::BufferHandle meshlets, gfx::Extent2D extent, DeviceRef<GlobalData> globals,
+                rg::BufferHandle meshlets, DeviceRef<MeshletInstancesHead> meshletHead, gfx::Extent2D extent,
+                DeviceRef<GlobalData> globals,
                 const DebugViewSettings& settings, std::optional<rg::TextureHandle> hiz = std::nullopt,
                 uint32_t hizMips = 0);
 

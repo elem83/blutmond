@@ -14,12 +14,7 @@
 #include "common/lights.slang"
 #include "../src/shared/shading.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<ShadePush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] ShadePush pc;
-#endif
 
 [[vk::binding(0, 0)]] Texture2D<uint> visTex[];
 [[vk::binding(2, 0)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float4> hdrImg[];
@@ -83,7 +78,7 @@ float3 evalPunctual(GlobalData g, float3 P, float3 geometricNormal, float3 N, fl
                     float roughness, float metalness, float3 coatN, float coatRough, float coatW,
                     bool useTransmittance)
 {
-    if (g.lights == nullptr || g.light_count == 0u) {
+    if (bmIsNull(g.lights) || g.light_count == 0u) {
         return float3(0.0, 0.0, 0.0);
     }
     const uint count = min(g.light_count, MAX_LIGHTS);
@@ -91,7 +86,7 @@ float3 evalPunctual(GlobalData g, float3 P, float3 geometricNormal, float3 N, fl
     uint4 mask;
     [unroll]
     for (uint w = 0u; w < 4u; ++w) {
-        mask[w] = g.lights_mask[lightsMaskWordIndex(cell, w)];
+        mask[w] = bmLoadUint(g.lights_mask, lightsMaskWordIndex(cell, w));
     }
     if ((mask.x | mask.y | mask.z | mask.w) == 0u) {
         return float3(0.0, 0.0, 0.0);
@@ -104,7 +99,7 @@ float3 evalPunctual(GlobalData g, float3 P, float3 geometricNormal, float3 N, fl
             const uint i = w * 32u + firstbitlow(word);
             word &= word - 1u;  // clear the bit just consumed
             if (i < count) {
-                total += evalOneLight(g, i, g.lights[i], P, geometricNormal, N, V, albedo, roughness, metalness,
+                total += evalOneLight(g, i, bmLoadLight(g.lights, i), P, geometricNormal, N, V, albedo, roughness, metalness,
                                       coatN, coatRough, coatW, useTransmittance);
             }
         }
@@ -236,10 +231,10 @@ float3 shadowDebugColor(GlobalData g, uint2 px, uint mode, float3 Ng, float view
 
 float skyScaleFromExposure(GlobalData g)
 {
-    if (g.exposure_state == nullptr) {
+    if (bmIsNull(g.exposure_state)) {
         return 1.0;
     }
-    const AutoExposureState state = *g.exposure_state;
+    const AutoExposureState state = bmLoadExposureState(g.exposure_state);
     return state.avg_luminance > 0.0 ? skyBackdropScale(state.exposure * g.exposure) : 1.0;
 }
 
@@ -263,7 +258,7 @@ float3 shadePixel(uint2 px, bool useTransmittance)
     }
     const bool giOnly = (g.shading_flags & SHADE_FLAG_GI_ONLY) != 0u;
     const bool aoOnly = (g.shading_flags & SHADE_FLAG_AO_ONLY) != 0u;
-    const bool usePgi = g.pgi != nullptr && (g.shading_flags & SHADE_FLAG_NO_GI) == 0u;
+    const bool usePgi = !bmIsNull(g.pgi) && (g.shading_flags & SHADE_FLAG_NO_GI) == 0u;
     const uint id = visTex[pc.visbuffer_slot].Load(int3(int2(px), 0));
     float3 color = (sunOnly || giOnly || aoOnly) ? float3(0.0, 0.0, 0.0) : analyticSky(pixelRayDirection(g, float2(px) + 0.5), g) * skyScaleFromExposure(g);
     if (id != INVALID_TRIANGLE_ID) {
@@ -294,7 +289,7 @@ float3 shadePixel(uint2 px, bool useTransmittance)
             sunCoat = g.sun_color * clearcoatDirect(Nc, V, L, s.clearcoat_roughness) * leakGuard;
         }
         if (g.enable_shadows != 0u && leakGuard > 0.0 && any(radiance > 0.0 || sunCoat > 0.0)) {
-            if (pc.csm != nullptr) {
+            if (!bmIsNull(pc.csm)) {
                 const float vis = csmVisibility(pc.csm, g, px, geo.worldPos, geo.geometricNormal);
                 const uint shadowDebug = (g.shadow_flags >> SHADOW_FLAG_DEBUG_SHIFT) & 0xFu;
                 if (shadowDebug != 0u) {

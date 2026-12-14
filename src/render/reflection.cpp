@@ -188,7 +188,7 @@ auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, co
         addDispatch("reflection_trace", std::move(usages), trace_, groupsX, groupsY,
                     [runtimePush, in, raw, settings, taa = in.taaRead](const rg::PassContext& ctx) {
                         ReflectionPush push = runtimePush(ctx);
-                        push.head = {ctx.bufferAddress(in.meshlets)};
+                        push.head = in.meshletHead;
                         push.visbuffer_slot = ctx.sampledSlot(in.visbuffer);
                         push.depth_slot = ctx.sampledSlot(in.depth);
                         push.ao_slot = in.ao ? ctx.sampledSlot(*in.ao) : 0U;

@@ -64,4 +64,5 @@ class Hiz final : public ScreenResources {
     std::vector<gfx::ImageView> mipViews_;
     uint32_t sampledSlot_ = 0;
     Buffer counter_;
+    uint32_t counterSlot_ = 0xFFFFFFFFU;
 };

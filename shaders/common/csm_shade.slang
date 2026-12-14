@@ -3,38 +3,40 @@
 #include "shadow_math.slang"
 #include "../../src/shared/csm.inl"
 
-float csmSampleDepth(CsmData* c, uint cascade, float2 uv)
+float csmSampleDepth(BMRef c, uint cascade, float2 uv)
 {
     uv = clamp(uv, float2(0.0, 0.0), float2(1.0, 1.0));
-    const uint slot = c->depth_slots[cascade];
-    const uint samp = c->sampler_slot != 0u ? c->sampler_slot : 0u;
+    const CsmData cd = bmLoadCsmData(c);
+    const uint slot = cd.depth_slots[cascade];
+    const uint samp = cd.sampler_slot != 0u ? cd.sampler_slot : 0u;
     return tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(samp)], uv, 0.0).x;
 }
 
-float csmCompare(CsmData* c, uint cascade, float2 uv, float receiverDepth)
+float csmCompare(BMRef c, uint cascade, float2 uv, float receiverDepth)
 {
     const float stored = csmSampleDepth(c, cascade, uv);
     return receiverDepth >= stored ? 1.0 : 0.0;
 }
 
-float csmVisibility(CsmData* c, GlobalData g, uint2 px, float3 P, float3 Ng)
+float csmVisibility(BMRef c, GlobalData g, uint2 px, float3 P, float3 Ng)
 {
-    if (c == nullptr) {
+    if (bmIsNull(c)) {
         return 1.0;
     }
+    const CsmData cd = bmLoadCsmData(c);
     const float viewZ = -mul(g.camera.view, float4(P, 1.0)).z;
-    uint cascade = c->cascade_count;
+    uint cascade = cd.cascade_count;
     [loop]
-    for (uint i = 0u; i < c->cascade_count; ++i) {
-        if (viewZ <= c->splits[i]) {
+    for (uint i = 0u; i < cd.cascade_count; ++i) {
+        if (viewZ <= cd.splits[i]) {
             cascade = i;
             break;
         }
     }
-    if (cascade >= c->cascade_count) {
+    if (cascade >= cd.cascade_count) {
         return 1.0;
     }
-    const float4 lp = mul(c->cascades[cascade].view_proj, float4(P, 1.0));
+    const float4 lp = mul(cd.cascades[cascade].view_proj, float4(P, 1.0));
     if (!(lp.w > 0.0)) {
         return 1.0;
     }
@@ -44,18 +46,18 @@ float csmVisibility(CsmData* c, GlobalData g, uint2 px, float3 P, float3 Ng)
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || receiverDepth < 0.0 || receiverDepth > 1.0) {
         return 1.0;
     }
-    const float bias = c->cascades[cascade].texel_world * 1.5 + g.shadow_bias;
+    const float bias = cd.cascades[cascade].texel_world * 1.5 + g.shadow_bias;
     const float3 Pb = P + Ng * bias;
-    const float4 lpb = mul(c->cascades[cascade].view_proj, float4(Pb, 1.0));
+    const float4 lpb = mul(cd.cascades[cascade].view_proj, float4(Pb, 1.0));
     const float3 ndcB = lpb.xyz / lpb.w;
     const float2 uvB = float2(ndcB.x * 0.5 + 0.5, ndcB.y * 0.5 + 0.5);
     const float depthB = ndcB.z;
     const float rotation = shadowSpatialRotation(px);
-    if ((c->flags & CSM_FLAG_HARD) != 0u) {
+    if ((cd.flags & CSM_FLAG_HARD) != 0u) {
         return csmCompare(c, cascade, uvB, depthB);
     }
-    const float texelWorld = max(c->cascades[cascade].texel_world, 1.0e-6);
-    const float sizeTexels = c->size != 0u ? float(c->size) : 2048.0;
+    const float texelWorld = max(cd.cascades[cascade].texel_world, 1.0e-6);
+    const float sizeTexels = cd.size != 0u ? float(cd.size) : 2048.0;
     const float blockSearchTexels = 12.0;
     float blockerSum = 0.0;
     float blockerCount = 0.0;
@@ -66,7 +68,7 @@ float csmVisibility(CsmData* c, GlobalData g, uint2 px, float3 P, float3 Ng)
         if (stored > depthB) {
             const float2 buv = uvB + offset;
             const float4 bclip = float4(buv.x * 2.0 - 1.0, buv.y * 2.0 - 1.0, stored, 1.0);
-            const float4 bw = mul(c->cascades[cascade].inv_view_proj, bclip);
+            const float4 bw = mul(cd.cascades[cascade].inv_view_proj, bclip);
             const float3 blockWorld = bw.xyz / max(bw.w, 1.0e-6);
             blockerSum += length(blockWorld - Pb);
             blockerCount += 1.0;

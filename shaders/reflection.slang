@@ -8,12 +8,7 @@
 #include "common/shadow_geometry.slang"
 #include "../src/shared/reflection.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<ReflectionPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] ReflectionPush pc;
-#endif
 
 [[vk::binding(0, 0)]] Texture2D<uint> visTex[];
 [[vk::binding(0, 0)]] Texture2D<float> depthTex[];

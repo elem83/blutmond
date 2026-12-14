@@ -55,12 +55,12 @@ struct SunSettings {
     uint32_t shadowFilterIterations = 3;
     uint32_t shadowFlags = 0;
     float shadowBias = 1.0e-3F;         // world units, see GlobalData::shadow_bias
-    gfx::DeviceAddress exposureState = 0;  // previous frame's AutoExposureState (render/exposure.hpp), 0 = none
-    gfx::DeviceAddress pgi = 0;            // this frame's PgiData (render/pgi.hpp, Pgi::prepare), 0 = no probe GI
-    gfx::DeviceAddress lights = 0;
-    gfx::DeviceAddress lightsMask = 0;
+    DeviceRef<AutoExposureState> exposureState{};  // previous frame's AutoExposureState (render/exposure.hpp), 0 = none
+    DeviceRef<PgiData> pgi{};            // this frame's PgiData (render/pgi.hpp, Pgi::prepare), 0 = no probe GI
+    DeviceRef<GpuLight> lights{};
+    DeviceRef<uint> lightsMask{};
     uint32_t lightCount = 0;
-    gfx::DeviceAddress rtInstances = 0;
+    DeviceRef<RtInstance> rtInstances{};
     uint32_t rtInstanceCount = 0;
 };
 

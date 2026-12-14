@@ -78,7 +78,7 @@ struct MeshletInstance {
 // Host-written mesh instance list.
 struct MeshInstancesHead {
     uint count;
-    BM_PTR(MeshInstance) instances;
+    BM_REF(MeshInstance) instances;
 };
 
 struct WorkExpansionHead {
@@ -88,16 +88,16 @@ struct WorkExpansionHead {
     uint dispatchY;
     uint dispatchZ;
     uint pad;
-    BM_PTR(uint2) args;  // (mesh_instance_index, first_thread)
-    BM_PTR(uint) owners;  // args slot per thread
+    BM_REF(uint2) args;  // (mesh_instance_index, first_thread)
+    BM_REF(uint) owners;  // args slot per thread
 };
 
 struct MeshletInstancesHead {
     uint count;
     uint overflow;  // CULL_OVERFLOW_* bits
     uint list_count[2];  // 0 opaque, 1 masked
-    BM_PTR(MeshletInstance) instances;
-    BM_PTR(uint) lists[2];
+    BM_REF(MeshletInstance) instances;
+    BM_REF(uint) lists[2];
     uint pass_begin[2];  // first list entry of pass 2's range (written by write_commands pass 1, zero before)
 };
 
@@ -110,9 +110,9 @@ struct VisbufferDrawCommand {
 // Push constants (scalar layout, <= 128 bytes).
 struct CullMeshesPush {
     BM_REF(GlobalData) globals;
-    BM_PTR(MeshInstancesHead) mesh_instances;
-    BM_PTR(WorkExpansionHead) work;
-    BM_PTR(MeshletInstancesHead) meshlet_head;
+    BM_REF(MeshInstancesHead) mesh_instances;
+    BM_REF(WorkExpansionHead) work;
+    BM_REF(MeshletInstancesHead) meshlet_head;
     uint settings;       // CULL_SETTING_*
     uint pass;           // 1 or 2
     uint args_capacity;  // entries in WorkExpansionHead::args
@@ -121,25 +121,25 @@ struct CullMeshesPush {
 
 struct CullMeshletsPush {
     BM_REF(GlobalData) globals;
-    BM_PTR(MeshInstancesHead) mesh_instances;
-    BM_PTR(WorkExpansionHead) work;
-    BM_PTR(MeshletInstancesHead) meshlet_head;
-    BM_PTR(uint) first_pass_bits;
+    BM_REF(MeshInstancesHead) mesh_instances;
+    BM_REF(WorkExpansionHead) work;
+    BM_REF(MeshletInstancesHead) meshlet_head;
+    BM_REF(uint) first_pass_bits;
     uint settings;
     uint pass;
     uint capacity;        // meshlet instance capacity (<= MESHLET_INSTANCE_CAPACITY)
     uint args_capacity;
     uint key_stride;      // first-pass bit of (mesh instance i, meshlet m) = i * key_stride + m
     uint key_bits;        // bits available in first_pass_bits; keys beyond are not tracked
-    BM_PTR(uint) instance_materials;
+    BM_REF(uint) instance_materials;
 };
 
 struct WriteCommandsPush {
-    BM_PTR(MeshletInstancesHead) head;
-    BM_PTR(VisbufferDrawCommand) commands;  // [4], slot (pass - 1) * 2 + list
+    BM_REF(MeshletInstancesHead) head;
+    BM_REF(VisbufferDrawCommand) commands;  // [4], slot (pass - 1) * 2 + list
     uint capacity;
     uint pass;  // 1 or 2
-    BM_PTR(uint) raster_commands;
+    BM_REF(uint) raster_commands;
 };
 
 #ifndef __SLANG__
@@ -153,8 +153,8 @@ static_assert(offsetof(MeshletInstance, meshlet_index) == 4);
 static_assert(offsetof(MeshletInstance, mesh_instance_index) == 20);
 
 static_assert(offsetof(MeshInstancesHead, count) == 0);
-static_assert(offsetof(MeshInstancesHead, instances) == 8);
-static_assert(sizeof(MeshInstancesHead) == 16 && alignof(MeshInstancesHead) == 8);
+static_assert(offsetof(MeshInstancesHead, instances) == 4);
+static_assert(sizeof(MeshInstancesHead) == 12 && alignof(MeshInstancesHead) == 4);
 
 static_assert(offsetof(WorkExpansionHead, thread_count) == 0);
 static_assert(offsetof(WorkExpansionHead, arg_count) == 4);
@@ -164,7 +164,7 @@ static_assert(offsetof(WorkExpansionHead, dispatchZ) == 16);
 static_assert(offsetof(WorkExpansionHead, pad) == 20);
 static_assert(offsetof(WorkExpansionHead, args) == 24);
 static_assert(offsetof(WorkExpansionHead, owners) == 32);
-static_assert(sizeof(WorkExpansionHead) == 40 && alignof(WorkExpansionHead) == 8);
+static_assert(sizeof(WorkExpansionHead) == 40 && alignof(WorkExpansionHead) == 4);
 
 static_assert(offsetof(MeshletInstancesHead, count) == 0);
 static_assert(offsetof(MeshletInstancesHead, overflow) == 4);
@@ -172,7 +172,7 @@ static_assert(offsetof(MeshletInstancesHead, list_count) == 8);
 static_assert(offsetof(MeshletInstancesHead, instances) == 16);
 static_assert(offsetof(MeshletInstancesHead, lists) == 24);
 static_assert(offsetof(MeshletInstancesHead, pass_begin) == 40);
-static_assert(sizeof(MeshletInstancesHead) == 48 && alignof(MeshletInstancesHead) == 8);
+static_assert(sizeof(MeshletInstancesHead) == 48 && alignof(MeshletInstancesHead) == 4);
 
 static_assert(sizeof(VisbufferDrawCommand) == 12 && alignof(VisbufferDrawCommand) == 4);
 

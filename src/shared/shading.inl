@@ -11,7 +11,7 @@ constexpr uint SCREEN_GROUP_SIZE = 8U;
 
 struct GenGbufferPush {
     BM_REF(GlobalData) globals;
-    BM_PTR(MeshletInstancesHead) head;
+    BM_REF(MeshletInstancesHead) head;
     uint visbuffer_slot;
     uint depth_slot;
     uint normals_full_slot;
@@ -24,7 +24,7 @@ struct GenGbufferPush {
 
 struct ShadePush {
     BM_REF(GlobalData) globals;
-    BM_PTR(MeshletInstancesHead) head;
+    BM_REF(MeshletInstancesHead) head;
     uint visbuffer_slot;
     uint hdr_slot;
     uint shadow_slot;
@@ -37,7 +37,7 @@ struct ShadePush {
     uint transmittance_slot;
     uint transmittance_scale;
     uint transmittance_layers;
-    BM_PTR(CsmData) csm;
+    BM_REF(CsmData) csm;
 };
 
 struct TonemapPush {
@@ -71,7 +71,7 @@ struct CullLightsPush {
 
 // brdf_test.slang (the brdf-sanity selftest): writes `count` floats per probe into `out`.
 struct BrdfTestPush {
-    BM_PTR(float) out;
+    BM_REF(float) out;
     uint grid;  // roughness / NdotV grid resolution
 };
 

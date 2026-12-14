@@ -5,12 +5,7 @@
 
 [[vk::binding(0, 0)]] Texture2D<uint> utex[];
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<DebugViewPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] DebugViewPush pc;
-#endif
 
 struct VsOut {
     float4 position : SV_Position;

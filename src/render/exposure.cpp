@@ -12,6 +12,9 @@ Exposure::Exposure(const Context& ctx, Bindless& bindless, UploadContext& upload
           createBuffer(ctx, kExposureBinCount * sizeof(uint32_t), gfx::BufferUsage::Storage, MemKind::Device)),
       state_{createBuffer(ctx, sizeof(AutoExposureState), gfx::BufferUsage::Storage, MemKind::Device),
              createBuffer(ctx, sizeof(AutoExposureState), gfx::BufferUsage::Storage, MemKind::Device)} {
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, histogram_, histogramSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::AutoExposureState, state_[0], stateSlots_[0]);
+    registerHeapBuffer(bindless_, BufferHeapKind::AutoExposureState, state_[1], stateSlots_[1]);
     const ShaderModule module = loadShader(ctx, "autoexposure");
     histogramPipeline_ = createComputePipeline(ctx, bindless, module, "genHistogram", false);
     averagePipeline_ = createComputePipeline(ctx, bindless, module, "averageExposure", false);
@@ -54,7 +57,7 @@ void Exposure::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::Texture
                           p.globals = {rt->exposure.globals};
                           p.dt = rt->exposure.dt;
                       }
-                      p.histogram = {ctx.bufferAddress(histogram)};
+                      p.histogram = histogramRef(ctx.bufferObject(histogram));
                       p.hdr_slot = ctx.sampledSlot(hdr);
                       p.visbuffer_slot = ctx.sampledSlot(visbuffer);
                       const gfx::Extent2D size = ctx.extent(hdr);
@@ -78,9 +81,9 @@ void Exposure::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::Texture
                           p.globals = {rt->exposure.globals};
                           p.dt = rt->exposure.dt;
                       }
-                      p.histogram = {ctx.bufferAddress(histogram)};
-                      p.previous = {ctx.bufferAddress(previousState)};
-                      p.current = {ctx.bufferAddress(currentState)};
+                      p.histogram = histogramRef(ctx.bufferObject(histogram));
+                      p.previous = stateRef(ctx.bufferObject(previousState));
+                      p.current = stateRef(ctx.bufferObject(currentState));
                       bind(cmd, p, averagePipeline_);
                       cmd.dispatch(1, 1, 1);
                   },

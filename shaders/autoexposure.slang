@@ -15,12 +15,7 @@
 #include "../src/shared/exposure.inl"
 #include "../src/shared/visbuffer.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<ExposurePush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] ExposurePush pc;
-#endif
 
 [[vk::binding(0, 0)]] Texture2D<uint> visTex[];
 
@@ -49,7 +44,7 @@ void genHistogram(uint3 tid : SV_DispatchThreadID, uint localIndex : SV_GroupInd
 
     const uint count = sHist[localIndex];
     if (count != 0u) {
-        InterlockedAdd(pc.histogram[localIndex], count);
+        bmAtomicAddUint(pc.histogram, localIndex, count);
     }
 }
 
@@ -61,8 +56,8 @@ groupshared float sBins[EXPOSURE_BIN_COUNT];  // the raw counts (sCount is reduc
 [numthreads(256, 1, 1)]
 void averageExposure(uint localIndex : SV_GroupIndex)
 {
-    const uint count = pc.histogram[localIndex];
-    pc.histogram[localIndex] = 0u;  // ready for the next frame (bin 0 is never filled, see genHistogram)
+    const uint count = bmLoadUint(pc.histogram, localIndex);
+    bmStoreUint(pc.histogram, localIndex, 0u);  // ready for the next frame (bin 0 is never filled, see genHistogram)
     const bool counted = localIndex != 0u;
     sCount[localIndex] = counted ? float(count) : 0.0;
     sBins[localIndex] = sCount[localIndex];
@@ -79,7 +74,7 @@ void averageExposure(uint localIndex : SV_GroupIndex)
     }
 
     if (localIndex == 0u) {
-        const AutoExposureState previous = *pc.previous;
+        const AutoExposureState previous = bmLoadExposureState(pc.previous);
         float target = averageLuminanceFromSums(sSum[0], sCount[0], previous.avg_luminance);
         if (sCount[0] > 0.0) {
             const float wanted = sCount[0] * HIGHLIGHT_MASS;
@@ -100,6 +95,6 @@ void averageExposure(uint localIndex : SV_GroupIndex)
             next.avg_luminance = adaptLuminance(previous.avg_luminance, target, pc.dt, pc.speed);
             next.exposure = exposureFromLuminance(next.avg_luminance, EXPOSURE_KEY, EXPOSURE_MIN, EXPOSURE_MAX);
         }
-        *pc.current = next;
+        bmStoreExposureState(pc.current, next);
     }
 }

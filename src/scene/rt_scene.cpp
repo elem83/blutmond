@@ -160,8 +160,11 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
     geometries.reserve(groupCount);
     for (size_t g = 0; g < groupCount; ++g) {
         const GPUMesh& mesh = src.meshes[g * MAX_LODS];
-        if (mesh.primitive_count == 0 || mesh.vertex_count == 0 || mesh.positions.address == 0 ||
-            mesh.primitive_indices.address == 0) {
+        const gfx::DeviceAddress posAddr =
+            arena_ != nullptr ? arena_->addressFor<float3>(mesh.positions, BufferHeapKind::Float3) : 0;
+        const gfx::DeviceAddress idxAddr =
+            arena_ != nullptr ? arena_->addressFor<uint32_t>(mesh.primitive_indices, BufferHeapKind::Uint) : 0;
+        if (mesh.primitive_count == 0 || mesh.vertex_count == 0 || posAddr == 0 || idxAddr == 0) {
             continue;
         }
         const bool alphaMasked = mesh.material_index < src.materials.size() &&
@@ -170,11 +173,11 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
                                   src.materials[mesh.material_index].material_class == MATERIAL_CLASS_TRANSMISSIVE;
         geometries.push_back(gfx::AccelerationStructureGeometry{
             .kind = gfx::AccelerationStructureGeometry::Kind::Triangles,
-            .vertexAddress = mesh.positions.address,
+            .vertexAddress = posAddr,
             .vertexFormat = gfx::Format::R32G32B32Sfloat,
             .vertexStride = sizeof(float3),
             .vertexCount = mesh.vertex_count,
-            .indexAddress = mesh.primitive_indices.address,
+            .indexAddress = idxAddr,
             .indexType = gfx::IndexType::Uint32,
             .opaque = !(alphaMasked || transmissive),
             .noDuplicateAnyHit = alphaMasked || transmissive});
@@ -324,14 +327,18 @@ void RtScene::ensureSkinVertCapacity(const uint32_t slot) {
 }
 
 void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const bool opaque) {
+    const gfx::DeviceAddress posAddr =
+        arena_ != nullptr ? arena_->addressFor<float3>(mesh.positions, BufferHeapKind::Float3) : 0;
+    const gfx::DeviceAddress idxAddr =
+        arena_ != nullptr ? arena_->addressFor<uint32_t>(mesh.primitive_indices, BufferHeapKind::Uint) : 0;
     if (dynBlas_.find(slot) != dynBlas_.end() || mesh.vertex_count == 0 || mesh.primitive_count == 0 ||
-        mesh.primitive_indices.address == 0) {
+        idxAddr == 0) {
         return;
     }
     DynBlas dyn;
     dyn.vertexCount = mesh.vertex_count;
     dyn.primitiveCount = mesh.primitive_count;
-    dyn.indexAddress = mesh.primitive_indices.address;
+    dyn.indexAddress = idxAddr;
     dyn.opaque = opaque;
     dyn.verts = createBuffer(*ctx_, sizeof(float3) * static_cast<uint64_t>(mesh.vertex_count) * 2,
                              gfx::BufferUsage::Storage |
@@ -344,11 +351,11 @@ void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const 
     registerHeapBuffer(bindless_, BufferHeapKind::Float3, dyn.verts, dyn.vertsSlot);
     const gfx::AccelerationStructureGeometry geometry{
         .kind = gfx::AccelerationStructureGeometry::Kind::Triangles,
-        .vertexAddress = mesh.positions.address,
+        .vertexAddress = posAddr,
         .vertexFormat = gfx::Format::R32G32B32Sfloat,
         .vertexStride = sizeof(float3),
         .vertexCount = mesh.vertex_count,
-        .indexAddress = mesh.primitive_indices.address,
+        .indexAddress = idxAddr,
         .indexType = gfx::IndexType::Uint32,
         .opaque = opaque};
     const gfx::AccelerationStructureBuildSizes sizes = gfx::accelerationStructureBuildSizes(
@@ -421,9 +428,9 @@ void RtScene::prepareDynamicBlas(const InstanceSource& src) {
     growDynScratch(totalScratch);
 }
 
-auto RtScene::skinVertsAddressFor(const uint32_t slot) const -> gfx::DeviceAddress {
+auto RtScene::skinVertsRefFor(const uint32_t slot) const -> DeviceRef<float3> {
     const auto it = dynBlas_.find(slot);
-    return it != dynBlas_.end() ? it->second.verts.addr : 0;
+    return it != dynBlas_.end() ? DeviceRef<float3>{.slot = it->second.vertsSlot, .elem = 0} : DeviceRef<float3>{};
 }
 
 void RtScene::setSkinJobs(const std::span<const SkinJob> jobs) {
@@ -441,6 +448,7 @@ void RtScene::setSkinJobs(const std::span<const SkinJob> jobs) {
         skinJobsBuffer_ = createBuffer(*ctx_, bytes,
                                        gfx::BufferUsage::Storage,
                                        MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::SkinJob, skinJobsBuffer_, skinJobsSlot_);
     }
     if (skinJobsBuffer_.mapped != nullptr) {
         std::memcpy(skinJobsBuffer_.mapped, skinJobsCpu_.data(), static_cast<size_t>(bytes));
@@ -462,16 +470,16 @@ void RtScene::recordSkinCompute(rg::RenderGraph& graph) {
     }
     const uint32_t jobCount = static_cast<uint32_t>(skinJobsCpu_.size());
     const uint32_t groupsY = (skinJobMaxVerts_ + 63U) / 64U;
-    const gfx::DeviceAddress jobsAddr = skinJobsBuffer_.addr;
+    const uint32_t jobsSlot = skinJobsSlot_;
     const Bindless* bindless = bindless_;
     const Pipeline& pipeline = skinPipeline_;
     graph.addPass("skin_compute",
-                  [bindless, pipeline, jobsAddr, jobCount, groupsY](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                  [bindless, pipeline, jobsSlot, jobCount, groupsY](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                       struct SkinPushHost {
                           DeviceRef<GlobalData> globals{};
-                          uint64_t jobs = 0;
+                          DeviceRef<SkinJob> jobs{};
                       };
-                      SkinPushHost push{.jobs = jobsAddr};
+                      SkinPushHost push{.jobs = {.slot = jobsSlot, .elem = 0}};
                       if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                           push.globals = rt->scene.globals;
                       }

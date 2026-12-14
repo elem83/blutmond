@@ -61,7 +61,7 @@ float2 visgeo_blend2(float2 a, float2 b, float2 c, float3 w)
     return a * w.x + b * w.y + c * w.z;
 }
 
-TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData g, MeshletInstancesHead* head, float2 pixelCenter, bool needSurface = true)
+TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData g, BMRef head, float2 pixelCenter, bool needSurface = true)
 {
     const VisTriangle t = loadVisTriangle(g, head, triangleId, needSurface);
     const float3 b = visgeo_barycentrics(t.clip[0], t.clip[1], t.clip[2], visgeo_pixel_to_ndc(g, pixelCenter), float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));

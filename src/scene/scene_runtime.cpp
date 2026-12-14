@@ -882,8 +882,8 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
             if (base >= src.meshes.size() || src.meshes[base].vertex_count == 0) {
                 return;
             }
-            const gfx::DeviceAddress vertsAddr = rt_->skinVertsAddressFor(slot);
-            if (vertsAddr == 0) {
+            const DeviceRef<float3> vertsRef = rt_->skinVertsRefFor(slot);
+            if (!vertsRef) {
                 return;
             }
             for (const SkinJob& existing : jobs) {
@@ -891,7 +891,7 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
                     return;
                 }
             }
-            jobs.push_back({.verts = {vertsAddr},
+            jobs.push_back({.verts = vertsRef,
                             .entity_index = slot,
                             .mesh_index = static_cast<uint32_t>(base),
                             .vertex_count = src.meshes[base].vertex_count,
@@ -1017,7 +1017,8 @@ void SceneRuntime::initRuntimeFromCollection() {
                                                               .node = node,
                                                               .bindWorld = record.world});
             }
-            const bool meshSkinned = meshBase < source.meshes.size() && source.meshes[meshBase].joints.address != 0;
+            const bool meshSkinned =
+                meshBase < source.meshes.size() && source.meshes[meshBase].joints.slot != 0xFFFFFFFFU;
             if (hasAsset && skin >= 0 && meshSkinned) {
                 groupSkins_.emplace(record.group, GroupSkin{.asset = asset,
                                                              .skin = static_cast<uint32_t>(skin),
@@ -1125,6 +1126,7 @@ void SceneRuntime::ensureInstanceCapacity(const uint32_t needed) {
                                              gfx::BufferUsage::Storage, MemKind::HostSequential);
         instanceMaterials_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
                                           MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::Uint, instanceMaterials_, instanceMaterialsSlot_);
         instanceFlags_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
                                       MemKind::HostSequential);
         entitySkins_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
@@ -1144,6 +1146,11 @@ void SceneRuntime::ensureInstanceCapacity(const uint32_t needed) {
         for (Buffer& buffer : instanceRing_) {
             buffer = createBuffer(*ctx_, kInstanceHeadBytes + (gfx::DeviceSize{capacity} * sizeof(MeshInstance)),
                                   gfx::BufferUsage::Storage, MemKind::HostSequential);
+        }
+        for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+            registerHeapBuffer(bindless_, BufferHeapKind::MeshInstancesHead, instanceRing_[i], instanceHeadSlots_[i]);
+            registerHeapBuffer(bindless_, BufferHeapKind::MeshInstance, instanceRing_[i], instanceSlots_[i],
+                               kInstanceHeadBytes);
         }
     }
     instanceCapacity_ = capacity;
@@ -1696,14 +1703,14 @@ auto SceneRuntime::buildInstances(const CameraInfo& camera, const uint32_t frame
     const size_t capacity = (ring.size - kInstanceHeadBytes) / sizeof(MeshInstance);
     instances.resize(std::min(instances.size(), capacity));
     const MeshInstancesHead head{.count = static_cast<uint32_t>(instances.size()),
-                                 .instances = {ring.addr + kInstanceHeadBytes}};
+                                 .instances = {.slot = instanceSlots_[frameIndex % kFramesInFlight], .elem = 0}};
     std::memcpy(ring.mapped, &head, sizeof(head));
     if (!instances.empty()) {
         std::memcpy(static_cast<std::byte*>(ring.mapped) + kInstanceHeadBytes, instances.data(),
                     instances.size() * sizeof(MeshInstance));
     }
     flushBuffer(*ctx_, ring, 0, kInstanceHeadBytes + (instances.size() * sizeof(MeshInstance)));
-    return {.head = ring.addr, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, source.meshes)};
+    return {.head = {.slot = instanceHeadSlots_[frameIndex % kFramesInFlight], .elem = 0}, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, source.meshes)};
 }
 
 auto SceneRuntime::gpuScenePointers() const -> GPUScenePointers {
@@ -2008,6 +2015,7 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
     const bool rayTracingAvailable = ctx_->features.rayQuery && ctx_->features.accelerationStructure;
     if (rayTracingAvailable && (!settings.noShadows || settings.buildRt) && sceneCounts.scenes > 0) {
         rt_ = std::make_unique<RtScene>(*ctx_, *bindless_, *upload_);
+        rt_->setArena(&collection_->meshArena());
         rt_->build(*collection_);
     }
 

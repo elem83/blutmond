@@ -71,8 +71,11 @@ Pgi::Pgi(const Context& ctx, Bindless& bindless, UploadContext& /*upload*/, gfx:
                            MemKind::Device);
     trace_ = createBuffer(ctx, gfx::DeviceSize{probeSlots_} * raysPerProbe() * sizeof(float4),
                           gfx::BufferUsage::Storage, MemKind::Device);
-    for (Buffer& b : data_) {
-        b = createBuffer(ctx, sizeof(PgiData), gfx::BufferUsage::Storage, MemKind::HostSequential);
+    registerHeapBuffer(bindless_, BufferHeapKind::PgiProbeState, probes_, probesSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Float4, trace_, traceSlot_);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        data_[i] = createBuffer(ctx, sizeof(PgiData), gfx::BufferUsage::Storage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::PgiData, data_[i], dataSlots_[i]);
     }
 
     const ShaderModule traceModule = loadShader(ctx, "pgi_trace");
@@ -165,10 +168,10 @@ Pgi::~Pgi() {
     bindless_->remove(visSampled_);
 }
 
-auto Pgi::prepare(uint32_t ringSlot, const glm::vec3& camera) -> gfx::DeviceAddress {
+auto Pgi::prepare(uint32_t ringSlot, const glm::vec3& camera) -> DeviceRef<PgiData> {
     PgiData d{};
-    d.probes = {probes_.addr};
-    d.trace = {trace_.addr};
+    d.probes = {.slot = probesSlot_, .elem = 0};
+    d.trace = {.slot = traceSlot_, .elem = 0};
     d.grid_dim = settings_.grid;
     d.cascade_count = plan_.total();
     d.trace_res = settings_.traceRes;
@@ -216,7 +219,7 @@ auto Pgi::prepare(uint32_t ringSlot, const glm::vec3& camera) -> gfx::DeviceAddr
     const Buffer& b = data_[ringSlot % kFramesInFlight];
     std::memcpy(b.mapped, &d, sizeof(d));
     flushBuffer(*ctx_, b, 0, sizeof(d));
-    return b.addr;
+    return {.slot = dataSlots_[ringSlot % kFramesInFlight], .elem = 0};
 }
 
 void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<GlobalData> globals) {

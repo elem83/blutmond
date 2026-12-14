@@ -41,7 +41,7 @@ auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, con
     g.sun_elevation = sun.elevation;
     g.exposure = sun.exposure;
     g.ambient = sun.ambient;
-    g.exposure_state = {sun.exposureState};
+    g.exposure_state = sun.exposureState;
     g.shading_flags = sun.shadingFlags;
     g.shadow_bias = sun.shadowBias;
     g.enable_shadows = sun.enableShadows ? 1U : 0U;
@@ -49,11 +49,11 @@ auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, con
     g.sun_tan_radius = sun.sunTanRadius;
     g.shadow_filter_iterations = sun.shadowFilterIterations;
     g.shadow_flags = sun.shadowFlags;
-    g.pgi = {sun.pgi};
-    g.lights = {sun.lights};
-    g.lights_mask = {sun.lightsMask};
+    g.pgi = sun.pgi;
+    g.lights = sun.lights;
+    g.lights_mask = sun.lightsMask;
     g.light_count = sun.lightCount;
-    g.rt_instances = {sun.rtInstances};
+    g.rt_instances = sun.rtInstances;
     g.rt_instance_count = sun.rtInstanceCount;
     g.render_size = renderSize;
     g.frame_index = frameIndex;

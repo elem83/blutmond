@@ -29,7 +29,7 @@ inline auto rgTextureDesc(const ImageDesc& desc) -> rg::TextureDesc {
 // Handles and per-frame values shared by the passes of one default frame.
 struct FrameState {
     DeviceRef<GlobalData> globals{};
-    gfx::DeviceAddress meshInstances = 0;
+    DeviceRef<MeshInstancesHead> meshInstances{};
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;
     uint32_t frameParity = 0;
@@ -56,7 +56,7 @@ struct FrameState {
 
     ShadowRgTargets shadowTargets{};
     bool useCsm = false;
-    gfx::DeviceAddress csmData = 0;
+    DeviceRef<CsmData> csmData{};
     std::array<rg::TextureHandle, 4> csmDepth{};
     rg::BufferHandle csmDataBuffer{};
     glm::vec3 sunDirection{0.0F, 1.0F, 0.0F};

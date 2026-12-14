@@ -149,6 +149,15 @@ CullPasses::CullPasses(const Context& ctx, Bindless& bindless, uint32_t maxMeshI
       commands_(createBuffer(ctx, kCommandBytes, kStorageIndirect, MemKind::Device)),
       stats_(createBuffer(ctx, sizeof(Readback), gfx::BufferUsage::Storage, MemKind::Device)) {
     statsSlot_ = bindless.addHeapBuffer(BufferHeapKind::Readback, stats_).value_or(0xFFFFFFFFU);
+    registerHeapBuffer(bindless_, BufferHeapKind::WorkExpansionHead, work_, workHeadSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint2, work_, workUint2Slot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, work_, workUintSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::MeshletInstancesHead, meshlets_, meshletHeadSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::MeshletInstance, meshlets_, meshletInstanceSlot_, kInstancesOffset);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, meshlets_, meshletsUintSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, bits_, bitsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::VisbufferDrawCommand, commands_, commandsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, commands_, commandsUintSlot_);
     const ShaderModule meshesModule = loadShader(ctx, "cull_meshes");
     const ShaderModule meshletsModule = loadShader(ctx, "cull_meshlets");
     const ShaderModule commandsModule = loadShader(ctx, "write_commands");
@@ -191,11 +200,6 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
     }
     const uint32_t clearBytes = tracked ? static_cast<uint32_t>(((bitsNeeded + 31U) / 32U) * 4U) : 0U;
 
-    const gfx::DeviceAddress workAddr = work_.addr;
-    const gfx::DeviceAddress meshletsAddr = meshlets_.addr;
-    const gfx::DeviceAddress bitsAddr = bits_.addr;
-    const gfx::DeviceAddress commandsAddr = commands_.addr;
-
     {
         rg::PassUsageVisitor usages;
         usages.buffer(buffers.work, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
@@ -207,9 +211,9 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
             }
         }
         graph.addPass(pass == 1 ? "cull_init" : "cull_init_pass2", std::move(usages),
-                      [this, pass, workAddr, meshletsAddr, clearBytes](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+                      [this, pass, clearBytes](gfx::CommandEncoder& cmd, const rg::PassContext&) {
                           const WorkExpansionHead work{
-                              .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {workAddr + kWorkHeadBytes}, .owners = {workAddr + kWorkHeadBytes + gfx::DeviceSize{maxMeshInstances_} * sizeof(uint2)}};
+                              .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {.slot = workUint2Slot_, .elem = static_cast<uint32_t>(kWorkHeadBytes / sizeof(uint2))}, .owners = {.slot = workUintSlot_, .elem = static_cast<uint32_t>((kWorkHeadBytes + gfx::DeviceSize{maxMeshInstances_} * sizeof(uint2)) / sizeof(uint32_t))}};
                           cmd.updateBuffer(work_, 0, {reinterpret_cast<const std::byte*>(&work), sizeof(work)});
                           if (pass == 1) {
                               cmd.fillBuffer(stats_, 0, sizeof(Readback), 0);
@@ -217,9 +221,9 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
                                   .count = 0,
                                   .overflow = 0,
                                   .list_count = {0, 0},
-                                  .instances = {meshletsAddr + kInstancesOffset},
-                                  .lists = {DevicePtr<uint>{meshletsAddr + listOffset(0)},
-                                            DevicePtr<uint>{meshletsAddr + listOffset(1)}},
+                                  .instances = {.slot = meshletInstanceSlot_, .elem = 0},
+                                  .lists = {{.slot = meshletsUintSlot_, .elem = static_cast<uint32_t>(listOffset(0) / sizeof(uint32_t))},
+                                            {.slot = meshletsUintSlot_, .elem = static_cast<uint32_t>(listOffset(1) / sizeof(uint32_t))}},
                                   .pass_begin = {0, 0}};
                               cmd.updateBuffer(meshlets_, 0, {reinterpret_cast<const std::byte*>(&head), sizeof(head)});
                               if (clearBytes != 0) {
@@ -232,8 +236,8 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
     const uint32_t meshGroups = (count + CULL_MESHES_GROUP_SIZE - 1) / CULL_MESHES_GROUP_SIZE;
     const CullMeshesPush meshesPush{.globals = {in.globals},
                                     .mesh_instances = {in.meshInstances},
-                                    .work = {workAddr},
-                                    .meshlet_head = {meshletsAddr},
+                                    .work = workRef(),
+                                    .meshlet_head = meshletInstancesHead(),
                                     .settings = settings,
                                     .pass = static_cast<uint>(pass),
                                     .args_capacity = maxMeshInstances_,
@@ -272,9 +276,9 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
     const CullMeshletsPush meshletsPush{
         .globals = {in.globals},
         .mesh_instances = {in.meshInstances},
-        .work = {workAddr},
-        .meshlet_head = {meshletsAddr},
-        .first_pass_bits = {bitsAddr},
+        .work = workRef(),
+        .meshlet_head = meshletInstancesHead(),
+        .first_pass_bits = bitsRef(),
         .settings = settings,
         .pass = static_cast<uint>(pass),
         .capacity = capacity,
@@ -327,11 +331,11 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
                       });
     }
 
-    const WriteCommandsPush commandsPush{.head = {meshletsAddr},
-                                         .commands = {commandsAddr},
+    const WriteCommandsPush commandsPush{.head = meshletInstancesHead(),
+                                         .commands = commandsRef(),
                                          .capacity = capacity,
                                          .pass = static_cast<uint>(pass),
-                                         .raster_commands = {commandsAddr + VISBUFFER_RASTER_COMMAND_OFFSET}};
+                                         .raster_commands = rasterCommandsRef()};
     {
         rg::PassUsageVisitor usages;
         usages.buffer(buffers.meshlets, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);

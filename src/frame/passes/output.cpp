@@ -23,7 +23,8 @@ auto filterableColorFormat(const gfx::Format format) -> bool {
 void debugViewPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state) {
     (void)scene;
     (void)settings;
-    view.debugPass().record(builder.graph(), state.ldr, state.visbuffer, state.depth, state.meshlets, builder.extent(),
+    view.debugPass().record(builder.graph(), state.ldr, state.visbuffer, state.depth, state.meshlets,
+                            view.cull().meshletInstancesHead(), builder.extent(),
                             state.globals, view.debugView(), state.hiz, state.showHiz ? view.hiz().mipCount() : 0U);
 }
 

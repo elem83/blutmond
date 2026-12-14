@@ -58,13 +58,15 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         !settings.noShadows && scene.shadow() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
     sun.shadowRays = useShadowChain ? settings.effectiveShadowRays() : 0U;
     const std::optional<float>& frozenExposure = view.frozenExposure();
-    sun.exposureState = frozenExposure ? 0
-                                       : view.resources().temporalAddress(frame::view_keys::kExposureState,
-                                                                          frame::TemporalRole::Read);
+    sun.exposureState = frozenExposure ? DeviceRef<AutoExposureState>{}
+                                        : view.exposure().stateRef(
+                                              *view.resources().temporalBuffer(frame::view_keys::kExposureState,
+                                                                               frame::TemporalRole::Read));
     sun.exposure = frozenExposure ? *frozenExposure : std::exp2(settings.exposureCompEv);
     const bool usePgi =
         !settings.noGi && scene.pgi() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
-    sun.pgi = usePgi ? scene.pgi()->prepare(slot, view.pgiCenter() ? *view.pgiCenter() : cameraInfo.position) : 0;
+    sun.pgi = usePgi ? scene.pgi()->prepare(slot, view.pgiCenter() ? *view.pgiCenter() : cameraInfo.position)
+                       : DeviceRef<PgiData>{};
     const LightsFrame lightsFrame = lights->prepare(slot);
     const bool useLightCull = lightsFrame.valid && debugView == DEBUG_VIEW_FINAL;
     sun.lights = lightsFrame.lights;
@@ -75,7 +77,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         sun.rtInstances = tlas.rtInstances;
         sun.rtInstanceCount = tlas.rtInstanceCount;
     } else {
-        sun.rtInstances = 0;
+        sun.rtInstances = {};
         sun.rtInstanceCount = 0;
     }
     const DeviceRef<GlobalData> globals = view.globals().upload(
@@ -86,7 +88,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     const InstanceUpload instances =
         scene.collection() != nullptr
             ? scene.buildInstances(cameraInfo, slot, settings.lodThreshold, static_cast<float>(extent.height))
-            : InstanceUpload{.head = view.emptyInstances().addr};
+            : InstanceUpload{.head = view.emptyInstancesRef()};
 
     const bool showHiz = debugView == DEBUG_VIEW_HIZ_MIP;
     const auto writeTimestamp = [&](const uint32_t index) {
@@ -157,7 +159,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     runtime.scene.globals = globals;
     runtime.scene.meshInstances = instances.head;
     runtime.scene.meshletInstancesHead = view.cull().meshletInstancesHead();
-    runtime.scene.instanceMaterials = scene.instanceMaterialAddress();
+    runtime.scene.instanceMaterials = scene.instanceMaterialsRef();
     runtime.scene.meshInstanceCount = instances.count;
     runtime.scene.maxMeshletsPerMesh = instances.maxMeshletsPerMesh;
     runtime.scene.cullSettings = settings.cullSettings | (settings.noHiz ? 0U : CULL_SETTING_HIZ);
@@ -167,7 +169,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         runtime.csm.frameSlot = slot;
         state.csmData = runtime.csm.data;
     } else {
-        runtime.csm.data = 0;
+        runtime.csm.data = {};
     }
     runtime.scene.drawCapacity = view.drawCapacity();
     if (haveTlas && scene.rt() != nullptr) {

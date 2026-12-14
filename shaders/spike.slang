@@ -9,7 +9,7 @@ struct Mesh
 
 struct SpikePush
 {
-    BM_PTR(Mesh) mesh;
+    BM_REF(Mesh) mesh;
     uint64_t*    counters; // device pointer to 64-bit atomics
     uint         texture_index;
     uint         sampler_index;
@@ -21,6 +21,7 @@ struct SpikePush
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure tlas;
 [[vk::binding(4, 0)]] RWStructuredBuffer<uint64_t>    packed_counter;
 [[vk::binding(5, 0)]] RWStructuredBuffer<float4>      results;
+[[vk::binding(41, 0)]] StructuredBuffer<Mesh>          spikeMeshes[];
 
 struct MeshVertex
 {
@@ -35,7 +36,7 @@ void spike_mesh(
     OutputVertices<MeshVertex, 64> verts,
     OutputIndices<uint3, 64> tris)
 {
-    Mesh m = *push.mesh;
+    Mesh m = spikeMeshes[push.mesh.slot][push.mesh.elem];
     SetMeshOutputCounts(min(m.vertex_count, 64u), min(m.triangle_count, 64u));
     for (uint i = tid; i < 64; i += 32)
     {

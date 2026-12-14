@@ -112,7 +112,7 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
                        DeviceRef<GlobalData> globals, int pass, std::optional<rg::TextureHandle> hiz, uint32_t hizMips) {
     const bool clear = pass == 1;
     const Buffer commands = cull.commandBuffer();
-    const gfx::DeviceAddress head = cull.meshletInstancesHead();
+    const DeviceRef<MeshletInstancesHead> head = cull.meshletInstancesHead();
     const gfx::Extent2D size = extent();
     const rg::TextureHandle colorHandle = res.visbuffer;
     const rg::TextureHandle depthHandle = res.currentDepth;
@@ -187,7 +187,7 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
                                              .pad = 0};
                           if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                               push.globals = {rt->scene.globals};
-                              if (rt->scene.meshletInstancesHead != 0) {
+                              if (rt->scene.meshletInstancesHead) {
                                   push.head = {rt->scene.meshletInstancesHead};
                               }
                               push.settings = rt->scene.cullSettings;

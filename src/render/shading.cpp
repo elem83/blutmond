@@ -120,7 +120,7 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, Device
             const uint32_t groupsY = (extent.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
             ShadePush push{};
             push.globals = {globalsAddress};
-            push.head = {ctx.bufferAddress(in.meshlets)};
+            push.head = in.meshletHead;
             push.visbuffer_slot = ctx.sampledSlot(in.visbuffer);
             push.hdr_slot = ctx.storageSlot(hdrHandle);
             push.shadow_slot = in.shadow ? in.shadowSlot : 0U;
@@ -133,11 +133,11 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, Device
             push.transmittance_layers = in.transmittanceLayers;
             push.gbuf_depth_slot = in.depthHalf ? ctx.sampledSlot(*in.depthHalf) : 0U;
             push.gbuf_normal_slot = in.normalHalf ? ctx.sampledSlot(*in.normalHalf) : 0U;
-            gfx::DeviceAddress csmAddress = in.csmAddress;
-            if (runtime != nullptr && runtime->csm.data != 0) {
+            DeviceRef<CsmData> csmAddress = in.csmAddress;
+            if (runtime != nullptr && runtime->csm.data) {
                 csmAddress = runtime->csm.data;
             }
-            push.csm = {csmAddress};
+            push.csm = csmAddress;
             cmd.bindBindless(gfx::BindPoint::Compute);
             cmd.bindPipeline(pipeline_);
             cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});

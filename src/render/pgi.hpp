@@ -85,7 +85,7 @@ class Pgi final : public ScreenResources {
         frozen_ = frozen;
     }
 
-    auto prepare(uint32_t ringSlot, const glm::vec3& camera) -> gfx::DeviceAddress;
+    auto prepare(uint32_t ringSlot, const glm::vec3& camera) -> DeviceRef<PgiData>;
 
     void record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<GlobalData> globals);
 
@@ -160,6 +160,9 @@ class Pgi final : public ScreenResources {
     Buffer probes_;  // PgiProbeState[probeSlots]
     Buffer trace_;   // float4[probeSlots * rays]
     std::array<Buffer, kFramesInFlight> data_;
+    uint32_t probesSlot_ = 0xFFFFFFFFU;
+    uint32_t traceSlot_ = 0xFFFFFFFFU;
+    std::array<uint32_t, kFramesInFlight> dataSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
     bool cleared_ = false;
     bool frozen_ = false;
 

@@ -10,12 +10,7 @@
 #include "common/trace.slang"
 #include "common/sky_analytic.slang"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<TransparentPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] TransparentPush pc;
-#endif
 
 
 struct GlassVertex {
@@ -73,23 +68,23 @@ float3 glassSampleGgx(float3 n, float3 v, float roughness, float2 u)
 void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertices GlassVertex verts[MAX_MESHLET_VERTICES],
                out indices uint3 tris[MAX_MESHLET_TRIANGLES], out primitives GlassPrim prims[MAX_MESHLET_TRIANGLES])
 {
-    const TransparentDraw draw = pc.draws[pc.draw_index];
+    const TransparentDraw draw = bmLoadTransparentDraw(pc.draws, pc.draw_index);
     if (groupId.x >= draw.meshlet_count) {
         SetMeshOutputCounts(0, 0);
         return;
     }
     GlobalData g = bmLoadGlobals(pc.globals);
     const GPUMesh mesh = bmLoadMesh(g.scene.meshes, draw.mesh_index);
-    const Meshlet ml = mesh.meshlets[groupId.x];
+    const Meshlet ml = bmLoadMeshlet(mesh.meshlets, groupId.x);
     const GPUMaterial material = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, draw.material_index));
-    const bool hasUvs = mesh.uvs != nullptr;
-    const bool hasNormals = mesh.normals != nullptr;
+    const bool hasUvs = !bmIsNull(mesh.uvs);
+    const bool hasNormals = !bmIsNull(mesh.normals);
     const uint skinBase = skinPaletteBase(g, mesh, draw.entity_index);
 
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
 
     for (uint v = lane; v < ml.vertex_count; v += 32) {
-        const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + v];
+        const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + v);
         const float3 localPos = morphedPosition(g, mesh, draw.entity_index, vi);
         const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, draw.entity_index, skinBase, vi, localPos)
                                                       : mul(draw.world, float4(localPos, 1.0)).xyz;
@@ -100,7 +95,7 @@ void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertic
                                                      : float3(0.0, 1.0, 0.0))
                                        : (hasNormals ? normalize(mul((float3x3)draw.world, morphedNormal(g, mesh, draw.entity_index, vi)))
                                                      : float3(0.0, 1.0, 0.0));
-        verts[v] = GlassVertex(clip, world, worldNormal, hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0));
+        verts[v] = GlassVertex(clip, world, worldNormal, hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -153,7 +148,7 @@ float glassIorToRoughness(float roughness, float ior)
 
 float glassShadow(GlobalData g, uint2 px, float3 P, float3 Ng)
 {
-    if (pc.csm != nullptr) {
+    if (!bmIsNull(pc.csm)) {
         return csmVisibility(pc.csm, g, px, P, Ng);
     }
     if (pc.shadow_slot == 0u) {
@@ -175,7 +170,7 @@ struct GlassShadeResult
 GlassShadeResult glassShade(GlassIn input)
 {
     GlobalData g = bmLoadGlobals(pc.globals);
-    const TransparentDraw draw = pc.draws[pc.draw_index];
+    const TransparentDraw draw = bmLoadTransparentDraw(pc.draws, pc.draw_index);
     const GPUMaterial material = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, draw.material_index));
     const uint2 px = uint2(input.position.xy);
     const float3 P = input.worldPos;
@@ -240,7 +235,7 @@ GlassShadeResult glassShade(GlassIn input)
         const TraceResult hit = traceRadiance(g, P + geoNormal * (g.shadow_bias + 1.0e-4), rd, tp, seed);
         ambientSpec = hit.radiance * envBrdfApprox(f0, roughness, NoV);
         traced = true;
-    } else if (g.pgi != nullptr && pc.gbuf_depth_slot != 0u) {
+    } else if (!bmIsNull(g.pgi) && pc.gbuf_depth_slot != 0u) {
         float3 spec;
         float confidence;
         const float viewZ = -mul(g.camera.view, float4(P, 1.0)).z;

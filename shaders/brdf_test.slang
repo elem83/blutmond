@@ -1,12 +1,8 @@
 #include "common/brdf.slang"
+#include "common/buffer_heap.slang"
 #include "../src/shared/shading.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<BrdfTestPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] BrdfTestPush pc;
-#endif
 
 static const uint kPhi = 256;
 static const uint kTheta = 128;
@@ -51,13 +47,13 @@ void brdfSanity(uint3 tid : SV_DispatchThreadID)
     const float3 normalLight = brdfTimesCosine(N, V, N, float3(0.8, 0.6, 0.4), roughness, 0.0);
 
     const uint cell = tid.y * pc.grid + tid.x;
-    float* o = pc.out + cell * 8u;
-    o[0] = minValue;
-    o[1] = finite * (isnan(normalLight.x) || isinf(normalLight.x) ? 0.0 : 1.0);
-    o[2] = whiteMetal.x;
-    o[3] = whiteDielectric.x;
-    o[4] = max(horizon.x, max(horizon.y, horizon.z));
-    o[5] = max(normalLight.x, max(normalLight.y, normalLight.z));
-    o[6] = 0.0;
-    o[7] = 0.0;
+    const BMRef o = BMRef(pc.out.slot, pc.out.elem + cell * 8u);
+    bmStoreFloat(o, 0u, minValue);
+    bmStoreFloat(o, 1u, finite * (isnan(normalLight.x) || isinf(normalLight.x) ? 0.0 : 1.0));
+    bmStoreFloat(o, 2u, whiteMetal.x);
+    bmStoreFloat(o, 3u, whiteDielectric.x);
+    bmStoreFloat(o, 4u, max(horizon.x, max(horizon.y, horizon.z)));
+    bmStoreFloat(o, 5u, max(normalLight.x, max(normalLight.y, normalLight.z)));
+    bmStoreFloat(o, 6u, 0.0);
+    bmStoreFloat(o, 7u, 0.0);
 }

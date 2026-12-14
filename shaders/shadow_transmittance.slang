@@ -6,12 +6,7 @@
 #include "common/visbuffer_decode.slang"
 #include "../src/shared/transmittance.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<TransmittancePush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] TransmittancePush pc;
-#endif
 
 [[vk::binding(0, 0)]] Texture2D<uint> visTex[];
 [[vk::binding(0, 0)]] Texture2D<float> depthTex[];
