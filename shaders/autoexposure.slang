@@ -17,7 +17,7 @@
 
 [[vk::push_constant]] ExposurePush pc;
 
-[[vk::binding(0, 0)]] Texture2D<uint> visTex[];
+[[vk::binding(0, 0)]] Texture2D<uint> visTex[16384];
 
 groupshared uint sHist[EXPOSURE_BIN_COUNT];
 

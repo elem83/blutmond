@@ -8,10 +8,10 @@
 
 [[vk::push_constant]] TransmittancePush pc;
 
-[[vk::binding(0, 0)]] Texture2D<uint> visTex[];
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(0, 0)]] Texture2D<float4> srcTex[];  // the raw trace (filter input)
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[];
+[[vk::binding(0, 0)]] Texture2D<uint> visTex[16384];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(0, 0)]] Texture2D<float4> srcTex[16384];  // the raw trace (filter input)
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[4096];
 
 static const float TRANSMITTANCE_FILTER_DEPTH_TOLERANCE = 0.02;
 static const float TRANSMITTANCE_FILTER_MIN_DEPTH = 1.0e-4;

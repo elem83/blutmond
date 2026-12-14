@@ -30,6 +30,7 @@ struct Caps {
     uint32_t minSubgroupSize = 64;
     uint32_t maxSubgroupSize = 64;
     Stage requiredSubgroupSizeStages = Stage::None;
+    bool csmShadow = true;
     bool meshShader = false;
     bool taskShader = false;
     bool rayQuery = false;

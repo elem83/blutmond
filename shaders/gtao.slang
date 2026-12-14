@@ -23,11 +23,11 @@
 
 [[vk::push_constant]] GtaoPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];  // D32 depth, the R32F depth mip chain, the R8 visibility and edges images
-[[vk::binding(0, 0)]] Texture2D<uint> normalTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> mipImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("r8")]] RWTexture2D<float> unormImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> rg16fImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];  // D32 depth, the R32F depth mip chain, the R8 visibility and edges images
+[[vk::binding(0, 0)]] Texture2D<uint> normalTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> mipImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("r8")]] RWTexture2D<float> unormImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> rg16fImg[4096];
 
 uint2 gtaoMipSize(uint mip)
 {

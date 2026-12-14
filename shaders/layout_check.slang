@@ -61,17 +61,17 @@ struct ProbePtrs {
     BM_REF(CsmDrawPush) csmDraw;
 };
 
-[[vk::binding(33, 0)]] StructuredBuffer<LayoutCheck> bmLayoutChecks[];
-[[vk::binding(34, 0)]] StructuredBuffer<ProbePtrs> bmProbePtrs[];
+[[vk::binding(33, 0)]] StructuredBuffer<LayoutCheck> bmLayoutChecks[64];
+[[vk::binding(34, 0)]] StructuredBuffer<ProbePtrs> bmProbePtrs[64];
 
 LayoutCheck bmLoadLayoutCheck(BMRef r, uint i)
 {
-    return bmLayoutChecks[r.slot][r.elem + i];
+    return bmLayoutChecks[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 ProbePtrs bmLoadProbePtrs(BMRef r, uint i)
 {
-    return bmProbePtrs[r.slot][r.elem + i];
+    return bmProbePtrs[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 struct Push {

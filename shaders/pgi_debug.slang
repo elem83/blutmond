@@ -9,8 +9,8 @@
 
 [[vk::push_constant]] PgiDebugPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[4096];
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

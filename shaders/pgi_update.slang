@@ -17,8 +17,8 @@
 
 [[vk::push_constant]] PgiPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> irrImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> visImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> irrImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> visImg[4096];
 
 static const float VIS_COS_POWER = 20.0;
 

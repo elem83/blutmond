@@ -6,14 +6,14 @@
 
 [[vk::push_constant]] GenGbufferPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<uint> visTex[];
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> normalsImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> depthHalfImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> normalRoughImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> albedoMetalImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> velocityImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> geomNormalImg[];
+[[vk::binding(0, 0)]] Texture2D<uint> visTex[16384];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> normalsImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> depthHalfImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> normalRoughImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> albedoMetalImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> velocityImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> geomNormalImg[4096];
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -33,7 +33,6 @@ void genGbuffer(uint3 tid : SV_DispatchThreadID)
         geomNormalImg[pc.geom_normal_full_slot][px] = 0u;
         return;
     }
-
     const TriangleGeometry geo = visgeo_triangle_data(id, g, pc.head, float2(px) + 0.5, false);
     normalsImg[pc.normals_full_slot][px] = packOct(geo.worldNormal);
     geomNormalImg[pc.geom_normal_full_slot][px] = packOct(geo.geometricNormal);

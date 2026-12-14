@@ -7,8 +7,8 @@
 
 [[vk::push_constant]] TaaPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[4096];
 
 static const float TAA_VARIANCE_GAMMA = 1.25;
 // Accumulated sample count per pixel, stored in the history alpha. The blend weight is derived from it (1/(n+1)), so a converged

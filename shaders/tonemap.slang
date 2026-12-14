@@ -18,7 +18,7 @@
 
 [[vk::push_constant]] TonemapPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[4096];
 
 float luminanceFromColor(float3 color)
 {

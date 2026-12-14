@@ -65,7 +65,7 @@ void SceneRuntime::configureFrame(const RenderSettings& settings, const gfx::Ext
     shadow_.reset();
     csm_.reset();
     if (!hasTlas()) {
-        if (!settings.noShadows) {
+        if (!settings.noShadows && ctx_->features.csmShadow) {
             const CsmOptions options{.size = settings.csmSize,
                                      .cascades = settings.csmCascades,
                                      .distance = settings.csmDistance,
