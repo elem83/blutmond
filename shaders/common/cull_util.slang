@@ -16,10 +16,10 @@ WorldSphere transformSphere(Transform3x4 xf, BoundingSphere s, float radiusScale
     return w;
 }
 
-bool sphereInFrustum(GlobalData* g, WorldSphere s)
+bool sphereInFrustum(GlobalData g, WorldSphere s)
 {
     for (uint i = 0; i < 5; ++i) {
-        const float4 plane = g->camera.frustum_planes[i];
+        const float4 plane = g.camera.frustum_planes[i];
         if (dot(plane.xyz, s.center) + plane.w < -s.radius) {
             return false;
         }
@@ -27,25 +27,25 @@ bool sphereInFrustum(GlobalData* g, WorldSphere s)
     return true;
 }
 
-bool hizOccludedMesh(GlobalData* g, Transform3x4 xf, Aabb box, uint pass)
+bool hizOccludedMesh(GlobalData g, Transform3x4 xf, Aabb box, uint pass)
 {
     if (pass != 1u) {
-        return hizOccluded(ndcBoxOfAabb(xf, box, g->camera.view_proj), g->hiz);
+        return hizOccluded(ndcBoxOfAabb(xf, box, g.camera.view_proj), g.hiz);
     }
-    const NdcBox prev = ndcBoxOfAabb(xf, box, g->camera_prev.view_proj);
-    const NdcBox cur = ndcBoxOfAabb(xf, box, g->camera.view_proj);
-    return hizOccluded(ndcBoxUnion(prev, cur), g->hiz);
+    const NdcBox prev = ndcBoxOfAabb(xf, box, g.camera_prev.view_proj);
+    const NdcBox cur = ndcBoxOfAabb(xf, box, g.camera.view_proj);
+    return hizOccluded(ndcBoxUnion(prev, cur), g.hiz);
 }
 
-bool hizOccludedSphere(GlobalData* g, WorldSphere s, uint pass)
+bool hizOccludedSphere(GlobalData g, WorldSphere s, uint pass)
 {
-    const float4x4 view = pass == 1u ? g->camera_prev.view : g->camera.view;
-    const float4x4 proj = pass == 1u ? g->camera_prev.proj : g->camera.proj;
+    const float4x4 view = pass == 1u ? g.camera_prev.view : g.camera.view;
+    const float4x4 proj = pass == 1u ? g.camera_prev.proj : g.camera.proj;
     const float3 viewCenter = mul(view, float4(s.center, 1.0)).xyz;  // the view matrix is rigid: the radius is unchanged
-    return hizOccluded(ndcBoxOfViewSphere(viewCenter, s.radius, proj), g->hiz);
+    return hizOccluded(ndcBoxOfViewSphere(viewCenter, s.radius, proj), g.hiz);
 }
 
-bool statsEnabled(GlobalData* g, uint pass)
+bool statsEnabled(GlobalData g, uint pass)
 {
-    return pass == 2u && !bmIsNull(g->readback);
+    return pass == 2u && !bmIsNull(g.readback);
 }

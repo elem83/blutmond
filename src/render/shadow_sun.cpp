@@ -119,7 +119,7 @@ void ShadowSun::resize(gfx::Extent2D extent) {
     createTargets(extent);
 }
 
-auto ShadowSun::record(rg::RenderGraph& graph, const ShadowRgInputs& in, gfx::DeviceAddress globals,
+auto ShadowSun::record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceRef<GlobalData> globals,
                        uint32_t filterIterations, const std::function<void(uint32_t)>& stageDone) -> rg::TextureHandle {
     filterIterations = std::min(filterIterations, 8U);
     const rg::TextureHandle depth = in.depth;

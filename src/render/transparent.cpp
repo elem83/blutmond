@@ -207,7 +207,7 @@ auto Transparent::prepare(const InstanceSource& source, const CameraInfo& camera
     return static_cast<uint32_t>(count);
 }
 
-void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, gfx::DeviceAddress globals,
+void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, DeviceRef<GlobalData> globals,
                          gfx::Extent2D extent) {
     const uint32_t fullGroupsX = (extent.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
     const uint32_t fullGroupsY = (extent.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
@@ -340,7 +340,7 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
                           const uint32_t slot = rt != nullptr ? rt->frameSlot : 0U;
                           const gfx::DeviceAddress drawPtr = ctx.bufferAddress(in.draws);
                           const uint32_t drawCount = rt != nullptr ? rt->transparent.drawCount : in.drawCount;
-                          const gfx::DeviceAddress globalsAddress = rt != nullptr ? rt->transparent.globals : globals;
+                          const DeviceRef<GlobalData> globalsAddress = rt != nullptr ? rt->transparent.globals : globals;
                           const GlassLayerRange range = glassLayerRange(drawCount, in.hasGlass && !in.rtRefraction,
                                                                         second);
                           if (range.empty() && !taaTargets) {

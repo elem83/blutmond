@@ -65,7 +65,7 @@ auto Gbuffer::velocityDesc() const -> rg::TextureDesc {
     return fullDesc(kVelocityFormat);
 }
 
-void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, gfx::DeviceAddress globals,
+void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, DeviceRef<GlobalData> globals,
                      gfx::DeviceAddress meshletInstancesHead) {
     GenGbufferPush push{};
     push.globals = {globals};

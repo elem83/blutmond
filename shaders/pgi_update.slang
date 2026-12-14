@@ -11,6 +11,7 @@
 //  * the probe state: lattice coordinate, age + 1, and the "inside geometry" flag (more than 25% of the rays hit back faces).
 // After the probe GI of Timberdoodle (pgi_update.hlsl: perceptual lerp, firefly suppression relative to the previous irradiance,
 // octahedral texel border; Copyright 2023 Patrick Ahrens, Matej Sakmary, Apache License 2.0) and DDGI.
+#include "common/buffer_heap.slang"
 #include "common/pgi.slang"
 #include "../src/shared/shading.inl"
 
@@ -68,8 +69,8 @@ int2 gutterSource(int2 t, int res)
 [numthreads(64, 1, 1)]
 void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
 {
-    GlobalData* g = pc.globals;
-    PgiData* d = g->pgi;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    PgiData* d = g.pgi;
     const uint slot = gid.x;
     uint cascadeIndex;
     int3 stable;
@@ -77,7 +78,7 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     const PgiCascade cas = d->cascades[cascadeIndex];
     const int3 lattice = pgiExpectedLattice(d, cas, stable);
     const PgiProbeState st = d->probes[slot];
-    if (!pgiProbeScheduled(d, slot, st, lattice, g->frame_index)) {
+    if (!pgiProbeScheduled(d, slot, st, lattice, g.frame_index)) {
         return;
     }
     const bool fresh = any(st.lattice != lattice);
@@ -92,7 +93,7 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     // Rays of this probe: directions as the trace pass generated them.
-    const float2 jitter = pgiJitter(slot, g->frame_index);
+    const float2 jitter = pgiJitter(slot, g.frame_index);
     const float traceRes = float(d->trace_res);
     for (uint r = tid; r < d->rays; r += PGI_GROUP_SIZE) {
         const float4 tr = d->trace[slot * d->rays + r];

@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "frame/frame.hpp"
+#include "gfx/bindless.hpp"
 #include "gfx/context.hpp"
 #include "gfx/resources.hpp"
 #include "gfx/swapchain.hpp"
@@ -13,11 +14,10 @@
 
 class GlobalsRing {
    public:
-    explicit GlobalsRing(const Context& ctx);
-    // Declare mode: no device objects; upload() must not be called.
+    GlobalsRing(const Context& ctx, Bindless& bindless);
     explicit GlobalsRing(frame::CreateMode mode);
 
-    auto upload(uint32_t frameIndex, const GlobalData& data) -> gfx::DeviceAddress;
+    auto upload(uint32_t frameIndex, const GlobalData& data) -> DeviceRef<GlobalData>;
 
     auto buffer(uint32_t frameIndex) const -> const Buffer& {
         return buffers_[frameIndex % kFramesInFlight];
@@ -26,6 +26,7 @@ class GlobalsRing {
    private:
     const Context* ctx_;
     std::array<Buffer, kFramesInFlight> buffers_;
+    std::array<uint32_t, kFramesInFlight> slots_{};
 };
 
 inline auto sunDirection(float azimuth, float elevation) -> glm::vec3 {

@@ -116,7 +116,7 @@ auto Gtao::resourceSlot(const uint32_t index) const -> frame::ResourceSlot {
             .storageSlot = historyStorage_[i]};
 }
 
-auto Gtao::record(rg::RenderGraph& graph, const GtaoRgInputs& in, gfx::DeviceAddress globals,
+auto Gtao::record(rg::RenderGraph& graph, const GtaoRgInputs& in, DeviceRef<GlobalData> globals,
                   const GtaoSettings& settings, const std::function<void(uint32_t)>& stageDone) -> rg::TextureHandle {
     const gfx::Extent2D size = workingExtent();
     const GtaoQuality quality = gtaoQuality(settings.quality);

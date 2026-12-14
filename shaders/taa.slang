@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
 #include "common/taa_math.slang"
@@ -53,14 +54,14 @@ float3 sanitize(float3 c)
 [numthreads(8, 8, 1)]
 void taaResolve(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;
-    if (any(px >= g->render_size)) {
+    if (any(px >= g.render_size)) {
         return;
     }
     const int2 ip = int2(px);
-    const int2 hi = int2(g->render_size) - 1;
-    const float2 size = float2(g->render_size);
+    const int2 hi = int2(g.render_size) - 1;
+    const float2 size = float2(g.render_size);
 
     float3 moment1 = float3(0.0, 0.0, 0.0);
     float3 moment2 = float3(0.0, 0.0, 0.0);

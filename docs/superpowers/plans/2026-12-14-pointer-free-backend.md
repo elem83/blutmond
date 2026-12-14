@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - No comments in code (zero new comments).
-- Vulkan default build and cube screenshot MD5 `ef004a8f45c509d19a5b12309e20149c` must stay green after every task.
+- Vulkan default build must stay green after every task, with cube pixel-diff vs the pre-migration baseline at temporal-noise level (PNG MD5 is unstable run-to-run on unchanged code; verified Task 1).
 - Struct sizes/offsets must not move during migration (BMRef is 8 bytes like DevicePtr); update `static_assert`s only when a field's type changes.
 - Metal compile proof per migrated shader: `spirv-cross --msl --msl-version 30000 --msl-argument-buffers --msl-argument-buffer-tier 2 --msl-device-argument-buffer 0 --msl-discrete-descriptor-set 1` then `xcrun metal -c`.
 

@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/cull_util.slang"
 
 #ifdef BLUTMOND_METAL
@@ -20,8 +21,8 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
     if ((inst.flags & MESH_INSTANCE_FLAG_TRANSPARENT) != 0u) {
         return;  // glass / forward list: drawn by the transparency pass, never in the visbuffer
     }
-    GlobalData* g = pc.globals;
-    GPUMesh* meshes = g->scene.meshes;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    GPUMesh* meshes = g.scene.meshes;
 
     const uint meshletCount = meshes[inst.mesh_index].meshlet_count;
     if (meshletCount == 0) {
@@ -29,11 +30,11 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
     }
 
     if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
-        const Transform3x4 xf = g->scene.entity_transforms[inst.entity_index];
+        const Transform3x4 xf = g.scene.entity_transforms[inst.entity_index];
         const bool skinned = meshes[inst.mesh_index].joints != nullptr;
         WorldSphere s = transformSphere(xf, meshes[inst.mesh_index].bounding_sphere, inst.radius_scale);
-        if (skinned && g->scene.entity_bounds != nullptr) {
-            const float4 bounds = g->scene.entity_bounds[inst.entity_index];
+        if (skinned && g.scene.entity_bounds != nullptr) {
+            const float4 bounds = g.scene.entity_bounds[inst.entity_index];
             if (bounds.w > 0.0) {
                 s.center = bounds.xyz;
                 s.radius = bounds.w;
@@ -43,13 +44,13 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
         }
         if (!sphereInFrustum(g, s)) {
             if (statsEnabled(g, pc.pass)) {
-                bmReadbackAddMeshesFrustum(g->readback, 1);
+                bmReadbackAddMeshesFrustum(g.readback, 1);
             }
             return;
         }
         if ((pc.settings & CULL_SETTING_HIZ) != 0 && (pc.settings & CULL_SETTING_NO_HIZ_MESHES) == 0 && !skinned && hizOccludedMesh(g, xf, meshes[inst.mesh_index].aabb, pc.pass)) {
             if (statsEnabled(g, pc.pass)) {
-                bmReadbackAddMeshesOcclusion(g->readback, 1);
+                bmReadbackAddMeshesOcclusion(g.readback, 1);
             }
             return;
         }

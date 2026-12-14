@@ -54,7 +54,7 @@ auto LightsPool::prepare(const uint32_t ringSlot) -> LightsFrame {
     return {.lights = b.addr, .lightsMask = b.addr + offsetof(LightsRegion, mask), .count = count_, .valid = true};
 }
 
-void LightsPool::recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, const gfx::DeviceAddress globals) {
+void LightsPool::recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, const DeviceRef<GlobalData> globals) {
     const CullLightsPush push{.globals = {globals}};
     rg::PassUsageVisitor usages;
     usages.buffer(lights, rg::UsageMode::Write, kCompute, kWrite);

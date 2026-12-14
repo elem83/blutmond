@@ -39,7 +39,7 @@ class Transmittance final {
     Transmittance(const Transmittance&) = delete;
     auto operator=(const Transmittance&) -> Transmittance& = delete;
 
-    auto record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, gfx::DeviceAddress globals, gfx::Extent2D extent,
+    auto record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, DeviceRef<GlobalData> globals, gfx::Extent2D extent,
                 uint32_t scale, uint32_t rays, uint32_t maxGlassLayers) -> rg::TextureHandle;
 
     auto use() const -> TransmittanceUse { return use_; }

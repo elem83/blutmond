@@ -3,6 +3,7 @@
 // Colour: the probe's irradiance for an upward normal (Reinhard + gamma) for usable probes, magenta = inside geometry, dark
 // yellow = stale / never updated. A dark ring makes the discs readable.
 // Debug view of Timberdoodle's PGI (pgi_debug_draw_probes.hlsl) reduced to a screen space disc overlay.
+#include "common/buffer_heap.slang"
 #include "common/pgi.slang"
 #include "../src/shared/shading.inl"
 
@@ -20,8 +21,8 @@
 [numthreads(64, 1, 1)]
 void pgiDebugProbes(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
-    PgiData* d = g->pgi;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    PgiData* d = g.pgi;
     if (tid.x >= d->probes_per_cascade) {
         return;
     }
@@ -34,18 +35,18 @@ void pgiDebugProbes(uint3 tid : SV_DispatchThreadID)
     const int3 lattice = pgiExpectedLattice(d, cas, stable);
     const PgiProbeState st = d->probes[slot];
     const float3 pos = pgiProbePosition(cas, lattice, st);  // nominal + relocation offset (a slot of another lattice coordinate has offset of that one: only a hint, it is drawn stale)
-    const float4 clip = mul(g->camera.view_proj, float4(pos, 1.0));
-    if (clip.w <= g->camera.near_plane) {
+    const float4 clip = mul(g.camera.view_proj, float4(pos, 1.0));
+    if (clip.w <= g.camera.near_plane) {
         return;
     }
     const float2 ndc = clip.xy / clip.w;
     if (any(abs(ndc) > 1.0)) {
         return;
     }
-    const float2 pxf = (ndc * 0.5 + 0.5) * float2(g->render_size);
+    const float2 pxf = (ndc * 0.5 + 0.5) * float2(g.render_size);
     const int2 center = int2(pxf);
     const float sceneDepth = depthTex[NonUniformResourceIndex(pc.depth_slot)].Load(int3(center, 0));
-    const float sceneZ = sceneDepth > 0.0 ? g->camera.near_plane / sceneDepth : 1.0e30;
+    const float sceneZ = sceneDepth > 0.0 ? g.camera.near_plane / sceneDepth : 1.0e30;
     if (clip.w > sceneZ + 0.05 * cas.spacing) {
         return;  // behind the visible surface
     }
@@ -61,7 +62,7 @@ void pgiDebugProbes(uint3 tid : SV_DispatchThreadID)
         const float3 mapped = a / (1.0 + a);
         color = pow(mapped * 1.6, 1.0 / 2.2);
     }
-    const float focalPx = g->camera.proj[1][1] * 0.5 * float(g->render_size.y);
+    const float focalPx = g.camera.proj[1][1] * 0.5 * float(g.render_size.y);
     const float radius = clamp(0.12 * cas.spacing / clip.w * focalPx, 2.5, 14.0);
     const int r = int(ceil(radius));
     for (int y = -r; y <= r; ++y) {
@@ -71,7 +72,7 @@ void pgiDebugProbes(uint3 tid : SV_DispatchThreadID)
                 continue;
             }
             const int2 p = center + int2(x, y);
-            if (any(p < 0) || any(p >= int2(g->render_size))) {
+            if (any(p < 0) || any(p >= int2(g.render_size))) {
                 continue;
             }
             ldrImg[NonUniformResourceIndex(pc.ldr_slot)][uint2(p)] = float4(dist > radius - 1.5 ? float3(0.0, 0.0, 0.0) : color, 1.0);

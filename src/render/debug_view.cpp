@@ -42,7 +42,7 @@ DebugView::DebugView(const Context& ctx, Bindless& bindless, gfx::Format colorFo
 
 void DebugView::record(rg::RenderGraph& graph, rg::TextureHandle color, rg::TextureHandle visbuffer,
                        rg::TextureHandle depth, rg::BufferHandle meshlets, gfx::Extent2D extent,
-                       gfx::DeviceAddress globals, const DebugViewSettings& settings,
+                       DeviceRef<GlobalData> globals, const DebugViewSettings& settings,
                        std::optional<rg::TextureHandle> hiz, uint32_t hizMips) {
     constexpr gfx::Stage kFragment = gfx::Stage::FragmentShader;
     rg::PassUsageVisitor usages;

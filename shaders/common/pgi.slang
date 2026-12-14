@@ -237,7 +237,7 @@ float pgiProbeFactor(PgiData* d, uint slot, float3 probePos, float3 surfacePos, 
     return weight * cheb;
 }
 
-void pgiSampleCascade(GlobalData* g, PgiData* d, uint c, float3 surfacePos, float3 samplePos, float3 N, float3 specDir, bool wantSpec, out float3 avgN, out float3 avgSpec, out float validWeight)
+void pgiSampleCascade(GlobalData g, PgiData* d, uint c, float3 surfacePos, float3 samplePos, float3 N, float3 specDir, bool wantSpec, out float3 avgN, out float3 avgSpec, out float validWeight)
 {
     const PgiCascade cas = d->cascades[c];
     const float3 grid = samplePos * cas.inv_spacing - PGI_LATTICE_OFFSET - float3(cas.base);
@@ -314,9 +314,9 @@ float pgiWorldEdgeFade(PgiData* d, PgiCascade cas, float3 samplePos)
     return smoothstep(0.0, 1.0, min(m.x, min(m.y, m.z)));
 }
 
-float3 pgiSampleRadianceEx(GlobalData* g, float3 pos, float3 Ng, float3 N, float3 V, float3 specDir, bool wantSpec, bool ambientFallback, out float3 spec, out float confidence, out float handedDown)
+float3 pgiSampleRadianceEx(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, float3 specDir, bool wantSpec, bool ambientFallback, out float3 spec, out float confidence, out float handedDown)
 {
-    PgiData* d = g->pgi;
+    PgiData* d = g.pgi;
     const float sel = pgiSelectCascade(d, pos - d->camera);
     const uint lower = uint(floor(sel));
     const float f = sel - float(lower);
@@ -355,14 +355,14 @@ float3 pgiSampleRadianceEx(GlobalData* g, float3 pos, float3 Ng, float3 N, float
     ambientShare += carry;
     confidence = 1.0 - ambientShare;
     if (ambientFallback) {
-        acc += ambientShare * ambientRadiance(N, g->ambient, g) * 0.5;
-        accSpec += ambientShare * ambientRadiance(specDir, g->ambient, g) * 0.5;
+        acc += ambientShare * ambientRadiance(N, g.ambient, g) * 0.5;
+        accSpec += ambientShare * ambientRadiance(specDir, g.ambient, g) * 0.5;
     }
     spec = accSpec;
     return acc;
 }
 
-float3 pgiSampleRadiance(GlobalData* g, float3 pos, float3 Ng, float3 N, float3 V, float3 specDir, bool wantSpec, bool ambientFallback, out float3 spec, out float confidence)
+float3 pgiSampleRadiance(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, float3 specDir, bool wantSpec, bool ambientFallback, out float3 spec, out float confidence)
 {
     float handedDown;
     return pgiSampleRadianceEx(g, pos, Ng, N, V, specDir, wantSpec, ambientFallback, spec, confidence, handedDown);
@@ -418,9 +418,9 @@ float3 pgiHeat(float v)
 }
 
 // --gi-debug 8 / 9 / 10 (see pgiDebugColor): probe quality, abrupt weight changes, dominant probe.
-float3 pgiDebugProbeView(GlobalData* g, float3 pos, float3 Ng, float3 N, float3 V, uint mode)
+float3 pgiDebugProbeView(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, uint mode)
 {
-    PgiData* d = g->pgi;
+    PgiData* d = g.pgi;
     const float sel = pgiSelectCascade(d, pos - d->camera);
     const uint c = min(uint(floor(sel)), d->cascade_count - 1u);
     const PgiCascade cas = d->cascades[c];
@@ -473,9 +473,9 @@ float3 pgiDebugProbeView(GlobalData* g, float3 pos, float3 Ng, float3 N, float3 
     return pgiHeat(worst * 5.0);
 }
 
-float3 pgiDebugColor(GlobalData* g, float3 pos, float3 Ng, float3 N, float3 V, uint mode)
+float3 pgiDebugColor(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, uint mode)
 {
-    PgiData* d = g->pgi;
+    PgiData* d = g.pgi;
     if (mode >= 11u) {
         float3 sp;
         float cf;
@@ -532,13 +532,13 @@ float3 pgiDebugColor(GlobalData* g, float3 pos, float3 Ng, float3 N, float3 V, u
     return float3(conf, conf, conf);
 }
 
-float3 pgiUpsampleHalf(GlobalData* g, uint2 px, float viewZ, float3 N, uint gbufDepthSlot, uint gbufNormalSlot)
+float3 pgiUpsampleHalf(GlobalData g, uint2 px, float viewZ, float3 N, uint gbufDepthSlot, uint gbufNormalSlot)
 {
-    PgiData* d = g->pgi;
+    PgiData* d = g.pgi;
     const float2 t = float2(px) * 0.5;
     const int2 i0 = int2(floor(t));
     const float2 f = t - float2(i0);
-    const int2 hmax = int2((g->render_size + 1u) / 2u) - 1;
+    const int2 hmax = int2((g.render_size + 1u) / 2u) - 1;
     float3 acc = float3(0.0, 0.0, 0.0);
     float wsum = 0.0;
     float3 nearest = float3(0.0, 0.0, 0.0);

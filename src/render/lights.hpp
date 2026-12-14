@@ -45,7 +45,7 @@ class LightsPool {
         return count_;
     }
 
-    void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, gfx::DeviceAddress globals);
+    void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, DeviceRef<GlobalData> globals);
     // Byte size of one ring slot, for the registry entry (the same in declare and device mode).
     static constexpr auto bufferSize() -> gfx::DeviceSize {
         return sizeof(LightsRegion);

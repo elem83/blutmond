@@ -117,7 +117,7 @@ auto Reflection::outputDesc() const -> rg::TextureDesc {
 }
 
 auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, const ReflectionSettings& settings,
-                        const frame::HistoryFrame history, gfx::DeviceAddress globals) -> rg::TextureHandle {
+                        const frame::HistoryFrame history, DeviceRef<GlobalData> globals) -> rg::TextureHandle {
     const gfx::Extent2D work = workingExtent();
     rg::RenderGraph& g = graph;
     const rg::TextureHandle raw = g.createTexture(rawDesc(), "reflection.raw");

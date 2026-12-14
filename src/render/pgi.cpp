@@ -219,7 +219,7 @@ auto Pgi::prepare(uint32_t ringSlot, const glm::vec3& camera) -> gfx::DeviceAddr
     return b.addr;
 }
 
-void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, gfx::DeviceAddress globals) {
+void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<GlobalData> globals) {
     constexpr gfx::Stage kTransfer = gfx::Stage::AllTransfer;
     if (!cleared_) {
         cleared_ = true;
@@ -312,7 +312,7 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, gfx::DeviceAddre
     }
 }
 
-void Pgi::recordDebugProbes(rg::RenderGraph& graph, gfx::DeviceAddress globals, rg::TextureHandle ldr, uint32_t ldrSlot,
+void Pgi::recordDebugProbes(rg::RenderGraph& graph, DeviceRef<GlobalData> globals, rg::TextureHandle ldr, uint32_t ldrSlot,
                             rg::TextureHandle depth, rg::TextureHandle irradianceHandle, rg::BufferHandle probes,
                             uint32_t cascade) {
     const PgiDebugPush push{.globals = {globals}, .depth_slot = 0, .ldr_slot = ldrSlot, .cascade = cascade};

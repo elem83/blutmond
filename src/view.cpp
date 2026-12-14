@@ -41,7 +41,7 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
       exposure_(ctx, bindless, upload),
       bloom_(ctx, bindless, extent),
       tonemap_(ctx, bindless, *ldr_),
-      globals_(ctx),
+      globals_(ctx, bindless),
       fallbacks_(frame::CreateMode::Device, &ctx, &bindless, &upload),
       emptyInstances_(
           createBuffer(ctx, sizeof(MeshInstancesHead), gfx::BufferUsage::Storage, MemKind::HostSequential)) {

@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/cull_util.slang"
 #include "../src/shared/csm.inl"
 
@@ -32,18 +33,18 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
     if ((inst.flags & MESH_INSTANCE_FLAG_TRANSPARENT) != 0u) {
         return;
     }
-    GlobalData* g = pc.globals;
-    GPUMesh* meshes = g->scene.meshes;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    GPUMesh* meshes = g.scene.meshes;
     const uint meshletCount = meshes[inst.mesh_index].meshlet_count;
     if (meshletCount == 0) {
         return;
     }
     if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
-        const Transform3x4 xf = g->scene.entity_transforms[inst.entity_index];
+        const Transform3x4 xf = g.scene.entity_transforms[inst.entity_index];
         const bool skinned = meshes[inst.mesh_index].joints != nullptr;
         WorldSphere s = transformSphere(xf, meshes[inst.mesh_index].bounding_sphere, inst.radius_scale);
-        if (skinned && g->scene.entity_bounds != nullptr) {
-            const float4 bounds = g->scene.entity_bounds[inst.entity_index];
+        if (skinned && g.scene.entity_bounds != nullptr) {
+            const float4 bounds = g.scene.entity_bounds[inst.entity_index];
             if (bounds.w > 0.0) {
                 s.center = bounds.xyz;
                 s.radius = bounds.w;

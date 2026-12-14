@@ -67,7 +67,7 @@ class Reflection final : public ScreenResources {
 
     // Declares the reflection passes and returns the full-resolution output (sampled by shading).
     auto record(rg::RenderGraph& graph, const ReflectionRgInputs& in, const ReflectionSettings& settings,
-                frame::HistoryFrame history, gfx::DeviceAddress globals) -> rg::TextureHandle;
+                frame::HistoryFrame history, DeviceRef<GlobalData> globals) -> rg::TextureHandle;
 
    private:
     void createImages(gfx::Extent2D extent);

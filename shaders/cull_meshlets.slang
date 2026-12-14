@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/cull_util.slang"
 
 #ifdef BLUTMOND_METAL
@@ -13,8 +14,8 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
 {
     WorkExpansionHead* work = pc.work;
     MeshletInstancesHead* head = pc.meshlet_head;
-    GlobalData* g = pc.globals;
-    GPUMesh* meshes = g->scene.meshes;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    GPUMesh* meshes = g.scene.meshes;
 
     const uint threadCount = work->thread_count;
     const uint argCount = min(work->arg_count, pc.args_capacity);
@@ -46,7 +47,7 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                 pc.instance_materials != nullptr ? pc.instance_materials[entityIndex] : MESH_INSTANCE_MATERIAL_USE_MESH;
             materialIndex = overrideMaterial != MESH_INSTANCE_MATERIAL_USE_MESH ? overrideMaterial
                                                                                 : meshes[meshIndex].material_index;
-            materialIndex = bmMaterialRow(g->scene, materialIndex);
+            materialIndex = bmMaterialRow(g.scene, materialIndex);
             masked = (inst.flags & MESH_INSTANCE_FLAG_ALPHA_MASKED) != 0;
 
             const uint64_t key64 = uint64_t(arg.x) * uint64_t(pc.key_stride) + uint64_t(meshletIndex);
@@ -60,15 +61,15 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                 visible = true;
                 if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
                     const bool skinned = meshes[meshIndex].joints != nullptr;
-                    WorldSphere s = transformSphere(g->scene.entity_transforms[entityIndex],
+                    WorldSphere s = transformSphere(g.scene.entity_transforms[entityIndex],
                                                     skinned ? meshes[meshIndex].bounding_sphere
                                                             : meshes[meshIndex].meshlet_bounds[meshletIndex],
                                                     inst.radius_scale);
                     bool boundsValid = true;
                     if (skinned) {
                         boundsValid = false;
-                        if (g->scene.entity_bounds != nullptr) {
-                            const float4 bounds = g->scene.entity_bounds[entityIndex];
+                        if (g.scene.entity_bounds != nullptr) {
+                            const float4 bounds = g.scene.entity_bounds[entityIndex];
                             if (bounds.w > 0.0) {
                                 s.center = bounds.xyz;
                                 s.radius = bounds.w;
@@ -99,10 +100,10 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
 #ifdef BLUTMOND_METAL
     if (statsEnabled(g, pc.pass)) {
         if (culledFrustum) {
-            bmReadbackAddMeshletsFrustum(g->readback, 1);
+            bmReadbackAddMeshletsFrustum(g.readback, 1);
         }
         if (culledOcclusion) {
-            bmReadbackAddMeshletsOcclusion(g->readback, 1);
+            bmReadbackAddMeshletsOcclusion(g.readback, 1);
         }
     }
 #else
@@ -111,10 +112,10 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
         const uint occlusionCount = WaveActiveCountBits(culledOcclusion);
         if (WaveIsFirstLane()) {
             if (frustumCount > 0) {
-                bmReadbackAddMeshletsFrustum(g->readback, frustumCount);
+                bmReadbackAddMeshletsFrustum(g.readback, frustumCount);
             }
             if (occlusionCount > 0) {
-                bmReadbackAddMeshletsOcclusion(g->readback, occlusionCount);
+                bmReadbackAddMeshletsOcclusion(g.readback, occlusionCount);
             }
         }
     }

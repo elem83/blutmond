@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "gfx/graph.hpp"
+#include "shared/globals.inl"
 
 #include <optional>
 #include <string>
@@ -38,14 +39,14 @@ struct SceneFrameCaps {
 using Scene = SceneRuntime;
 
 struct ShadingRuntime {
-    gfx::DeviceAddress globals = 0;  // this frame's GlobalData upload (GlobalsRing::upload)
+    DeviceRef<GlobalData> globals{};  // this frame's GlobalData upload (GlobalsRing::upload)
     gfx::Extent2D extent{};          // HDR / dispatch extent (falls back to the declared extent when 0)
     uint32_t aoScale = 1;         // GTAO working-resolution divisor (--ao-scale)
     uint32_t shadowScale = 1;     // sun shadow resolution divisor (--shadow-scale)
 };
 
 struct GtaoRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     gfx::Extent2D extent{};  // working extent (falls back to the declared extent when 0)
     uint32_t scale = 2;
     float radius = 0.6F;
@@ -55,46 +56,46 @@ struct GtaoRuntime {
 };
 
 struct ShadowRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t scale = 1;
 };
 
 struct CsmRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     gfx::DeviceAddress data = 0;
     uint32_t frameSlot = 0;
 };
 
 struct PgiRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct TaaRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct ExposureRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     float dt = 1.0F / 60.0F;
 };
 
 struct BloomRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t samplerSlot = 0;
 };
 
 struct TonemapRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct DebugViewRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t view = 0;
     uint32_t hizMip = 0;
 };
 
 struct SceneChainRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     gfx::DeviceAddress meshInstances = 0;
     gfx::DeviceAddress meshletInstancesHead = 0;
     gfx::DeviceAddress instanceMaterials = 0;
@@ -113,18 +114,18 @@ struct SceneChainRuntime {
 };
 
 struct ReflectionRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     gfx::Extent2D extent{};  // full render extent (the reflection working extent is render / reflectionScale)
 };
 
 struct TransparencyRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t drawCount = 0;
     gfx::Extent2D extent{};
 };
 
 struct LightsRuntime {
-    gfx::DeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct ToolingRuntime {

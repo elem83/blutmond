@@ -27,7 +27,7 @@ constexpr uint32_t REFLECTION_FLAG_DUAL_LOBE = 4U;
 
 // One struct for every reflection entry point: the unused slots of an entry are 0 and never read.
 struct ReflectionPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     BM_PTR(MeshletInstancesHead) head;
     uint visbuffer_slot;   // trace: current visibility
     uint depth_slot;       // trace SSR / upsample: full-resolution reverse-Z depth

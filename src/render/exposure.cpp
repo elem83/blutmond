@@ -25,7 +25,7 @@ Exposure::Exposure(const Context& ctx, Bindless& bindless, UploadContext& upload
 
 void Exposure::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle visbuffer,
                       rg::BufferHandle histogram, rg::BufferHandle previousState, rg::BufferHandle currentState,
-                      const float dt, gfx::DeviceAddress globals) {
+                      const float dt, DeviceRef<GlobalData> globals) {
     ExposurePush push{};
     push.globals = {globals};
     push.hdr_slot = 0;  // filled from PassContext

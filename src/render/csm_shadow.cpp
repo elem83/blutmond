@@ -316,7 +316,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
             usages.buffer(targets.meshlets, rg::UsageMode::Read, geometryStage | gfx::Stage::FragmentShader, kRead);
             usages.buffer(targets.data, rg::UsageMode::Read, geometryStage, kRead);
             const uint32_t size = size_;
-            const gfx::DeviceAddress globalsFallback = in.globals;
+            const DeviceRef<GlobalData> globalsFallback = in.globals;
             graph.addPass("csm_depth_" + std::to_string(cascade), std::move(usages),
                           [this, depthHandle, cascade, size, csmAddr, globalsFallback](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                               const gfx::ImageView depthView = ctx.view(depthHandle);
@@ -339,7 +339,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                               cmd.setViewport(viewport);
                               cmd.setScissor(scissor);
                               cmd.bindBindless(gfx::BindPoint::Graphics);
-                              gfx::DeviceAddress globalsAddr = globalsFallback;
+                              DeviceRef<GlobalData> globalsAddr = globalsFallback;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                                   globalsAddr = rt->scene.globals;
                               }

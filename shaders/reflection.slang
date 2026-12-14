@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
 #include "common/brdf.slang"
@@ -58,27 +59,27 @@ float3 reflectionSampleGGX(float3 n, float3 v, float roughness, float2 u)
     return reflect(-v, h);
 }
 
-float3 reflectionFallback(GlobalData* g, float3 r)
+float3 reflectionFallback(GlobalData g, float3 r)
 {
-    return ambientRadiance(r, g->ambient, g);
+    return ambientRadiance(r, g.ambient, g);
 }
 
-float3 reflectionSsr(GlobalData* g, uint2 px, float3 p, float3 r)
+float3 reflectionSsr(GlobalData g, uint2 px, float3 p, float3 r)
 {
     if (pc.color_slot == 0u || (pc.flags & REFLECTION_FLAG_HISTORY_VALID) == 0u) {
         return reflectionFallback(g, r);
     }
-    const float nearPlane = g->camera.near_plane;
+    const float nearPlane = g.camera.near_plane;
     float t = 0.15;
     float step = 0.35;
     [loop]
     for (uint i = 0u; i < pc.max_steps; ++i) {
         const float3 q = p + r * t;
-        const float4 vq = mul(g->camera.view, float4(q, 1.0));
+        const float4 vq = mul(g.camera.view, float4(q, 1.0));
         if (vq.z > -nearPlane) {
             break;
         }
-        const float4 clip = mul(g->camera.proj, float4(vq.xyz, 1.0));
+        const float4 clip = mul(g.camera.proj, float4(vq.xyz, 1.0));
         if (clip.w <= 0.0) {
             break;
         }
@@ -86,13 +87,13 @@ float3 reflectionSsr(GlobalData* g, uint2 px, float3 p, float3 r)
         if (any(abs(ndc) > 1.0)) {
             break;
         }
-        const uint2 sp = min(uint2((ndc * 0.5 + 0.5) * float2(g->render_size)), g->render_size - 1u);
+        const uint2 sp = min(uint2((ndc * 0.5 + 0.5) * float2(g.render_size)), g.render_size - 1u);
         const float depth = depthTex[pc.depth_slot].Load(int3(int2(sp), 0));
         if (depth > 0.0) {
             const float sceneZ = nearPlane / depth;
             const float rayZ = -vq.z;
             if (rayZ >= sceneZ && rayZ - sceneZ < max(0.15, sceneZ * 0.06)) {
-                const float4 prevClip = mul(g->prev_view_proj_unjittered, float4(q, 1.0));
+                const float4 prevClip = mul(g.prev_view_proj_unjittered, float4(q, 1.0));
                 if (prevClip.w > 0.0) {
                     const float2 uv = prevClip.xy / prevClip.w * 0.5 + 0.5;
                     if (all(uv >= 0.0) && all(uv <= 1.0)) {
@@ -111,13 +112,13 @@ float3 reflectionSsr(GlobalData* g, uint2 px, float3 p, float3 r)
     return reflectionFallback(g, r);
 }
 
-float reflectionAo(GlobalData* g, uint2 full)
+float reflectionAo(GlobalData g, uint2 full)
 {
     if (pc.ao_slot == 0u) {
         return 1.0;
     }
     const uint s = max(pc.ao_scale, 1u);
-    const uint2 aoSize = max((uint2(g->render_size) + s - 1u) / s, uint2(1, 1));
+    const uint2 aoSize = max((uint2(g.render_size) + s - 1u) / s, uint2(1, 1));
     const uint2 q = min(full / s, aoSize - 1u);
     return aoTex[pc.ao_slot].Load(int3(int2(q), 0));
 }
@@ -130,8 +131,8 @@ void reflectionTrace(uint3 tid : SV_DispatchThreadID)
     if (any(px >= uint2(pc.size_x, pc.size_y))) {
         return;
     }
-    GlobalData* g = pc.globals;
-    const uint2 full = min(uint2((float2(px) + 0.5) * float(pc.scale)), g->render_size - 1u);
+    GlobalData g = bmLoadGlobals(pc.globals);
+    const uint2 full = min(uint2((float2(px) + 0.5) * float(pc.scale)), g.render_size - 1u);
     const uint id = visTex[pc.visbuffer_slot].Load(int3(int2(full), 0));
     if (id == INVALID_TRIANGLE_ID) {
         outTex[pc.out_slot][px] = float4(0.0, 0.0, 0.0, -1.0);
@@ -140,14 +141,14 @@ void reflectionTrace(uint3 tid : SV_DispatchThreadID)
     const TriangleGeometry geo = visgeo_triangle_data(id, g, pc.head, float2(full) + 0.5);
     const SurfaceSample s = evalSurfaceRT(g, geo);
     const float3 n = s.normal;
-    const float3 v = normalize(g->camera.position - geo.worldPos);
+    const float3 v = normalize(g.camera.position - geo.worldPos);
     const float rough = clamp(s.roughness, MIN_ROUGHNESS, 1.0);
     // Clearcoat inputs for the reflection lobe split.
     const float3 nc = s.clearcoat_normal;
     const float coatF0 = iorF0(s.ior);
     const float coatW = clearcoatWeight(s.clearcoat, coatF0, dot(nc, v));
     const float coatRough = clamp(s.clearcoat_roughness, MIN_ROUGHNESS, 1.0);
-    const uint seed = reflectionHash(px.x, px.y, g->frame_index);
+    const uint seed = reflectionHash(px.x, px.y, g.frame_index);
     float3 r = n;
     if (rough <= pc.roughness_cut) {
         const float2 u = reflectionUintToFloat2(seed);
@@ -163,11 +164,11 @@ void reflectionTrace(uint3 tid : SV_DispatchThreadID)
         TraceParams tp;
         tp.max_bounces = 1u;
         tp.max_transmissive = 1u;
-        tp.shadow_rays = g->enable_shadows != 0u ? 1u : 0u;
+        tp.shadow_rays = g.enable_shadows != 0u ? 1u : 0u;
         tp.flags = TRACE_SKY | TRACE_PGI | TRACE_ALPHA;
         tp.min_roughness = MIN_ROUGHNESS;
         tp.max_distance = pc.max_distance;
-        const float3 origin = geo.worldPos + geo.geometricNormal * (g->shadow_bias + 1.0e-4);
+        const float3 origin = geo.worldPos + geo.geometricNormal * (g.shadow_bias + 1.0e-4);
         const uint rayCount = max(pc.rays, 1u);
         float3 sumRadiance = float3(0.0);
         float sumHit = 0.0;
@@ -211,11 +212,11 @@ void reflectionTrace(uint3 tid : SV_DispatchThreadID)
                 TraceParams ctp;
                 ctp.max_bounces = 1u;
                 ctp.max_transmissive = 1u;
-                ctp.shadow_rays = g->enable_shadows != 0u ? 1u : 0u;
+                ctp.shadow_rays = g.enable_shadows != 0u ? 1u : 0u;
                 ctp.flags = TRACE_SKY | TRACE_PGI | TRACE_ALPHA;
                 ctp.min_roughness = MIN_ROUGHNESS;
                 ctp.max_distance = pc.max_distance;
-                const float3 corigin = geo.worldPos + geo.geometricNormal * (g->shadow_bias + 1.0e-4);
+                const float3 corigin = geo.worldPos + geo.geometricNormal * (g.shadow_bias + 1.0e-4);
                 const TraceResult chit = traceRadiance(g, corigin, cr, ctp, seed ^ 0x517cc1b7u);
                 coatRad = chit.radiance;
             } else {
@@ -269,7 +270,7 @@ void reflectionTemporal(uint3 tid : SV_DispatchThreadID)
         return;
     }
     const float2 full = (float2(px) + 0.5) * float(pc.scale);
-    const float2 velocity = velocityTex[pc.velocity_slot].Load(int3(int2(min(uint2(full), uint2(pc.globals->render_size) - 1u)), 0));
+    const float2 velocity = velocityTex[pc.velocity_slot].Load(int3(int2(min(uint2(full), uint2(bmLoadGlobals(pc.globals).render_size) - 1u)), 0));
     const float2 prev = (float2(px) + 0.5 - velocity / float(pc.scale)) / float2(pc.size_x, pc.size_y);
     if (any(prev < 0.0) || any(prev > 1.0)) {
         outTex[pc.out_slot][px] = current;
@@ -324,8 +325,8 @@ void reflectionSpatial(uint3 tid : SV_DispatchThreadID)
         outTex[pc.out_slot][px] = float4(0.0, 0.0, 0.0, -1.0);
         return;
     }
-    const uint2 fullC = min(uint2((float2(px) + 0.5) * float(pc.scale)), uint2(pc.globals->render_size) - 1u);
-    const uint2 halfC = min(fullC / 2u, max(uint2(pc.globals->render_size) / 2u, uint2(1, 1)) - 1u);
+    const uint2 fullC = min(uint2((float2(px) + 0.5) * float(pc.scale)), uint2(bmLoadGlobals(pc.globals).render_size) - 1u);
+    const uint2 halfC = min(fullC / 2u, max(uint2(bmLoadGlobals(pc.globals).render_size) / 2u, uint2(1, 1)) - 1u);
     const float depthC = tex[pc.depth_half_slot].Load(int3(int2(halfC), 0)).x;
     const float3 normalC = tex[pc.normal_half_slot].Load(int3(int2(halfC), 0)).xyz;
     float3 sum = centre.rgb * 0.25;
@@ -346,8 +347,8 @@ void reflectionSpatial(uint3 tid : SV_DispatchThreadID)
             if (tap.a < 0.0) {
                 continue;
             }
-            const uint2 fullT = min(uint2((float2(q) + 0.5) * float(pc.scale)), uint2(pc.globals->render_size) - 1u);
-            const uint2 halfT = min(fullT / 2u, max(uint2(pc.globals->render_size) / 2u, uint2(1, 1)) - 1u);
+            const uint2 fullT = min(uint2((float2(q) + 0.5) * float(pc.scale)), uint2(bmLoadGlobals(pc.globals).render_size) - 1u);
+            const uint2 halfT = min(fullT / 2u, max(uint2(bmLoadGlobals(pc.globals).render_size) / 2u, uint2(1, 1)) - 1u);
             const float depthT = tex[pc.depth_half_slot].Load(int3(int2(halfT), 0)).x;
             const float3 normalT = tex[pc.normal_half_slot].Load(int3(int2(halfT), 0)).xyz;
             const float dz = abs(depthT - depthC);
@@ -371,14 +372,14 @@ void reflectionUpsample(uint3 tid : SV_DispatchThreadID)
     if (any(px >= uint2(pc.size_x, pc.size_y))) {
         return;
     }
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const float depthC = depthTex[pc.depth_slot].Load(int3(int2(px), 0));
     if (depthC <= 0.0) {
         outTex[pc.out_slot][px] = float4(0.0, 0.0, 0.0, -1.0);
         return;
     }
-    const float viewC = g->camera.near_plane / depthC;
-    const uint2 halfC = min(px / 2u, max(uint2(g->render_size) / 2u, uint2(1, 1)) - 1u);
+    const float viewC = g.camera.near_plane / depthC;
+    const uint2 halfC = min(px / 2u, max(uint2(g.render_size) / 2u, uint2(1, 1)) - 1u);
     const float3 normalC = tex[pc.normal_half_slot].Load(int3(int2(halfC), 0)).xyz;
     const float2 base = (float2(px) + 0.5) / float(pc.scale) - 0.5;
     const int2 b = int2(floor(base));
@@ -395,13 +396,13 @@ void reflectionUpsample(uint3 tid : SV_DispatchThreadID)
             if (tap.a < 0.0) {
                 continue;
             }
-            const uint2 tapFull = min(uint2((float2(q) + 0.5) * float(pc.scale)), uint2(g->render_size) - 1u);
+            const uint2 tapFull = min(uint2((float2(q) + 0.5) * float(pc.scale)), uint2(g.render_size) - 1u);
             const float tapDepth = depthTex[pc.depth_slot].Load(int3(int2(tapFull), 0));
             if (tapDepth <= 0.0) {
                 continue;
             }
-            const float viewT = g->camera.near_plane / tapDepth;
-            const uint2 halfT = min(tapFull / 2u, max(uint2(g->render_size) / 2u, uint2(1, 1)) - 1u);
+            const float viewT = g.camera.near_plane / tapDepth;
+            const uint2 halfT = min(tapFull / 2u, max(uint2(g.render_size) / 2u, uint2(1, 1)) - 1u);
             const float3 normalT = tex[pc.normal_half_slot].Load(int3(int2(halfT), 0)).xyz;
             const float wDepth = exp(-abs(viewT - viewC) / max(0.05 * viewC, 0.02));
             const float wNormal = pow(saturate(dot(normalC, normalT)), 16.0);

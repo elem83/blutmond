@@ -35,7 +35,7 @@ class Exposure {
     }
 
     void record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle visbuffer, rg::BufferHandle histogram,
-                rg::BufferHandle previousState, rg::BufferHandle currentState, float dt, gfx::DeviceAddress globals);
+                rg::BufferHandle previousState, rg::BufferHandle currentState, float dt, DeviceRef<GlobalData> globals);
 
    private:
     Bindless* bindless_;

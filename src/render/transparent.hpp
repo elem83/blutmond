@@ -70,7 +70,7 @@ class Transparent final {
     auto prepare(const InstanceSource& source, const CameraInfo& camera, uint32_t slot, float lodThreshold,
                  float viewportHeight) -> uint32_t;
 
-    void record(rg::RenderGraph& graph, const TransparentRgInputs& in, gfx::DeviceAddress globals, gfx::Extent2D extent);
+    void record(rg::RenderGraph& graph, const TransparentRgInputs& in, DeviceRef<GlobalData> globals, gfx::Extent2D extent);
 
    private:
     void createPipelines(const Context& ctx, Bindless& bindless, gfx::Format hdrFormat);

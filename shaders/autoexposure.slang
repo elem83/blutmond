@@ -8,6 +8,7 @@
 // is no divide by the previous exposure), the average is a plain weighted mean of the bin EVs (no percentile clip, no
 // compensation curve; the maths lives in common/exposure_math.slang with a tested CPU mirror in render/exposure_math.hpp),
 // and the adaptation is a single exponential in EV space.
+#include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
 #include "common/exposure_math.slang"
@@ -34,13 +35,13 @@ void genHistogram(uint3 tid : SV_DispatchThreadID, uint localIndex : SV_GroupInd
     sHist[localIndex] = 0u;
     GroupMemoryBarrierWithGroupSync();
 
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy * 2u;
-    if (all(px < g->render_size) && visTex[pc.visbuffer_slot].Load(int3(int2(px), 0)) != INVALID_TRIANGLE_ID) {
+    if (all(px < g.render_size) && visTex[pc.visbuffer_slot].Load(int3(int2(px), 0)) != INVALID_TRIANGLE_ID) {
         const float3 hdr = tex[pc.hdr_slot].Load(int3(int2(px), 0)).rgb;
         const uint bin = luminanceToBin(dot(hdr, PERCEIVED_LUMINANCE), EXPOSURE_MIN_EV, EXPOSURE_MAX_EV);
         if (bin != 0u) {
-            const float2 uv = (float2(px) + 1.0) / float2(g->render_size);
+            const float2 uv = (float2(px) + 1.0) / float2(g.render_size);
             InterlockedAdd(sHist[bin], exposureCentreWeight(uv.x, uv.y));
         }
     }
