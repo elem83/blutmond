@@ -52,12 +52,19 @@ class SlotAllocator {
     std::vector<Retired> retired_;
 };
 
+enum class BufferHeapKind : uint32_t {
+    Readback = 0,
+    Count = 1,
+};
+
 class Bindless {
    public:
     static constexpr uint32_t kMaxSampled = 65536;
     static constexpr uint32_t kMaxSamplers = 64;
     static constexpr uint32_t kMaxStorage = 4096;
     static constexpr uint32_t kPushConstantBytes = 128;
+    static constexpr uint32_t kBufferHeapBindingBase = 4;
+    static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {64};
 
     Bindless(const gfx::Context& ctx, UploadContext& upload);
     ~Bindless();
@@ -72,6 +79,8 @@ class Bindless {
     auto addStorage(const gfx::ImageView& view) -> std::optional<uint32_t>;
     void removeStorage(uint32_t storageIdx);
     auto addSampler(const gfx::Sampler& sampler) -> uint32_t;
+    auto addHeapBuffer(BufferHeapKind kind, const gfx::Buffer& buffer) -> std::optional<uint32_t>;
+    void removeHeapBuffer(BufferHeapKind kind, uint32_t slot);
     void setTlas(uint32_t slot, const gfx::AccelerationStructure& tlas);
     void remove(uint32_t sampledIdx);
 
@@ -105,6 +114,7 @@ class Bindless {
     SlotAllocator sampled_;
     SlotAllocator samplers_;
     SlotAllocator storage_;
+    std::vector<SlotAllocator> heapBuffers_;
     gfx::Image fallback_;
     bool accelerationBinding_ = false;
 };

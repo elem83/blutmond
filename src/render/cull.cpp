@@ -148,6 +148,7 @@ CullPasses::CullPasses(const Context& ctx, Bindless& bindless, uint32_t maxMeshI
                          gfx::BufferUsage::Storage, MemKind::Device)),
       commands_(createBuffer(ctx, kCommandBytes, kStorageIndirect, MemKind::Device)),
       stats_(createBuffer(ctx, sizeof(Readback), gfx::BufferUsage::Storage, MemKind::Device)) {
+    statsSlot_ = bindless.addHeapBuffer(BufferHeapKind::Readback, stats_).value_or(0xFFFFFFFFU);
     const ShaderModule meshesModule = loadShader(ctx, "cull_meshes");
     const ShaderModule meshletsModule = loadShader(ctx, "cull_meshlets");
     const ShaderModule commandsModule = loadShader(ctx, "write_commands");

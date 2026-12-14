@@ -2,6 +2,7 @@
 #include "../src/shared/cull.inl"
 #include "../src/shared/pgi.inl"
 #include "../src/shared/csm.inl"
+#include "common/buffer_heap.slang"
 
 [[vk::binding(0, 1)]] StructuredBuffer<LayoutCheck> probes;
 [[vk::binding(1, 1)]] StructuredBuffer<GlobalData> globalsBuf;
@@ -107,7 +108,9 @@ void csMain(uint3 tid : SV_DispatchThreadID)
     *q.workHeads[i].args = uint2(1, 2);
     *q.meshInstancesHeads[i].instances = (MeshInstance)0;
     *q.meshletHeads[i].instances = (MeshletInstance)0;
-    *q.globals[i].readback = (Readback)0;
+    if (!bmIsNull(q.globals[i].readback)) {
+        bmReadbacks[q.globals[i].readback.slot][q.globals[i].readback.elem] = (Readback)0;
+    }
 
     // buffer path
     acc += float(globalsBuf[i].frame_index + globalsBuf[i].debug_view + globalsBuf[i].render_size.x + globalsBuf[i].hiz.slot + globalsBuf[i].hiz.mip_count + globalsBuf[i].hiz.size.y) +

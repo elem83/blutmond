@@ -99,10 +99,10 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
 #ifdef BLUTMOND_METAL
     if (statsEnabled(g, pc.pass)) {
         if (culledFrustum) {
-            InterlockedAdd(g->readback->meshlets_culled_frustum, 1);
+            bmReadbackAddMeshletsFrustum(g->readback, 1);
         }
         if (culledOcclusion) {
-            InterlockedAdd(g->readback->meshlets_culled_occlusion, 1);
+            bmReadbackAddMeshletsOcclusion(g->readback, 1);
         }
     }
 #else
@@ -111,10 +111,10 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
         const uint occlusionCount = WaveActiveCountBits(culledOcclusion);
         if (WaveIsFirstLane()) {
             if (frustumCount > 0) {
-                InterlockedAdd(g->readback->meshlets_culled_frustum, frustumCount);
+                bmReadbackAddMeshletsFrustum(g->readback, frustumCount);
             }
             if (occlusionCount > 0) {
-                InterlockedAdd(g->readback->meshlets_culled_occlusion, occlusionCount);
+                bmReadbackAddMeshletsOcclusion(g->readback, occlusionCount);
             }
         }
     }

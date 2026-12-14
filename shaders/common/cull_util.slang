@@ -1,6 +1,7 @@
 // Shared helpers of the culling passes (cull_meshes, cull_meshlets, write_commands).
 #include "../../src/shared/cull.inl"
 #include "hiz.slang"
+#include "buffer_heap.slang"
 
 struct WorldSphere {
     float3 center;
@@ -46,5 +47,5 @@ bool hizOccludedSphere(GlobalData* g, WorldSphere s, uint pass)
 
 bool statsEnabled(GlobalData* g, uint pass)
 {
-    return pass == 2u && g->readback != nullptr;
+    return pass == 2u && !bmIsNull(g->readback);
 }

@@ -74,5 +74,5 @@ struct TaaFrame {
 };
 
 auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,
-                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView = 0, gfx::DeviceAddress readback = 0,
+                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView = 0, DeviceRef<Readback> readback = {},
                     const HizInfo& hiz = {}, const SunSettings& sun = {}, const TaaFrame* taa = nullptr) -> GlobalData;

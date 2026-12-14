@@ -112,6 +112,9 @@ class CullPasses {
     auto statsBuffer() const -> const Buffer& {
         return stats_;
     }
+    auto statsRef() const -> DeviceRef<Readback> {
+        return {.slot = statsSlot_, .elem = 0};
+    }
     // The other buffers of the chain (the renderer imports them for the rg tail).
     auto bitsBuffer() const -> const Buffer& {
         return bits_;
@@ -145,6 +148,7 @@ class CullPasses {
     Buffer bits_;
     Buffer commands_;
     Buffer stats_;
+    uint32_t statsSlot_ = 0xFFFFFFFFU;
     Pipeline cullMeshes_;
     Pipeline cullMeshlets_;
     Pipeline writeCommands_;
