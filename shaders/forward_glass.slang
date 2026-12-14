@@ -89,14 +89,12 @@ void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertic
                                                       : mul(draw.world, float4(localPos, 1.0)).xyz;
         const float4 clip = mul(g->camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
-        verts[v].position = clip;
-        verts[v].worldPos = world;
-        verts[v].worldNormal = skinBase != INVALID_SKIN
-                                   ? (hasNormals ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, draw.entity_index, vi))
-                                                 : float3(0.0, 1.0, 0.0))
-                                   : (hasNormals ? normalize(mul((float3x3)draw.world, morphedNormal(g, mesh, draw.entity_index, vi)))
-                                                 : float3(0.0, 1.0, 0.0));
-        verts[v].uv = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
+        const float3 worldNormal = skinBase != INVALID_SKIN
+                                       ? (hasNormals ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, draw.entity_index, vi))
+                                                     : float3(0.0, 1.0, 0.0))
+                                       : (hasNormals ? normalize(mul((float3x3)draw.world, morphedNormal(g, mesh, draw.entity_index, vi)))
+                                                     : float3(0.0, 1.0, 0.0));
+        verts[v] = GlassVertex(clip, world, worldNormal, hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -113,7 +111,7 @@ void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertic
         if (!twoSided && c0.w > 0.0 && c1.w > 0.0 && c2.w > 0.0) {
             culled = determinant(float3x3(c0.xyw, c1.xyw, c2.xyw)) * handedness >= 0.0;
         }
-        prims[t].cull = culled;
+        prims[t] = GlassPrim(culled);
     }
 }
 

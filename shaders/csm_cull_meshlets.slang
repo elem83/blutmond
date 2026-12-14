@@ -3,10 +3,10 @@
 
 [[vk::push_constant]] CsmCullMeshletsPush pc;
 
-bool sphereInCsmFrustum(CsmCascade* cascade, WorldSphere s)
+bool sphereInCsmFrustum(CsmCascade cascade, WorldSphere s)
 {
     for (uint i = 0; i < 6; ++i) {
-        const float4 plane = cascade->planes[i];
+        const float4 plane = cascade.planes[i];
         if (dot(plane.xyz, s.center) + plane.w < -s.radius) {
             return false;
         }
@@ -65,10 +65,21 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                         s.radius *= 2.0;
                     }
                 }
-                visible = sphereInCsmFrustum(&pc.csm->cascades[pc.cascade], s);
+                visible = sphereInCsmFrustum(pc.csm->cascades[pc.cascade], s);
             }
         }
     }
+#ifdef BLUTMOND_METAL
+    uint slot = 0;
+    bool stored = false;
+    if (visible) {
+        InterlockedAdd(head->count, 1, slot);
+        stored = slot < pc.capacity;
+        if (!stored) {
+            InterlockedOr(head->overflow, CULL_OVERFLOW_INSTANCES);
+        }
+    }
+#else
     const uint visibleCount = WaveActiveCountBits(visible);
     uint base = 0;
     if (visibleCount > 0 && WaveIsFirstLane()) {
@@ -80,6 +91,7 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     if (visible && !stored) {
         InterlockedOr(head->overflow, CULL_OVERFLOW_INSTANCES);
     }
+#endif
     if (stored) {
         MeshletInstance mi;
         mi.entity_index = entityIndex;
@@ -92,6 +104,22 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     }
     const bool inOpaque = stored && !masked;
     const bool inMasked = stored && masked;
+#ifdef BLUTMOND_METAL
+    if (inOpaque) {
+        uint opaqueSlot;
+        InterlockedAdd(head->list_count[MESHLET_LIST_OPAQUE], 1, opaqueSlot);
+        if (opaqueSlot < pc.capacity) {
+            head->lists[MESHLET_LIST_OPAQUE][opaqueSlot] = slot;
+        }
+    }
+    if (inMasked) {
+        uint maskedSlot;
+        InterlockedAdd(head->list_count[MESHLET_LIST_MASKED], 1, maskedSlot);
+        if (maskedSlot < pc.capacity) {
+            head->lists[MESHLET_LIST_MASKED][maskedSlot] = slot;
+        }
+    }
+#else
     const uint opaqueCount = WaveActiveCountBits(inOpaque);
     const uint maskedCount = WaveActiveCountBits(inMasked);
     uint opaqueBase = 0;
@@ -112,4 +140,5 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     if (inMasked) {
         head->lists[MESHLET_LIST_MASKED][maskedSlot] = slot;
     }
+#endif
 }

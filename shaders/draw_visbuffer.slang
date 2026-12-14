@@ -129,8 +129,7 @@ void meshMain(uint lane : SV_GroupIndex,
                                                       : transformPoint(xf, localPos);
         const float4 clip = mul(g->camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
-        verts[v].position = clip;
-        verts[v].uv = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
+        verts[v] = MeshVertex(clip, hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -142,7 +141,6 @@ void meshMain(uint lane : SV_GroupIndex,
     for (uint t = lane; t < ml.triangle_count; t += 32) {
         const uint3 idx = loadTriangleIndices(mesh, ml, t);
         tris[t] = idx;
-        prims[t].triangleId = (instanceIndex << TRIANGLE_ID_BITS) | t;
 
         const float4 c0 = sClip[idx.x];
         const float4 c1 = sClip[idx.y];
@@ -182,7 +180,7 @@ void meshMain(uint lane : SV_GroupIndex,
                 }
             }
         }
-        prims[t].cull = culled;
+        prims[t] = MeshPrim((instanceIndex << TRIANGLE_ID_BITS) | t, culled);
     }
 }
 

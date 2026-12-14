@@ -3,10 +3,10 @@
 
 [[vk::push_constant]] CsmCullMeshesPush pc;
 
-bool sphereInCsmFrustum(CsmCascade* cascade, WorldSphere s)
+bool sphereInCsmFrustum(CsmCascade cascade, WorldSphere s)
 {
     for (uint i = 0; i < 6; ++i) {
-        const float4 plane = cascade->planes[i];
+        const float4 plane = cascade.planes[i];
         if (dot(plane.xyz, s.center) + plane.w < -s.radius) {
             return false;
         }
@@ -46,7 +46,7 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
                 s.radius *= 2.0;
             }
         }
-        if (!sphereInCsmFrustum(&pc.csm->cascades[pc.cascade], s)) {
+        if (!sphereInCsmFrustum(pc.csm->cascades[pc.cascade], s)) {
             return;
         }
     }

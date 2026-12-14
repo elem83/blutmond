@@ -40,7 +40,7 @@ void spike_mesh(
     for (uint i = tid; i < 64; i += 32)
     {
         float f = float(i);
-        verts[i].position = float4(f, f, 0.0, 1.0);
+        verts[i] = MeshVertex(float4(f, f, 0.0, 1.0));
         tris[i] = uint3(i, (i + 1) % 64, (i + 2) % 64);
     }
 }

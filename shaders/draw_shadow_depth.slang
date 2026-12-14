@@ -110,15 +110,14 @@ void meshMain(uint lane : SV_GroupIndex,
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
         const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
                                                       : transformPoint(xf, localPos);
-        verts[v].position = mul(pc.csm->cascades[pc.cascade].view_proj, float4(world, 1.0));
-        verts[v].uv = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
+        verts[v] = MeshVertex(mul(pc.csm->cascades[pc.cascade].view_proj, float4(world, 1.0)),
+                              hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint t = lane; t < ml.triangle_count; t += 32) {
         const uint3 idx = loadTriangleIndices(mesh, ml, t);
         tris[t] = idx;
-        prims[t].triangleId = (instanceIndex << TRIANGLE_ID_BITS) | t;
-        prims[t].cull = false;
+        prims[t] = MeshPrim((instanceIndex << TRIANGLE_ID_BITS) | t, false);
     }
 }
 
