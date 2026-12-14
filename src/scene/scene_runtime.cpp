@@ -725,8 +725,14 @@ void SceneRuntime::setAnimationRootMotion(const scene::runtime::InstanceHandle h
 void SceneRuntime::setInstanceSkinOverride(const scene::runtime::InstanceHandle handle,
                                            const std::span<const glm::mat4> palette) {
     const uint64_t key = (static_cast<uint64_t>(handle.index) << 32U) | handle.generation;
-    std::vector<glm::mat4>& stored = skinOverrides_[key];
-    stored.assign(palette.begin(), palette.end());
+    skinOverrides_[key] = std::make_shared<const std::vector<glm::mat4>>(palette.begin(), palette.end());
+    skinPaletteFilled_ = false;
+}
+
+void SceneRuntime::setInstanceSkinOverride(const scene::runtime::InstanceHandle handle,
+                                           std::shared_ptr<const std::vector<glm::mat4>> palette) {
+    const uint64_t key = (static_cast<uint64_t>(handle.index) << 32U) | handle.generation;
+    skinOverrides_[key] = std::move(palette);
     skinPaletteFilled_ = false;
 }
 
@@ -734,6 +740,25 @@ void SceneRuntime::clearInstanceSkinOverride(const scene::runtime::InstanceHandl
     const uint64_t key = (static_cast<uint64_t>(handle.index) << 32U) | handle.generation;
     if (skinOverrides_.erase(key) != 0U) {
         skinPaletteFilled_ = false;
+    }
+}
+
+void SceneRuntime::setInstanceDynamicBlasEnabled(const scene::runtime::InstanceHandle handle, const bool enabled) {
+    for (const SkinInstance& reg : skinInstances_) {
+        if (reg.instance.index == handle.index && reg.instance.generation == handle.generation) {
+            if (enabled) {
+                dynBlasExcludedSlots_.erase(reg.slot);
+                if (rt_ != nullptr) {
+                    rt_->setDynBlasExcluded(reg.slot, false);
+                }
+            } else {
+                dynBlasExcludedSlots_.insert(reg.slot);
+                if (rt_ != nullptr) {
+                    rt_->setDynBlasExcluded(reg.slot, true);
+                }
+            }
+            return;
+        }
     }
 }
 
@@ -875,6 +900,9 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
     core_.apply(frameIndex);
     const bool instancesDirty = core_.instancesDirty();
     if (rt_ != nullptr && rt_->hasTlas() && (!skinInstances_.empty() || !morphEntities_.empty())) {
+        for (const uint32_t slot : dynBlasExcludedSlots_) {
+            rt_->setDynBlasExcluded(slot, true);
+        }
         rt_->prepareDynamicBlas(instanceSource());
     }
     drainAssets(false);
@@ -952,6 +980,7 @@ void SceneRuntime::initRuntimeFromCollection() {
     animEntities_.clear();
     skinInstances_.clear();
     skinOverrides_.clear();
+    dynBlasExcludedSlots_.clear();
     morphEntities_.clear();
     animLights_.clear();
     groupSkins_.clear();
@@ -1509,7 +1538,17 @@ void SceneRuntime::updateAnimation(const float dt) {
         std::vector<glm::mat4> premixedStorage;
         const std::vector<glm::mat4>* premixedPalettePtr = nullptr;
         if (overrideIt != skinOverrides_.end()) {
-            premixedPalettePtr = &overrideIt->second;
+            const std::vector<glm::mat4>& palette = *overrideIt->second;
+            premixedStorage.resize(reg.jointCount);
+            const std::vector<uint32_t>* joints = reg.skin >= 0 &&
+                                                  static_cast<size_t>(reg.skin) < asset->cpu.skins.size()
+                                                      ? &asset->cpu.skins[static_cast<size_t>(reg.skin)].joints
+                                                      : nullptr;
+            for (uint32_t j = 0; j < reg.jointCount; ++j) {
+                const uint32_t nodeIdx = joints != nullptr && j < joints->size() ? (*joints)[j] : j;
+                premixedStorage[j] = nodeIdx < palette.size() ? palette[nodeIdx] : glm::mat4{1.0F};
+            }
+            premixedPalettePtr = &premixedStorage;
         } else {
             const uint64_t key = stateKey(reg.asset, reg.state, reg.playback) * 131U + reg.skin;
             auto it = palettes.find(key);

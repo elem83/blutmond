@@ -239,7 +239,10 @@ class SceneRuntime {
     auto setAnimationBlend(scene::runtime::InstanceHandle handle, std::string_view clipName, float weight) -> bool;
     void setAnimationRootMotion(scene::runtime::InstanceHandle handle, float factor);
     void setInstanceSkinOverride(scene::runtime::InstanceHandle handle, std::span<const glm::mat4> palette);
+    void setInstanceSkinOverride(scene::runtime::InstanceHandle handle,
+                                 std::shared_ptr<const std::vector<glm::mat4>> palette);
     void clearInstanceSkinOverride(scene::runtime::InstanceHandle handle);
+    void setInstanceDynamicBlasEnabled(scene::runtime::InstanceHandle handle, bool enabled);
     auto instanceAnimationState(scene::runtime::InstanceHandle handle) const -> std::optional<InstanceAnimationState>;
 
     auto instanceSource() -> InstanceSource;
@@ -359,7 +362,8 @@ class SceneRuntime {
     Buffer morphWeights_;
     std::vector<AnimEntity> animEntities_;
     std::vector<SkinInstance> skinInstances_;
-    std::unordered_map<uint64_t, std::vector<glm::mat4>> skinOverrides_;
+    std::unordered_map<uint64_t, std::shared_ptr<const std::vector<glm::mat4>>> skinOverrides_;
+    std::unordered_set<uint32_t> dynBlasExcludedSlots_;
     std::vector<MorphEntity> morphEntities_;
     std::vector<AnimLight> animLights_;
     std::unordered_map<uint32_t, GroupSkin> groupSkins_;
