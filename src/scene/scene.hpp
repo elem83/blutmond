@@ -78,6 +78,11 @@ class Scene {
     Buffer entityTransforms;
     Buffer entityMeshGroups;
     Buffer meshGroupLodCounts;  // uint per mesh group
+    uint32_t meshesSlot_ = 0xFFFFFFFFU;
+    uint32_t materialsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityMeshGroupsSlot_ = 0xFFFFFFFFU;
+    uint32_t meshGroupLodCountsSlot_ = 0xFFFFFFFFU;
 
     auto lodCounts() const -> const std::vector<uint8_t>& {
         return lodCounts_;

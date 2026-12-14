@@ -32,7 +32,7 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     GlobalData g = bmLoadGlobals(pc.globals);
     const uint instanceIndex = head->lists[pc.list][listIndex];
     const MeshletInstance mi = head->instances[instanceIndex];
-    const GPUMesh mesh = g.scene.meshes[mi.mesh_index];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, mi.mesh_index);
     const Meshlet ml = mesh.meshlets[mi.meshlet_index];
     const uint triangle = vertexId / 3u;
     if (triangle >= ml.triangle_count) {
@@ -44,7 +44,7 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
     const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
-                                                  : transformPoint(g.scene.entity_transforms[mi.entity_index], localPos);
+                                                  : transformPoint(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), localPos);
     outv.position = mul(pc.csm->cascades[pc.cascade].view_proj, float4(world, 1.0));
     outv.uv = mesh.uvs != nullptr ? mesh.uvs[vi] : float2(0.0, 0.0);
     outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
@@ -60,7 +60,7 @@ void fsOpaque()
 void fsMasked(float4 pos : SV_Position, float2 uv : TEXCOORD0, uint triangleId : TEXCOORD1)
 {
     const MeshletInstance mi = pc.head->instances[triangleId >> TRIANGLE_ID_BITS];
-    const GPUMaterial m = bmLoadGlobals(pc.globals).scene.materials[bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index)];
+    const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], uv).a * m.base_color.a;
     if (alpha < m.alpha_cutoff) {
@@ -105,9 +105,9 @@ void meshMain(uint lane : SV_GroupIndex,
     GlobalData g = bmLoadGlobals(pc.globals);
     const uint instanceIndex = head->lists[pc.list][listIndex];
     const MeshletInstance mi = head->instances[instanceIndex];
-    const GPUMesh mesh = g.scene.meshes[mi.mesh_index];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, mi.mesh_index);
     const Meshlet ml = mesh.meshlets[mi.meshlet_index];
-    const Transform3x4 xf = g.scene.entity_transforms[mi.entity_index];
+    const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, mi.entity_index);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const bool hasUvs = mesh.uvs != nullptr;
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
@@ -136,7 +136,7 @@ void fsOpaque(FragIn i)
 void fsMasked(FragIn i)
 {
     const MeshletInstance mi = pc.head->instances[i.triangleId >> TRIANGLE_ID_BITS];
-    const GPUMaterial m = bmLoadGlobals(pc.globals).scene.materials[bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index)];
+    const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
     if (alpha < m.alpha_cutoff) {

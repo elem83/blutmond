@@ -55,7 +55,14 @@ class SlotAllocator {
 enum class BufferHeapKind : uint32_t {
     Readback = 0,
     GlobalData = 1,
-    Count = 2,
+    GPUMesh = 2,
+    GPUMaterial = 3,
+    Transform3x4 = 4,
+    Uint = 5,
+    Float4 = 6,
+    Float3 = 7,
+    Float = 8,
+    Count = 9,
 };
 
 class Bindless {
@@ -65,7 +72,7 @@ class Bindless {
     static constexpr uint32_t kMaxStorage = 4096;
     static constexpr uint32_t kPushConstantBytes = 128;
     static constexpr uint32_t kBufferHeapBindingBase = 4;
-    static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {64, 64};
+    static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {64, 64, 64, 64, 256, 256, 256, 1024, 256};
 
     Bindless(const gfx::Context& ctx, UploadContext& upload);
     ~Bindless();
@@ -119,3 +126,11 @@ class Bindless {
     gfx::Image fallback_;
     bool accelerationBinding_ = false;
 };
+
+inline auto registerHeapBuffer(Bindless* bindless, const BufferHeapKind kind, const gfx::Buffer& buffer,
+                               uint32_t& slot) -> void {
+    if (slot != 0xFFFFFFFFU && bindless != nullptr) {
+        bindless->removeHeapBuffer(kind, slot);
+    }
+    slot = bindless != nullptr && buffer ? bindless->addHeapBuffer(kind, buffer).value_or(0xFFFFFFFFU) : 0xFFFFFFFFU;
+}

@@ -143,10 +143,14 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
     blasAddress_.assign(groupCount, 0);
     blas_.clear();
     blasStorage_.clear();
+    for (auto& entry : dynBlas_) {
+        registerHeapBuffer(bindless_, BufferHeapKind::Float3, Buffer{}, entry.second.vertsSlot);
+    }
     dynBlas_.clear();
     skinVertAddrs_ = {};
     skinVertAddrCpu_.clear();
     skinVertCapacity_ = 0;
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, skinVertAddrs_, skinVertSlotsSlot_);
     stats_ = {};
     upload_->flush();  // pending copies (mesh blobs) must have run before the builds read them
 
@@ -301,7 +305,7 @@ void RtScene::ensureSkinVertCapacity(const uint32_t slot) {
     while (capacity <= slot) {
         capacity *= 2;
     }
-    skinVertAddrCpu_.resize(capacity, 0);
+    skinVertAddrCpu_.resize(capacity, 0xFFFFFFFFU);
     if (ctx_ == nullptr) {
         skinVertCapacity_ = capacity;
         return;
@@ -309,12 +313,13 @@ void RtScene::ensureSkinVertCapacity(const uint32_t slot) {
     if (skinVertAddrs_) {
         gfx::waitIdle(*ctx_);
     }
-    skinVertAddrs_ = createBuffer(*ctx_, sizeof(uint64_t) * capacity, gfx::BufferUsage::Storage,
+    skinVertAddrs_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
                                   MemKind::HostSequential);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, skinVertAddrs_, skinVertSlotsSlot_);
     skinVertCapacity_ = capacity;
     if (skinVertAddrs_.mapped != nullptr) {
-        std::memcpy(skinVertAddrs_.mapped, skinVertAddrCpu_.data(), sizeof(uint64_t) * capacity);
-        flushBuffer(*ctx_, skinVertAddrs_, 0, sizeof(uint64_t) * capacity);
+        std::memcpy(skinVertAddrs_.mapped, skinVertAddrCpu_.data(), sizeof(uint32_t) * capacity);
+        flushBuffer(*ctx_, skinVertAddrs_, 0, sizeof(uint32_t) * capacity);
     }
 }
 
@@ -336,6 +341,7 @@ void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const 
         std::memset(dyn.verts.mapped, 0, static_cast<size_t>(dyn.verts.size));
         flushBuffer(*ctx_, dyn.verts, 0, dyn.verts.size);
     }
+    registerHeapBuffer(bindless_, BufferHeapKind::Float3, dyn.verts, dyn.vertsSlot);
     const gfx::AccelerationStructureGeometry geometry{
         .kind = gfx::AccelerationStructureGeometry::Kind::Triangles,
         .vertexAddress = mesh.positions.address,
@@ -368,10 +374,10 @@ void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const 
     });
     dyn.address = dyn.blas.addr;
     ensureSkinVertCapacity(slot);
-    skinVertAddrCpu_[slot] = dyn.verts.addr;
+    skinVertAddrCpu_[slot] = dyn.vertsSlot;
     if (skinVertAddrs_.mapped != nullptr && skinVertCapacity_ != 0) {
-        std::memcpy(skinVertAddrs_.mapped, skinVertAddrCpu_.data(), sizeof(uint64_t) * skinVertCapacity_);
-        flushBuffer(*ctx_, skinVertAddrs_, 0, sizeof(uint64_t) * skinVertCapacity_);
+        std::memcpy(skinVertAddrs_.mapped, skinVertAddrCpu_.data(), sizeof(uint32_t) * skinVertCapacity_);
+        flushBuffer(*ctx_, skinVertAddrs_, 0, sizeof(uint32_t) * skinVertCapacity_);
     }
     dynBlas_.emplace(slot, std::move(dyn));
 }

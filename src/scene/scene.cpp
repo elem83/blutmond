@@ -185,15 +185,20 @@ void Scene::clear(bool shutdown) {
     entityTransforms = {};
     entityMeshGroups = {};
     meshGroupLodCounts = {};
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMesh, meshManifest, meshesSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMaterial, materialManifest, materialsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityTransforms, entityTransformsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, entityMeshGroups, entityMeshGroupsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, meshGroupLodCounts, meshGroupLodCountsSlot_);
     counts_ = {};
 }
 
 auto Scene::gpuScenePointers() const -> GPUScenePointers {
-    return {.meshes = {meshManifest.addr},
-            .materials = {materialManifest.addr},
-            .entity_transforms = {entityTransforms.addr},
-            .entity_mesh_groups = {entityMeshGroups.addr},
-            .mesh_group_lod_counts = {meshGroupLodCounts.addr}};
+    return {.meshes = {.slot = meshesSlot_, .elem = 0},
+            .materials = {.slot = materialsSlot_, .elem = 0},
+            .entity_transforms = {.slot = entityTransformsSlot_, .elem = 0},
+            .entity_mesh_groups = {.slot = entityMeshGroupsSlot_, .elem = 0},
+            .mesh_group_lod_counts = {.slot = meshGroupLodCountsSlot_, .elem = 0}};
 }
 
 void Scene::createSamplers() {
@@ -316,6 +321,7 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     materialManifest = createBuffer(*ctx_, gpuMaterials.size() * sizeof(GPUMaterial),
                                     gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(materialManifest, 0, std::as_bytes(std::span{gpuMaterials}));
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMaterial, materialManifest, materialsSlot_);
 
     std::vector<uint8_t> inputLodCounts;
     std::vector<GPUMesh> inputEntries;
@@ -344,12 +350,14 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     meshManifest =
         createBuffer(*ctx_, gpuMeshes.size() * sizeof(GPUMesh), gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(meshManifest, 0, std::as_bytes(std::span{gpuMeshes}));
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMesh, meshManifest, meshesSlot_);
 
     std::vector<uint32_t> lodCountsGpu(std::max<size_t>(1, lodCounts_.size()), 0U);
     std::ranges::copy(lodCounts_, lodCountsGpu.begin());
     meshGroupLodCounts = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t), gfx::BufferUsage::Storage,
                                       MemKind::Device);
     upload_->uploadBuffer(meshGroupLodCounts, 0, std::as_bytes(std::span{lodCountsGpu}));
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, meshGroupLodCounts, meshGroupLodCountsSlot_);
 
     // Entities.
     std::vector<uint32_t> entityGroups;
@@ -404,6 +412,8 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
         createBuffer(*ctx_, groups.size() * sizeof(uint32_t), gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(entityTransforms, 0, std::as_bytes(std::span{transforms}));
     upload_->uploadBuffer(entityMeshGroups, 0, std::as_bytes(std::span{groups}));
+    registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityTransforms, entityTransformsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, entityMeshGroups, entityMeshGroupsSlot_);
 
     for (Buffer& b : instanceRing_) {
         b = createBuffer(*ctx_, kInstanceHeadBytes + (std::max<size_t>(1, transforms.size()) * sizeof(MeshInstance)),

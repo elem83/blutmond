@@ -355,6 +355,14 @@ class SceneRuntime {
     Buffer entitySkins_;
     Buffer entityBounds_;
     Buffer morphWeights_;
+    uint32_t entityTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityMeshGroupsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityPrevTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t instanceFlagsSlot_ = 0xFFFFFFFFU;
+    uint32_t jointMatricesSlot_ = 0xFFFFFFFFU;
+    uint32_t entitySkinsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityBoundsSlot_ = 0xFFFFFFFFU;
+    uint32_t morphWeightsSlot_ = 0xFFFFFFFFU;
     std::vector<AnimEntity> animEntities_;
     std::vector<SkinInstance> skinInstances_;
     std::vector<MorphEntity> morphEntities_;

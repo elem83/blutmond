@@ -1075,6 +1075,13 @@ void SceneRuntime::initRuntimeFromCollection() {
     entitySkins_ = {};
     entityBounds_ = {};
     morphWeights_ = {};
+    registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityTransforms_, entityTransformsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, entityMeshGroups_, entityMeshGroupsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityPrevTransforms_, entityPrevTransformsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, instanceFlags_, instanceFlagsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, entitySkins_, entitySkinsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Float4, entityBounds_, entityBoundsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Float, morphWeights_, morphWeightsSlot_);
     instanceRing_.clear();
     instanceCapacity_ = 0;
     ensureInstanceCapacity(std::max<uint32_t>(1, static_cast<uint32_t>(core_.instanceTable().capacity())));
@@ -1126,6 +1133,13 @@ void SceneRuntime::ensureInstanceCapacity(const uint32_t needed) {
                                      MemKind::HostSequential);
         morphWeights_ = createBuffer(*ctx_, sizeof(float) * capacity * std::max(morphStride_, 1U) * 2,
                                      gfx::BufferUsage::Storage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityTransforms_, entityTransformsSlot_);
+        registerHeapBuffer(bindless_, BufferHeapKind::Uint, entityMeshGroups_, entityMeshGroupsSlot_);
+        registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityPrevTransforms_, entityPrevTransformsSlot_);
+        registerHeapBuffer(bindless_, BufferHeapKind::Uint, instanceFlags_, instanceFlagsSlot_);
+        registerHeapBuffer(bindless_, BufferHeapKind::Uint, entitySkins_, entitySkinsSlot_);
+        registerHeapBuffer(bindless_, BufferHeapKind::Float4, entityBounds_, entityBoundsSlot_);
+        registerHeapBuffer(bindless_, BufferHeapKind::Float, morphWeights_, morphWeightsSlot_);
         instanceRing_.resize(kFramesInFlight);
         for (Buffer& buffer : instanceRing_) {
             buffer = createBuffer(*ctx_, kInstanceHeadBytes + (gfx::DeviceSize{capacity} * sizeof(MeshInstance)),
@@ -1189,6 +1203,7 @@ void SceneRuntime::ensureJointCapacity(const uint32_t needed) {
     retireBuffer(std::move(jointMatrices_));
     jointMatrices_ = createBuffer(*ctx_, sizeof(Transform3x4) * capacity * 2, gfx::BufferUsage::Storage,
                                   MemKind::HostSequential);
+    registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, jointMatrices_, jointMatricesSlot_);
     registerInstanceResources();
 }
 
@@ -1697,29 +1712,29 @@ auto SceneRuntime::gpuScenePointers() const -> GPUScenePointers {
     }
     GPUScenePointers pointers = collection_->gpuScenePointers();
     if (entityTransforms_) {
-        pointers.entity_transforms = {entityTransforms_.addr};
+        pointers.entity_transforms = {.slot = entityTransformsSlot_, .elem = 0};
     }
     if (entityMeshGroups_) {
-        pointers.entity_mesh_groups = {entityMeshGroups_.addr};
+        pointers.entity_mesh_groups = {.slot = entityMeshGroupsSlot_, .elem = 0};
     }
-    pointers.entity_prev_transforms = {entityPrevTransforms_.addr};
-    pointers.instance_flags = {instanceFlags_.addr};
+    pointers.entity_prev_transforms = {.slot = entityPrevTransformsSlot_, .elem = 0};
+    pointers.instance_flags = {.slot = instanceFlagsSlot_, .elem = 0};
     if (jointMatrices_) {
-        pointers.joint_matrices = {jointMatrices_.addr};
+        pointers.joint_matrices = {.slot = jointMatricesSlot_, .elem = 0};
     }
     if (entitySkins_) {
-        pointers.entity_skins = {entitySkins_.addr};
+        pointers.entity_skins = {.slot = entitySkinsSlot_, .elem = 0};
     }
     if (entityBounds_) {
-        pointers.entity_bounds = {entityBounds_.addr};
+        pointers.entity_bounds = {.slot = entityBoundsSlot_, .elem = 0};
     }
     if (morphWeights_) {
-        pointers.morph_weights = {morphWeights_.addr};
+        pointers.morph_weights = {.slot = morphWeightsSlot_, .elem = 0};
     }
     pointers.joint_stride = jointCapacity_;
     pointers.morph_stride = morphStride_;
     if (rt_ != nullptr) {
-        pointers.entity_skin_verts = {rt_->skinVertsAddress()};
+        pointers.entity_skin_offsets = rt_->skinOffsetsRef();
     }
     return pointers;
 }
