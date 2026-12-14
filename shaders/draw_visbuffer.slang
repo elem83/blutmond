@@ -1,6 +1,7 @@
 #include "common/visbuffer.slang"
 #include "common/bindless.slang"
 #include "common/hiz.slang"
+#include "common/buffer_heap.slang"
 
 #ifdef BLUTMOND_METAL
 [[vk::binding(0, 1)]] StructuredBuffer<VisbufferPush> pc_buf;
@@ -178,8 +179,8 @@ void meshMain(uint lane : SV_GroupIndex,
                     box.valid = true;
                     if (hizOccluded(box, g->hiz)) {
                         culled = true;
-                        if (g->readback != nullptr) {
-                            InterlockedAdd(g->readback->triangles_culled_occlusion, 1);
+                        if (!bmIsNull(g->readback)) {
+                            bmReadbackAddTrianglesOcclusion(g->readback, 1);
                         }
                     }
                 }

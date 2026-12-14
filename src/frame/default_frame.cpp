@@ -82,7 +82,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         slot,
         makeGlobalData(pointers, cameraInfo, view.havePrevCamera ? view.prevCameraInfo : cameraInfo,
                        {extent.width, extent.height}, static_cast<uint32_t>(frameIndex), debugView,
-                       view.cull().statsBuffer().addr, view.hiz().info(), sun, &taaFrame));
+                       view.cull().statsRef(), view.hiz().info(), sun, &taaFrame));
     const InstanceUpload instances =
         scene.collection() != nullptr
             ? scene.buildInstances(cameraInfo, slot, settings.lodThreshold, static_cast<float>(extent.height))

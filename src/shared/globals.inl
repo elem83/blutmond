@@ -89,7 +89,7 @@ struct GlobalData {
     uint frame_index;
     uint debug_view;
     HizInfo hiz;
-    BM_PTR(Readback) readback;  // 0 when unused
+    BM_REF(Readback) readback;
     float sun_azimuth;          // radians; sun_direction = (cos el cos az, sin el, cos el sin az), +Y up
     float sun_elevation;        // radians above the horizon
     float exposure;             // manual exposure compensation: linear multiplier on top of the auto exposure (1 = none)

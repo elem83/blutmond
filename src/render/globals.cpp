@@ -26,7 +26,7 @@ auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> gfx::De
 }
 
 auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,
-                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView, gfx::DeviceAddress readback,
+                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView, DeviceRef<Readback> readback,
                     const HizInfo& hiz, const SunSettings& sun, const TaaFrame* taa) -> GlobalData {
     GlobalData g{};
     g.scene = scene;
@@ -56,7 +56,7 @@ auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, con
     g.frame_index = frameIndex;
     g.debug_view = debugView;
     g.hiz = hiz;
-    g.readback = {readback};
+    g.readback = readback;
     g.view_proj_unjittered = taa != nullptr ? taa->viewProjUnjittered : camera.view_proj;
     g.prev_view_proj_unjittered = taa != nullptr ? taa->prevViewProjUnjittered : cameraPrev.view_proj;
     if (taa != nullptr) {

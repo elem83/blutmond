@@ -43,13 +43,13 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
         }
         if (!sphereInFrustum(g, s)) {
             if (statsEnabled(g, pc.pass)) {
-                InterlockedAdd(g->readback->meshes_culled_frustum, 1);
+                bmReadbackAddMeshesFrustum(g->readback, 1);
             }
             return;
         }
         if ((pc.settings & CULL_SETTING_HIZ) != 0 && (pc.settings & CULL_SETTING_NO_HIZ_MESHES) == 0 && !skinned && hizOccludedMesh(g, xf, meshes[inst.mesh_index].aabb, pc.pass)) {
             if (statsEnabled(g, pc.pass)) {
-                InterlockedAdd(g->readback->meshes_culled_occlusion, 1);
+                bmReadbackAddMeshesOcclusion(g->readback, 1);
             }
             return;
         }

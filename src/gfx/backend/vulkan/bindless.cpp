@@ -135,6 +135,9 @@ Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload, Limits caps)
       sampled_(sampledCap_, 1),  // slot 0 = white fallback
       samplers_(samplerCap_),
       storage_(storageCap_) {
+    for (const uint32_t cap : kBufferHeapCaps) {
+        heapBuffers_.emplace_back(cap);
+    }
     const VkDevice device = gfx::vulkanImpl(ctx).device.get();
     chk(gfx::vulkanImpl(ctx).props.properties.limits.maxPushConstantsSize >= kPushConstantBytes);
 
@@ -171,6 +174,13 @@ Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload, Limits caps)
         bindings.push_back({.binding = 3,
                             .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
                             .descriptorCount = gfx::kFramesInFlight,
+                            .stageFlags = kStages});
+        flags.push_back(kBindingFlags);
+    }
+    for (uint32_t i = 0; i < static_cast<uint32_t>(BufferHeapKind::Count); ++i) {
+        bindings.push_back({.binding = kBufferHeapBindingBase + i,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            .descriptorCount = kBufferHeapCaps[i],
                             .stageFlags = kStages});
         flags.push_back(kBindingFlags);
     }
@@ -212,6 +222,9 @@ Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload, Limits caps)
     if (accelerationBinding_) {
         poolSizes.push_back(
             {.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = gfx::kFramesInFlight});
+    }
+    for (uint32_t i = 0; i < static_cast<uint32_t>(BufferHeapKind::Count); ++i) {
+        poolSizes.push_back({.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = kBufferHeapCaps[i]});
     }
     const VkDescriptorPoolCreateInfo poolCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -298,6 +311,34 @@ auto Bindless::addSampler(const gfx::Sampler& sampler) -> uint32_t {
     return *slot;
 }
 
+auto Bindless::addHeapBuffer(const BufferHeapKind kind, const gfx::Buffer& buffer) -> std::optional<uint32_t> {
+    const uint32_t kindIndex = static_cast<uint32_t>(kind);
+    const auto slot = heapBuffers_[kindIndex].alloc();
+    if (!slot) {
+        std::println(stderr, "bindless: out of buffer heap slots kind {} ({})", kindIndex, kBufferHeapCaps[kindIndex]);
+        return std::nullopt;
+    }
+    const VkDescriptorBufferInfo info{.buffer = gfx::backend::vulkan::vkBuffer(buffer),
+                                      .offset = 0,
+                                      .range = buffer.size != 0 ? buffer.size : VK_WHOLE_SIZE};
+    const VkWriteDescriptorSet write{
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = impl_->set,
+        .dstBinding = kBufferHeapBindingBase + kindIndex,
+        .dstArrayElement = *slot,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .pImageInfo = nullptr,
+        .pBufferInfo = &info,
+    };
+    vkUpdateDescriptorSets(gfx::vulkanImpl(*ctx_).device.get(), 1, &write, 0, nullptr);
+    return slot;
+}
+
+void Bindless::removeHeapBuffer(const BufferHeapKind kind, const uint32_t slot) {
+    heapBuffers_[static_cast<uint32_t>(kind)].retire(slot, currentFrame_);
+}
+
 void Bindless::setTlas(const uint32_t slot, const gfx::AccelerationStructure& tlasValue) {
     if (!accelerationBinding_) {
         return;
@@ -341,11 +382,17 @@ void Bindless::advanceFrame(uint64_t frame) {
     currentFrame_ = std::max(currentFrame_, frame);
     recycle(sampled_.collect(currentFrame_, kRetireDelay));
     (void)storage_.collect(currentFrame_, kRetireDelay);
+    for (auto& allocator : heapBuffers_) {
+        (void)allocator.collect(currentFrame_, kRetireDelay);
+    }
 }
 
 void Bindless::flushRetired() {
     recycle(sampled_.collectAll());
     (void)storage_.collectAll();
+    for (auto& allocator : heapBuffers_) {
+        (void)allocator.collectAll();
+    }
 }
 
 
