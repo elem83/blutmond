@@ -57,7 +57,7 @@ class Bindless {
     // Creates the set and uploads the 1x1 white fallback texture into sampled slot 0.
     Bindless(const Context& ctx, UploadContext& upload);
 
-    static constexpr uint64_t kRetireDelay = kFramesInFlight;
+    static constexpr uint64_t kRetireDelay = kFramesInFlight + 8;
 
     auto addSampled(VkImageView view) -> std::optional<uint32_t>;
     // Writes `view` (storage, GENERAL) into a free slot. nullopt + error log when full.

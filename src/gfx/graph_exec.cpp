@@ -471,14 +471,14 @@ struct GraphExecutor::Impl {
     }
 
     void collectRetired(uint64_t frame) {
-        std::erase_if(retired, [&](const RetiredResource& resource) { return resource.frame <= frame; });
+        std::erase_if(retired, [&](const RetiredResource& resource) { return resource.frame + 8 <= frame; });
     }
 
     void retire(CachedResource& cached, uint64_t frame) {
         removeSlots(cached);
         const uint64_t bytes = cached.bytes;
         RetiredResource resource;
-        resource.frame = frame + Bindless::kRetireDelay;
+        resource.frame = frame + Bindless::kRetireDelay + 8;
         resource.entries.push_back(std::move(cached));
         retired.push_back(std::move(resource));
         transientBytes -= std::min(transientBytes, bytes);
@@ -487,7 +487,7 @@ struct GraphExecutor::Impl {
 
     void retireGroup(AliasGroupCache& group, uint64_t frame) {
         RetiredResource resource;
-        resource.frame = frame + Bindless::kRetireDelay;
+        resource.frame = frame + Bindless::kRetireDelay + 8;
         resource.entries.reserve(group.entries.size());
         for (auto& [key, cached] : group.entries) {
             (void)key;

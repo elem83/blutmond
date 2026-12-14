@@ -329,19 +329,18 @@ void FrameResources::invalidateAll() {
     for (auto& entryPtr : entries_) {
         Entry& entry = *entryPtr;
         if (entry.bufferPair) {
-            entry.states.assign(2, ResourceState{});
             entry.pairDeclared = false;
-            if (entry.pairWriteSlot != 0) {
-                entry.pairWriteSlot = 0;
-            }
+            entry.lastBuffer.assign(2, rg::BufferHandle{});
+            entry.pairRead = {};
+            entry.pairWrite = {};
             continue;
         }
         if (isTemporal(entry.shape)) {
             entry.temporal->invalidate();
+            continue;
         }
-        for (auto& state : entry.states) {
-            state = {};
-        }
+        entry.lastTexture.assign(entry.instances, rg::TextureHandle{});
+        entry.lastBuffer.assign(entry.instances, rg::BufferHandle{});
     }
 }
 

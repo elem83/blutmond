@@ -98,7 +98,6 @@ class HistoryTarget {
     void invalidate() {
         valid_ = false;
         declared_ = false;
-        state_ = {};
     }
 
     // Test hooks: change the roles / the validity without a commit or an executed frame.
