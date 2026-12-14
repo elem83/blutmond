@@ -7,12 +7,7 @@
 #include "common/pgi.slang"
 #include "../src/shared/shading.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<PgiDebugPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] PgiDebugPush pc;
-#endif
 
 [[vk::binding(0, 0)]] Texture2D<float> depthTex[];
 [[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[];
@@ -22,18 +17,18 @@
 void pgiDebugProbes(uint3 tid : SV_DispatchThreadID)
 {
     GlobalData g = bmLoadGlobals(pc.globals);
-    PgiData* d = g.pgi;
-    if (tid.x >= d->probes_per_cascade) {
+    PgiData d = bmLoadPgiData(g.pgi);
+    if (tid.x >= d.probes_per_cascade) {
         return;
     }
-    const uint cascadeIndex = min(pc.cascade, d->cascade_count - 1u);
-    const uint slot = cascadeIndex * d->probes_per_cascade + tid.x;
+    const uint cascadeIndex = min(pc.cascade, d.cascade_count - 1u);
+    const uint slot = cascadeIndex * d.probes_per_cascade + tid.x;
     uint c;
     int3 stable;
     pgiSlotToStable(d, slot, c, stable);
-    const PgiCascade cas = d->cascades[c];
+    const PgiCascade cas = d.cascades[c];
     const int3 lattice = pgiExpectedLattice(d, cas, stable);
-    const PgiProbeState st = d->probes[slot];
+    const PgiProbeState st = bmLoadProbeState(d.probes, slot);
     const float3 pos = pgiProbePosition(cas, lattice, st);  // nominal + relocation offset (a slot of another lattice coordinate has offset of that one: only a hint, it is drawn stale)
     const float4 clip = mul(g.camera.view_proj, float4(pos, 1.0));
     if (clip.w <= g.camera.near_plane) {
@@ -58,7 +53,7 @@ void pgiDebugProbes(uint3 tid : SV_DispatchThreadID)
         color = float3(1.0, 0.0, 1.0);
     } else {
         const float2 uv = pgiAtlasUv(d, slot, PGI_IRR_TILE, PGI_IRR_RES, pgiOctEncode(float3(0.0, 1.0, 0.0)));
-        const float3 a = tex[NonUniformResourceIndex(d->irr_slot)].SampleLevel(smp[NonUniformResourceIndex(d->sampler_slot)], uv, 0.0).rgb * PGI_PI;
+        const float3 a = tex[NonUniformResourceIndex(d.irr_slot)].SampleLevel(smp[NonUniformResourceIndex(d.sampler_slot)], uv, 0.0).rgb * PGI_PI;
         const float3 mapped = a / (1.0 + a);
         color = pow(mapped * 1.6, 1.0 / 2.2);
     }

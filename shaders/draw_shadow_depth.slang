@@ -3,12 +3,7 @@
 #include "common/bindless.slang"
 #include "../src/shared/csm.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<CsmDrawPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] CsmDrawPush pc;
-#endif
 
 #if defined(BLUTMOND_RASTER)
 struct MeshVertex {
@@ -24,16 +19,17 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     outv.position = float4(0.0, 0.0, 0.0, 1.0);
     outv.uv = float2(0.0, 0.0);
     outv.triangleId = INVALID_TRIANGLE_ID;
-    MeshletInstancesHead* head = pc.head;
+    BMRef head = pc.head;
+    const MeshletInstancesHead headValue = bmLoadMeshletHead(head);
     const uint listIndex = instanceId;
-    if (listIndex >= head->list_count[pc.list]) {
+    if (listIndex >= headValue.list_count[pc.list]) {
         return outv;
     }
     GlobalData g = bmLoadGlobals(pc.globals);
-    const uint instanceIndex = head->lists[pc.list][listIndex];
-    const MeshletInstance mi = head->instances[instanceIndex];
+    const uint instanceIndex = bmLoadUint(headValue.lists[pc.list], listIndex);
+    const MeshletInstance mi = bmLoadMeshletInstance(headValue.instances, instanceIndex);
     const GPUMesh mesh = bmLoadMesh(g.scene.meshes, mi.mesh_index);
-    const Meshlet ml = mesh.meshlets[mi.meshlet_index];
+    const Meshlet ml = bmLoadMeshlet(mesh.meshlets, mi.meshlet_index);
     const uint triangle = vertexId / 3u;
     if (triangle >= ml.triangle_count) {
         return outv;
@@ -45,8 +41,8 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
     const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
                                                   : transformPoint(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), localPos);
-    outv.position = mul(pc.csm->cascades[pc.cascade].view_proj, float4(world, 1.0));
-    outv.uv = mesh.uvs != nullptr ? mesh.uvs[vi] : float2(0.0, 0.0);
+    outv.position = mul(bmLoadCsmData(pc.csm).cascades[pc.cascade].view_proj, float4(world, 1.0));
+    outv.uv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
     outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
     return outv;
 }
@@ -59,7 +55,7 @@ void fsOpaque()
 [shader("fragment")]
 void fsMasked(float4 pos : SV_Position, float2 uv : TEXCOORD0, uint triangleId : TEXCOORD1)
 {
-    const MeshletInstance mi = pc.head->instances[triangleId >> TRIANGLE_ID_BITS];
+    const MeshletInstance mi = bmLoadMeshletInstance(bmLoadMeshletHead(pc.head).instances, triangleId >> TRIANGLE_ID_BITS);
     const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], uv).a * m.base_color.a;
@@ -96,28 +92,29 @@ void meshMain(uint lane : SV_GroupIndex,
               out indices uint3 tris[MAX_MESHLET_TRIANGLES],
               out primitives MeshPrim prims[MAX_MESHLET_TRIANGLES])
 {
-    MeshletInstancesHead* head = pc.head;
+    BMRef head = pc.head;
+    const MeshletInstancesHead headValue = bmLoadMeshletHead(head);
     const uint listIndex = groupId.x + groupId.y * DRAW_LIST_WIDTH;
-    if (listIndex >= head->list_count[pc.list]) {
+    if (listIndex >= headValue.list_count[pc.list]) {
         SetMeshOutputCounts(0, 0);
         return;
     }
     GlobalData g = bmLoadGlobals(pc.globals);
-    const uint instanceIndex = head->lists[pc.list][listIndex];
-    const MeshletInstance mi = head->instances[instanceIndex];
+    const uint instanceIndex = bmLoadUint(headValue.lists[pc.list], listIndex);
+    const MeshletInstance mi = bmLoadMeshletInstance(headValue.instances, instanceIndex);
     const GPUMesh mesh = bmLoadMesh(g.scene.meshes, mi.mesh_index);
-    const Meshlet ml = mesh.meshlets[mi.meshlet_index];
+    const Meshlet ml = bmLoadMeshlet(mesh.meshlets, mi.meshlet_index);
     const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, mi.entity_index);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
-    const bool hasUvs = mesh.uvs != nullptr;
+    const bool hasUvs = !bmIsNull(mesh.uvs);
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
     for (uint v = lane; v < ml.vertex_count; v += 32) {
-        const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + v];
+        const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + v);
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
         const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
                                                       : transformPoint(xf, localPos);
-        verts[v] = MeshVertex(mul(pc.csm->cascades[pc.cascade].view_proj, float4(world, 1.0)),
-                              hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0));
+        verts[v] = MeshVertex(mul(bmLoadCsmData(pc.csm).cascades[pc.cascade].view_proj, float4(world, 1.0)),
+                              hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint t = lane; t < ml.triangle_count; t += 32) {
@@ -135,7 +132,7 @@ void fsOpaque(FragIn i)
 [shader("fragment")]
 void fsMasked(FragIn i)
 {
-    const MeshletInstance mi = pc.head->instances[i.triangleId >> TRIANGLE_ID_BITS];
+    const MeshletInstance mi = bmLoadMeshletInstance(bmLoadMeshletHead(pc.head).instances, i.triangleId >> TRIANGLE_ID_BITS);
     const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;

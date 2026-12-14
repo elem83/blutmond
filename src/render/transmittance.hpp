@@ -27,6 +27,7 @@ struct TransmittanceRgInputs {
     rg::TextureHandle visbuffer{};
     rg::TextureHandle depth{};
     rg::BufferHandle meshlets{};
+    DeviceRef<MeshletInstancesHead> meshletHead{};
 };
 
 class Transmittance final {

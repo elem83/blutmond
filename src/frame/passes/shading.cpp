@@ -17,6 +17,7 @@ void shadingPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSe
     FrameBlackboard& bb = builder.blackboard();
     state.shadeInputs.visbuffer = state.visbuffer;
     state.shadeInputs.meshlets = state.meshlets;
+    state.shadeInputs.meshletHead = view.cull().meshletInstancesHead();
     state.shadeInputs.lights = bb.buffer("lights");
     const std::optional<rg::TextureHandle> ao = bb.texture("ao");
     state.shadeInputs.ao = ao.value_or(bb.white("ao"));

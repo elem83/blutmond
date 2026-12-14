@@ -181,6 +181,9 @@ class View {
     auto emptyInstances() -> Buffer& {
         return emptyInstances_;
     }
+    auto emptyInstancesRef() const -> DeviceRef<MeshInstancesHead> {
+        return {.slot = emptyInstancesHeadSlot_, .elem = 0};
+    }
     auto emptyInstances() const -> const Buffer& {
         return emptyInstances_;
     }
@@ -244,6 +247,7 @@ class View {
     std::optional<Transmittance> transmittance_;
     frame::FrameFallbacks fallbacks_;
     Buffer emptyInstances_;
+    uint32_t emptyInstancesHeadSlot_ = 0xFFFFFFFFU;
     uint32_t drawCapacity_ = 0;
 
     frame::FrameRuntime runtime_{};

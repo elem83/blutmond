@@ -4,8 +4,8 @@
 float frameExposure(GlobalData g)
 {
     float exposure = 1.0;
-    if (g.exposure_state != nullptr) {
-        const AutoExposureState state = *g.exposure_state;
+    if (!bmIsNull(g.exposure_state)) {
+        const AutoExposureState state = bmLoadExposureState(g.exposure_state);
         if (state.avg_luminance > 0.0) {
             exposure = state.exposure;
         }

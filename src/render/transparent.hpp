@@ -28,7 +28,7 @@ struct TransparentRgInputs {
     rg::BufferHandle draws{};
     uint32_t shadowSlot = 0;
     uint32_t shadowScale = 1;
-    gfx::DeviceAddress csmAddress = 0;
+    DeviceRef<CsmData> csmAddress{};
     std::array<rg::TextureHandle, 4> csmDepth{};
     std::optional<rg::BufferHandle> csmData;
     uint32_t drawCount = 0;
@@ -64,6 +64,14 @@ class Transparent final {
 
     auto drawDesc() const -> rg::BufferDesc;
     auto drawSlot(uint32_t index) const -> frame::ResourceSlot;
+    auto drawsRef(const Buffer& buffer) const -> DeviceRef<TransparentDraw> {
+        for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+            if (buffer.impl == draws_[i].impl) {
+                return {.slot = drawsSlots_[i], .elem = 0};
+            }
+        }
+        return {};
+    }
 
     auto prepare(const SceneCollection& collection, const CameraInfo& camera, uint32_t slot, float lodThreshold,
                  float viewportHeight) -> uint32_t;
@@ -78,6 +86,7 @@ class Transparent final {
     const Context* ctx_ = nullptr;
     Bindless* bindless_ = nullptr;
     std::array<Buffer, kFramesInFlight> draws_{};
+    std::array<uint32_t, kFramesInFlight> drawsSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
     std::array<std::vector<uint8_t>, kFramesInFlight> blendModes_{};
     std::array<uint32_t, kFramesInFlight> maxMeshlets_{};
     Pipeline copyPipeline_;

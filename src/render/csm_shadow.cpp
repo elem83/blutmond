@@ -75,11 +75,18 @@ CsmShadow::CsmShadow(const Context& ctx, Bindless& bindless, const CsmOptions& o
     meshlets_ = createBuffer(ctx, CullPasses::meshletBufferSize(), gfx::BufferUsage::Storage, MemKind::Device);
     work_ = createBuffer(ctx, CullPasses::workBufferSize(MAX_ENTITIES), kStorageIndirect, MemKind::Device);
     commands_ = createBuffer(ctx, CullPasses::kCommandBytes, kStorageIndirect, MemKind::Device);
-    workAddr_ = work_.addr;
-    meshletsAddr_ = meshlets_.addr;
-    commandsAddr_ = commands_.addr;
-    for (Buffer& buffer : data_) {
-        buffer = createBuffer(ctx, sizeof(CsmData), gfx::BufferUsage::Storage, MemKind::HostSequential);
+    registerHeapBuffer(bindless_, BufferHeapKind::WorkExpansionHead, work_, workHeadSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint2, work_, workUint2Slot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, work_, workUintSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::MeshletInstancesHead, meshlets_, meshletHeadSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::MeshletInstance, meshlets_, meshletInstanceSlot_,
+                       CullPasses::kInstancesOffset);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, meshlets_, meshletsUintSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::VisbufferDrawCommand, commands_, commandsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, commands_, commandsUintSlot_);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        data_[i] = createBuffer(ctx, sizeof(CsmData), gfx::BufferUsage::Storage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::CsmData, data_[i], dataSlots_[i]);
     }
 
     sampler_ = createSampler(ctx, samplerCreate());
@@ -141,17 +148,16 @@ void CsmShadow::setDepthSlots(CsmData& data) const {
     data.size = size_;
 }
 
-auto CsmShadow::prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> gfx::DeviceAddress {
+auto CsmShadow::prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> DeviceRef<CsmData> {
     (void)ignored;
-    if (ctx_ == nullptr) {
-        return dataAddressForSlot(frameSlot);
+    if (ctx_ != nullptr) {
+        Buffer& buffer = data_[frameSlot % kFramesInFlight];
+        CsmData data{};
+        setDepthSlots(data);
+        std::memcpy(buffer.mapped, &data, sizeof(data));
+        flushBuffer(*ctx_, buffer, 0, sizeof(data));
     }
-    Buffer& buffer = data_[frameSlot % kFramesInFlight];
-    CsmData data{};
-    setDepthSlots(data);
-    std::memcpy(buffer.mapped, &data, sizeof(data));
-    flushBuffer(*ctx_, buffer, 0, sizeof(data));
-    return buffer.addr;
+    return dataRefForSlot(frameSlot);
 }
 
 void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in) {
@@ -195,10 +201,10 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
     Buffer& hostBuffer = data_[in.frameSlot % kFramesInFlight];
     std::memcpy(hostBuffer.mapped, &fitted.data, sizeof(CsmData));
     flushBuffer(*ctx_, hostBuffer, 0, sizeof(CsmData));
-    const gfx::DeviceAddress csmAddr = hostBuffer.addr;
-    const gfx::DeviceAddress workAddr = workAddr_;
-    const gfx::DeviceAddress meshletsAddr = meshletsAddr_;
-    const gfx::DeviceAddress commandsAddr = commandsAddr_;
+    const DeviceRef<CsmData> csmAddr = dataRefForSlot(in.frameSlot);
+    const DeviceRef<WorkExpansionHead> workAddr = {.slot = workHeadSlot_, .elem = 0};
+    const DeviceRef<MeshletInstancesHead> meshletsAddr = {.slot = meshletHeadSlot_, .elem = 0};
+    const DeviceRef<VisbufferDrawCommand> commandsAddr = {.slot = commandsSlot_, .elem = 0};
 
     for (uint32_t cascade = 0; cascade < cascadeCount; ++cascade) {
         {
@@ -209,15 +215,15 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                           [this, workAddr, meshletsAddr](gfx::CommandEncoder& cmd, const rg::PassContext&) {
                               transferResetBarrier(cmd);
                               const WorkExpansionHead work{
-                                  .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {workAddr + CullPasses::kWorkHeadBytes}, .owners = {workAddr + CullPasses::kWorkHeadBytes + gfx::DeviceSize{MAX_ENTITIES} * sizeof(uint2)}};
+                                  .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {.slot = workUint2Slot_, .elem = static_cast<uint32_t>(CullPasses::kWorkHeadBytes / sizeof(uint2))}, .owners = {.slot = workUintSlot_, .elem = static_cast<uint32_t>((CullPasses::kWorkHeadBytes + gfx::DeviceSize{MAX_ENTITIES} * sizeof(uint2)) / sizeof(uint32_t))}};
                               cmd.updateBuffer(work_, 0, {reinterpret_cast<const std::byte*>(&work), sizeof(work)});
                               const MeshletInstancesHead head{
                                   .count = 0,
                                   .overflow = 0,
                                   .list_count = {0, 0},
-                                  .instances = {DevicePtr<MeshletInstance>{meshletsAddr + CullPasses::kInstancesOffset}},
-                                  .lists = {DevicePtr<uint>{meshletsAddr + CullPasses::listOffset(0)},
-                                            DevicePtr<uint>{meshletsAddr + CullPasses::listOffset(1)}},
+                                  .instances = {.slot = meshletInstanceSlot_, .elem = 0},
+                                  .lists = {{.slot = meshletsUintSlot_, .elem = static_cast<uint32_t>(CullPasses::listOffset(0) / sizeof(uint32_t))},
+                                            {.slot = meshletsUintSlot_, .elem = static_cast<uint32_t>(CullPasses::listOffset(1) / sizeof(uint32_t))}},
                                   .pass_begin = {0, 0}};
                               cmd.updateBuffer(meshlets_, 0, {reinterpret_cast<const std::byte*>(&head), sizeof(head)});
                           });
@@ -225,9 +231,9 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
         {
             const CsmCullMeshesPush push{.globals = {in.globals},
                                          .mesh_instances = {in.meshInstances},
-                                         .work = {workAddr},
-                                         .meshlet_head = {meshletsAddr},
-                                         .csm = {csmAddr},
+                                         .work = workAddr,
+                                         .meshlet_head = meshletsAddr,
+                                         .csm = csmAddr,
                                          .cascade = cascade,
                                          .settings = in.settings & ~CULL_SETTING_HIZ,
                                          .args_capacity = MAX_ENTITIES,
@@ -243,7 +249,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                                   pc.globals = {rt->scene.globals};
                                   pc.mesh_instances = {rt->scene.meshInstances};
                                   pc.settings = rt->scene.cullSettings & ~CULL_SETTING_HIZ;
-                                  pc.csm = {csmAddr};
+                                  pc.csm = csmAddr;
                               }
                               pushCompute(cmd, *bindless_, cullMeshes_, pc);
                               cmd.dispatch(meshGroups, 1, 1);
@@ -252,9 +258,9 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
         {
             const CsmCullMeshletsPush push{.globals = {in.globals},
                                            .mesh_instances = {in.meshInstances},
-                                           .work = {workAddr},
-                                           .meshlet_head = {meshletsAddr},
-                                           .csm = {csmAddr},
+                                           .work = workAddr,
+                                           .meshlet_head = meshletsAddr,
+                                           .csm = csmAddr,
                                            .cascade = cascade,
                                            .settings = in.settings & ~CULL_SETTING_HIZ,
                                            .capacity = MESHLET_INSTANCE_CAPACITY,
@@ -274,7 +280,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                                   pc.mesh_instances = {rt->scene.meshInstances};
                                   pc.instance_materials = {rt->scene.instanceMaterials};
                                   pc.settings = rt->scene.cullSettings & ~CULL_SETTING_HIZ;
-                                  pc.csm = {csmAddr};
+                                  pc.csm = csmAddr;
                               }
                               bindCompute(cmd, *bindless_);
                               cmd.bindPipeline(cullMeshlets_);
@@ -283,11 +289,11 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                           });
         }
         {
-            const WriteCommandsPush push{.head = {meshletsAddr},
-                                         .commands = {commandsAddr},
+            const WriteCommandsPush push{.head = meshletsAddr,
+                                         .commands = commandsAddr,
                                          .capacity = MESHLET_INSTANCE_CAPACITY,
                                          .pass = 1,
-                                         .raster_commands = {commandsAddr + VISBUFFER_RASTER_COMMAND_OFFSET}};
+                                         .raster_commands = {.slot = commandsUintSlot_, .elem = static_cast<uint32_t>(VISBUFFER_RASTER_COMMAND_OFFSET / sizeof(uint32_t))}};
             rg::PassUsageVisitor usages;
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.commands, rg::UsageMode::Write, kCompute, kWrite);
@@ -349,8 +355,8 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                                               : (list == MESHLET_LIST_OPAQUE ? opaque_ : masked_);
                                   cmd.bindPipeline(pipeline);
                                   const CsmDrawPush push{.globals = {globalsAddr},
-                                                         .head = {meshletsAddr_},
-                                                         .csm = {csmAddr},
+                                                         .head = {.slot = meshletHeadSlot_, .elem = 0},
+                                                         .csm = csmAddr,
                                                          .list = list,
                                                          .cascade = cascade,
                                                          .pass = 1,

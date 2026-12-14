@@ -44,7 +44,7 @@ struct CullRgBuffers {
 // The rg inputs of the culling passes.
 struct CullRgInputs {
     DeviceRef<GlobalData> globals{};        // GlobalData (render/globals.hpp)
-    gfx::DeviceAddress meshInstances = 0;  // MeshInstancesHead; its `count` may be lower than meshInstanceCount
+    DeviceRef<MeshInstancesHead> meshInstances{};
     uint32_t meshInstanceCount = 0;     // sizes the cull_meshes dispatch; clamped to CullPasses::maxMeshInstances()
     uint32_t maxMeshletsPerMesh = 0;    // sizes the first-pass bit key; 0 is treated as 1
     uint32_t settings = 0;              // CULL_SETTING_*; CULL_SETTING_HIZ needs `hiz` below
@@ -106,8 +106,21 @@ class CullPasses {
     auto commandBuffer() const -> const Buffer& {
         return commands_;
     }
-    auto meshletInstancesHead() const -> gfx::DeviceAddress {
-        return meshlets_.addr;
+    auto meshletInstancesHead() const -> DeviceRef<MeshletInstancesHead> {
+        return {.slot = meshletHeadSlot_, .elem = 0};
+    }
+    auto workRef() const -> DeviceRef<WorkExpansionHead> {
+        return {.slot = workHeadSlot_, .elem = 0};
+    }
+    auto bitsRef() const -> DeviceRef<uint> {
+        return {.slot = bitsSlot_, .elem = 0};
+    }
+    auto commandsRef() const -> DeviceRef<VisbufferDrawCommand> {
+        return {.slot = commandsSlot_, .elem = 0};
+    }
+    auto rasterCommandsRef() const -> DeviceRef<uint> {
+        return {.slot = commandsUintSlot_,
+                .elem = static_cast<uint32_t>(VISBUFFER_RASTER_COMMAND_OFFSET / sizeof(uint32_t))};
     }
     auto statsBuffer() const -> const Buffer& {
         return stats_;
@@ -149,6 +162,15 @@ class CullPasses {
     Buffer commands_;
     Buffer stats_;
     uint32_t statsSlot_ = 0xFFFFFFFFU;
+    uint32_t workHeadSlot_ = 0xFFFFFFFFU;
+    uint32_t workUint2Slot_ = 0xFFFFFFFFU;
+    uint32_t workUintSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletHeadSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletInstanceSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletsUintSlot_ = 0xFFFFFFFFU;
+    uint32_t bitsSlot_ = 0xFFFFFFFFU;
+    uint32_t commandsSlot_ = 0xFFFFFFFFU;
+    uint32_t commandsUintSlot_ = 0xFFFFFFFFU;
     Pipeline cullMeshes_;
     Pipeline cullMeshlets_;
     Pipeline writeCommands_;

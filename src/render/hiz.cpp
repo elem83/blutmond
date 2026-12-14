@@ -24,6 +24,7 @@ Hiz::Hiz(const Context& ctx, Bindless& bindless, gfx::Extent2D renderExtent)
       bindless_(&bindless),
       counter_(createBuffer(ctx, (1 + (gfx::DeviceSize{HIZ_TILE} * HIZ_TILE)) * sizeof(uint32_t),
                             gfx::BufferUsage::Storage, MemKind::Device)) {
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, counter_, counterSlot_);
     const ShaderModule module = loadShader(ctx, "gen_hiz");
     pipeline_ = createComputePipeline(ctx, bindless, module, "genHiz", false);
     create(renderExtent);
@@ -82,7 +83,7 @@ void Hiz::record(rg::RenderGraph& graph, rg::TextureHandle hizHandle, rg::Buffer
 
     // The counter address and the depth slot are resolved from this frame's imported handles.
     GenHizPush push{};
-    push.counter = {counter_.addr};
+    push.counter = {.slot = counterSlot_, .elem = 0};
     push.depth_slot = 0;
     push.mip_count = mipCount();
     push.hiz_size = size();
@@ -112,7 +113,7 @@ void Hiz::record(rg::RenderGraph& graph, rg::TextureHandle hizHandle, rg::Buffer
     graph.addPass(name, std::move(usages),
                   [this, push, groups, counterHandle, depth](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
         GenHizPush pc = push;
-        pc.counter = {ctx.bufferAddress(counterHandle)};
+        pc.counter = {.slot = counterSlot_, .elem = 0};
         pc.depth_slot = ctx.sampledSlot(depth);
         cmd.bindBindless(gfx::BindPoint::Compute);
         cmd.bindPipeline(pipeline_);

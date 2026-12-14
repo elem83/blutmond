@@ -94,14 +94,14 @@ bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint primitive, float2 bary
     if (skipTransmissive && rtMaterialIsTransmissive(m)) {
         return false;
     }
-    if ((m.flags & MATERIAL_FLAG_ALPHA_DISCARD) == 0u || mesh.uvs == nullptr) {
+    if ((m.flags & MATERIAL_FLAG_ALPHA_DISCARD) == 0u || bmIsNull(mesh.uvs)) {
         return true;
     }
-    const uint i0 = mesh.primitive_indices[3 * primitive + 0];
-    const uint i1 = mesh.primitive_indices[3 * primitive + 1];
-    const uint i2 = mesh.primitive_indices[3 * primitive + 2];
+    const uint i0 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 0);
+    const uint i1 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 1);
+    const uint i2 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 2);
     // HLSL barycentrics: (b1, b2) are the weights of vertices 1 and 2.
-    const float2 uv = mesh.uvs[i0] * (1.0 - bary.x - bary.y) + mesh.uvs[i1] * bary.x + mesh.uvs[i2] * bary.y;
+    const float2 uv = bmLoadFloat2(mesh.uvs, i0) * (1.0 - bary.x - bary.y) + bmLoadFloat2(mesh.uvs, i1) * bary.x + bmLoadFloat2(mesh.uvs, i2) * bary.y;
     const uint slot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(m.sampler_index)], uv, RT_ALPHA_MIP).a * m.base_color.a;
     return alpha >= m.alpha_cutoff;

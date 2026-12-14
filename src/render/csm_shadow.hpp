@@ -34,11 +34,11 @@ struct CsmRgTargets {
 
 struct CsmRgInputs {
     DeviceRef<GlobalData> globals{};
-    gfx::DeviceAddress meshInstances = 0;
+    DeviceRef<MeshInstancesHead> meshInstances{};
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;
     uint32_t settings = 0;
-    gfx::DeviceAddress instanceMaterials = 0;
+    DeviceRef<uint> instanceMaterials{};
     uint32_t frameSlot = 0;
     glm::mat4 cameraViewProj{1.0F};
     glm::vec3 sunDirection{0.0F, 1.0F, 0.0F};
@@ -58,7 +58,7 @@ class CsmShadow final : public ScreenResources {
     void resize(gfx::Extent2D extent) override;
 
     void record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in);
-    auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> gfx::DeviceAddress;
+    auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> DeviceRef<CsmData>;
 
     auto dataBuffer() const -> const Buffer& {
         return data_[0];
@@ -90,14 +90,8 @@ class CsmShadow final : public ScreenResources {
     auto samplerSlot() const -> uint32_t {
         return samplerSlot_;
     }
-    auto dataAddressForSlot(uint32_t slot) const -> gfx::DeviceAddress {
-        if (ctx_ == nullptr) {
-            return 0x2000U + static_cast<gfx::DeviceAddress>(slot % kFramesInFlight) * sizeof(CsmData);
-        }
-        return data_[slot % kFramesInFlight].addr;
-    }
-    auto ringAddress(uint32_t frameSlot) const -> gfx::DeviceAddress {
-        return dataAddressForSlot(frameSlot);
+    auto dataRefForSlot(uint32_t slot) const -> DeviceRef<CsmData> {
+        return {.slot = dataSlots_[slot % kFramesInFlight], .elem = 0};
     }
 
    private:
@@ -130,7 +124,13 @@ class CsmShadow final : public ScreenResources {
     Pipeline rasterOpaque_;
     Pipeline rasterMasked_;
 
-    gfx::DeviceAddress workAddr_ = 0;
-    gfx::DeviceAddress meshletsAddr_ = 0;
-    gfx::DeviceAddress commandsAddr_ = 0;
+    uint32_t workHeadSlot_ = 0xFFFFFFFFU;
+    uint32_t workUint2Slot_ = 0xFFFFFFFFU;
+    uint32_t workUintSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletHeadSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletInstanceSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletsUintSlot_ = 0xFFFFFFFFU;
+    uint32_t commandsSlot_ = 0xFFFFFFFFU;
+    uint32_t commandsUintSlot_ = 0xFFFFFFFFU;
+    std::array<uint32_t, kFramesInFlight> dataSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
 };

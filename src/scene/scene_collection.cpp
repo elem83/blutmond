@@ -20,7 +20,7 @@ constexpr size_t kInstanceHeadBytes = sizeof(MeshInstancesHead);
 }  // namespace
 
 SceneCollection::SceneCollection(const Context& ctx, Bindless& bindless, UploadContext& upload)
-    : ctx_(&ctx), bindless_(&bindless), upload_(&upload), arena_(ctx, upload) {}
+    : ctx_(&ctx), bindless_(&bindless), upload_(&upload), arena_(ctx, upload, 64ULL << 20, &bindless) {}
 
 void SceneCollection::beginFrame(const uint64_t frameIndex) {
     arena_.beginFrame(frameIndex);
@@ -94,7 +94,7 @@ auto SceneCollection::buildInstances(const CameraInfo& camera, uint32_t frameInd
     instances.resize(std::min(instances.size(), capacity));  // never write past the ring
 
     const MeshInstancesHead head{.count = static_cast<uint32_t>(instances.size()),
-                                 .instances = {ring.addr + kInstanceHeadBytes}};
+                                 .instances = {.slot = instanceSlots_[frameIndex % kFramesInFlight], .elem = 0}};
     std::memcpy(ring.mapped, &head, sizeof(head));
     if (!instances.empty()) {
         std::memcpy(static_cast<std::byte*>(ring.mapped) + kInstanceHeadBytes, instances.data(),
@@ -102,7 +102,7 @@ auto SceneCollection::buildInstances(const CameraInfo& camera, uint32_t frameInd
     }
     flushBuffer(*ctx_, ring, 0, kInstanceHeadBytes + (instances.size() * sizeof(MeshInstance)));
     return {
-        .head = ring.addr, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, combinedMeshes_)};
+        .head = {.slot = instanceHeadSlots_[frameIndex % kFramesInFlight], .elem = 0}, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, combinedMeshes_)};
 }
 
 auto SceneCollection::materialCaps() const -> MaterialCaps {
@@ -341,6 +341,10 @@ void SceneCollection::rebuildCombinedBuffers() {
     for (Buffer& b : instanceRing_) {
         b = createBuffer(*ctx_, kInstanceHeadBytes + (instanceCapacity * sizeof(MeshInstance)),
                          gfx::BufferUsage::Storage, MemKind::HostSequential);
+    }
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        registerHeapBuffer(bindless_, BufferHeapKind::MeshInstancesHead, instanceRing_[i], instanceHeadSlots_[i]);
+        registerHeapBuffer(bindless_, BufferHeapKind::MeshInstance, instanceRing_[i], instanceSlots_[i], kInstanceHeadBytes);
     }
 
     upload_->flush();

@@ -16,7 +16,7 @@ constexpr uint HIZ_MAX_DIMENSION = 4096u;  // mip 6 of a 4096 pyramid is 64x64: 
 
 
 struct GenHizPush {
-    BM_PTR(uint) counter;
+    BM_REF(uint) counter;
     uint depth_slot;
     uint mip_count;
     uint2 hiz_size;
@@ -33,5 +33,5 @@ static_assert(offsetof(GenHizPush, hiz_size) == 16);
 static_assert(offsetof(GenHizPush, src_size) == 24);
 static_assert(offsetof(GenHizPush, group_count) == 32);
 static_assert(offsetof(GenHizPush, mip_slot) == 36);
-static_assert(sizeof(GenHizPush) == 104 && sizeof(GenHizPush) <= 128);  // 100 bytes of members, 8-aligned
+static_assert(sizeof(GenHizPush) == 100 && sizeof(GenHizPush) <= 128);  // 100 bytes of members, 8-aligned
 #endif

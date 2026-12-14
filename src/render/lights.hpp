@@ -21,8 +21,8 @@ struct LightsUse {
 };
 
 struct LightsFrame {
-    gfx::DeviceAddress lights = 0;
-    gfx::DeviceAddress lightsMask = 0;
+    DeviceRef<GpuLight> lights{};
+    DeviceRef<uint> lightsMask{};
     uint32_t count = 0;
     bool valid = false;
 };
@@ -60,4 +60,6 @@ class LightsPool {
     Pipeline cullPipeline_;
     uint32_t count_ = 0;
     std::array<Buffer, kFramesInFlight> buffers_;
+    std::array<uint32_t, kFramesInFlight> lightsSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    std::array<uint32_t, kFramesInFlight> maskSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
 };

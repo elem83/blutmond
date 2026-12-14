@@ -4,6 +4,7 @@
 
 #include "gfx/graph.hpp"
 #include "shared/globals.inl"
+#include "shared/csm.inl"
 
 #include <optional>
 #include <string>
@@ -62,7 +63,7 @@ struct ShadowRuntime {
 
 struct CsmRuntime {
     DeviceRef<GlobalData> globals{};
-    gfx::DeviceAddress data = 0;
+    DeviceRef<CsmData> data{};
     uint32_t frameSlot = 0;
 };
 
@@ -96,9 +97,9 @@ struct DebugViewRuntime {
 
 struct SceneChainRuntime {
     DeviceRef<GlobalData> globals{};
-    gfx::DeviceAddress meshInstances = 0;
-    gfx::DeviceAddress meshletInstancesHead = 0;
-    gfx::DeviceAddress instanceMaterials = 0;
+    DeviceRef<MeshInstancesHead> meshInstances{};
+    DeviceRef<MeshletInstancesHead> meshletInstancesHead{};
+    DeviceRef<uint> instanceMaterials{};
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;
     uint32_t cullSettings = 0;
@@ -109,7 +110,7 @@ struct SceneChainRuntime {
     uint32_t tlasInstanceCount = 0;
     bool tlasBuild = false;
     bool tlasUpdate = false;
-    gfx::DeviceAddress rtInstances = 0;
+    DeviceRef<RtInstance> rtInstances{};
     uint32_t rtInstanceCount = 0;
 };
 

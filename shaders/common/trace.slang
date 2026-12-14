@@ -52,10 +52,10 @@ float traceLeakGuard(float3 geometricNormal, float3 L)
 
 float traceSkyScale(GlobalData g)
 {
-    if (g.exposure_state == nullptr) {
+    if (bmIsNull(g.exposure_state)) {
         return 1.0;
     }
-    const AutoExposureState state = *g.exposure_state;
+    const AutoExposureState state = bmLoadExposureState(g.exposure_state);
     return state.avg_luminance > 0.0 ? skyBackdropScale(state.exposure * g.exposure) : 1.0;
 }
 
@@ -97,7 +97,7 @@ float3 traceOneLight(GlobalData g, GpuLight l, float3 P, float3 Ng, float3 N, fl
 float3 tracePunctual(GlobalData g, float3 P, float3 Ng, float3 N, float3 V, float3 albedo, float roughness,
                      float metalness, float3 coatN, float coatRough, float coatW)
 {
-    if (g.lights == nullptr || g.light_count == 0u) {
+    if (bmIsNull(g.lights) || g.light_count == 0u) {
         return float3(0.0, 0.0, 0.0);
     }
     const uint count = min(g.light_count, MAX_LIGHTS);
@@ -105,12 +105,12 @@ float3 tracePunctual(GlobalData g, float3 P, float3 Ng, float3 N, float3 V, floa
     float3 total = float3(0.0, 0.0, 0.0);
     [unroll]
     for (uint w = 0u; w < 4u; ++w) {
-        uint word = g.lights_mask[lightsMaskWordIndex(cell, w)];
+        uint word = bmLoadUint(g.lights_mask, lightsMaskWordIndex(cell, w));
         while (word != 0u) {
             const uint i = w * 32u + firstbitlow(word);
             word &= word - 1u;
             if (i < count) {
-                total += traceOneLight(g, g.lights[i], P, Ng, N, V, albedo, roughness, metalness, coatN, coatRough,
+                total += traceOneLight(g, bmLoadLight(g.lights, i), P, Ng, N, V, albedo, roughness, metalness, coatN, coatRough,
                                       coatW);
             }
         }
@@ -158,7 +158,7 @@ float3 traceShadeOpaque(GlobalData g, TraceParams p, SurfaceSample s, TriangleGe
         if (giOnly) {
             return float3(0.0, 0.0, 0.0);
         }
-    } else if (g.pgi != nullptr && (p.flags & TRACE_PGI) != 0u) {
+    } else if (!bmIsNull(g.pgi) && (p.flags & TRACE_PGI) != 0u) {
         float3 spec;
         float confidence;
         const float3 giDiffuse = pgiSampleRadiance(g, geo.worldPos, geo.geometricNormal, N, V, reflect(-V, N), true,
@@ -245,22 +245,22 @@ bool traceTriangleHit(GlobalData g, float3 origin, float3 dir, float tMax, out T
     hit.primitive = q.CommittedPrimitiveIndex();
     hit.bary = q.CommittedTriangleBarycentrics();
     hit.worldPos = origin + dir * hit.t;
-    if (g.rt_instances != nullptr && instanceIndex < g.rt_instance_count) {
-        hit.instance = g.rt_instances[instanceIndex];
+    if (!bmIsNull(g.rt_instances) && instanceIndex < g.rt_instance_count) {
+        hit.instance = bmLoadRtInstance(g.rt_instances, instanceIndex);
     } else {
         hit.instance.mesh_index = custom;
         hit.instance.entity_index = 0u;
     }
     const GPUMesh mesh = bmLoadMesh(g.scene.meshes, hit.meshIndex);
-    const uint i0 = mesh.primitive_indices[3 * hit.primitive + 0];
-    const uint i1 = mesh.primitive_indices[3 * hit.primitive + 1];
-    const uint i2 = mesh.primitive_indices[3 * hit.primitive + 2];
+    const uint i0 = bmLoadUint(mesh.primitive_indices, 3 * hit.primitive + 0);
+    const uint i1 = bmLoadUint(mesh.primitive_indices, 3 * hit.primitive + 1);
+    const uint i2 = bmLoadUint(mesh.primitive_indices, 3 * hit.primitive + 2);
     const float w0 = 1.0 - hit.bary.x - hit.bary.y;
     const float4x3 o2w = q.CommittedObjectToWorld4x3();
     BMRef dynVerts = dynSkinVerts(g, hit.instance.entity_index);
-    const float3 p0 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i0 * 2u) : mesh.positions[i0], 1.0), o2w);
-    const float3 p1 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i1 * 2u) : mesh.positions[i1], 1.0), o2w);
-    const float3 p2 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i2 * 2u) : mesh.positions[i2], 1.0), o2w);
+    const float3 p0 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i0 * 2u) : bmLoadFloat3(mesh.positions, i0), 1.0), o2w);
+    const float3 p1 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i1 * 2u) : bmLoadFloat3(mesh.positions, i1), 1.0), o2w);
+    const float3 p2 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i2 * 2u) : bmLoadFloat3(mesh.positions, i2), 1.0), o2w);
     float3 ng = normalize(cross(p1 - p0, p2 - p0));
     hit.backFacing = dot(ng, dir) > 0.0;
     float3 n = ng;
@@ -269,24 +269,24 @@ bool traceTriangleHit(GlobalData g, float3 origin, float3 dir, float tMax, out T
                             bmLoadFloat3(dynVerts, i2 * 2u + 1u) * hit.bary.y;
         n = mul(float4(nObj, 0.0), o2w);
         n = dot(n, n) > 1e-12 ? normalize(n) : ng;
-    } else if (mesh.normals != nullptr) {
-        const float3 nObj = mesh.normals[i0] * w0 + mesh.normals[i1] * hit.bary.x + mesh.normals[i2] * hit.bary.y;
+    } else if (!bmIsNull(mesh.normals)) {
+        const float3 nObj = bmLoadFloat3(mesh.normals, i0) * w0 + bmLoadFloat3(mesh.normals, i1) * hit.bary.x + bmLoadFloat3(mesh.normals, i2) * hit.bary.y;
         n = mul(float4(nObj, 0.0), o2w);
         n = dot(n, n) > 1e-12 ? normalize(n) : ng;
     }
     float2 uv = float2(0.0, 0.0);
-    if (mesh.uvs != nullptr) {
-        uv = mesh.uvs[i0] * w0 + mesh.uvs[i1] * hit.bary.x + mesh.uvs[i2] * hit.bary.y;
+    if (!bmIsNull(mesh.uvs)) {
+        uv = bmLoadFloat2(mesh.uvs, i0) * w0 + bmLoadFloat2(mesh.uvs, i1) * hit.bary.x + bmLoadFloat2(mesh.uvs, i2) * hit.bary.y;
     }
     // Tangent frame from the world-space edges, exactly as the raster decode builds it.
     float3 tangent = float3(0.0, 0.0, 0.0);
     float3 bitangent = float3(0.0, 0.0, 0.0);
     float3 dPdu = float3(0.0, 0.0, 0.0);
     float3 dPdv = float3(0.0, 0.0, 0.0);
-    if (mesh.uvs != nullptr) {
-        const float2 uv0 = mesh.uvs[i0];
-        const float2 uv1 = mesh.uvs[i1];
-        const float2 uv2 = mesh.uvs[i2];
+    if (!bmIsNull(mesh.uvs)) {
+        const float2 uv0 = bmLoadFloat2(mesh.uvs, i0);
+        const float2 uv1 = bmLoadFloat2(mesh.uvs, i1);
+        const float2 uv2 = bmLoadFloat2(mesh.uvs, i2);
         const float2 duv1 = uv1 - uv0;
         const float2 duv2 = uv2 - uv0;
         const float det = duv1.x * duv2.y - duv2.x * duv1.y;
@@ -365,7 +365,7 @@ TraceResult traceRadiance(GlobalData g, float3 origin, float3 dir, TraceParams p
         if (!traceTriangleHit(g, seg.origin, seg.dir, tMax, hit)) {
             if ((p.flags & TRACE_SKY) != 0u) {
                 result.radiance += seg.throughput * analyticSky(seg.dir, g) * traceSkyScale(g);
-            } else if ((p.flags & TRACE_PGI) != 0u && g.pgi != nullptr) {
+            } else if ((p.flags & TRACE_PGI) != 0u && !bmIsNull(g.pgi)) {
                 float3 spec;
                 float confidence;
                 result.radiance += seg.throughput *
@@ -447,7 +447,7 @@ TraceResult traceRadiance(GlobalData g, float3 origin, float3 dir, TraceParams p
     result.events = 0u;
     if ((p.flags & TRACE_SKY) != 0u) {
         result.radiance = analyticSky(dir, g) * traceSkyScale(g);
-    } else if ((p.flags & TRACE_PGI) != 0u && g.pgi != nullptr) {
+    } else if ((p.flags & TRACE_PGI) != 0u && !bmIsNull(g.pgi)) {
         float3 spec;
         float confidence;
         result.radiance = pgiSampleRadiance(g, origin, dir, dir, -dir, dir, false, true, spec, confidence);

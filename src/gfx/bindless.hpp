@@ -62,7 +62,35 @@ enum class BufferHeapKind : uint32_t {
     Float4 = 6,
     Float3 = 7,
     Float = 8,
-    Count = 9,
+    Meshlet = 9,
+    BoundingSphere = 10,
+    Aabb = 11,
+    Float2 = 12,
+    Uint4 = 13,
+    Uint2 = 14,
+    MeshInstance = 15,
+    MeshletInstance = 16,
+    MeshInstancesHead = 17,
+    WorkExpansionHead = 18,
+    MeshletInstancesHead = 19,
+    VisbufferDrawCommand = 20,
+    CsmData = 21,
+    AutoExposureState = 22,
+    PgiData = 23,
+    PgiProbeState = 24,
+    GpuLight = 25,
+    RtInstance = 26,
+    TransparentDraw = 27,
+    SkinJob = 28,
+    LayoutCheck = 29,
+    ProbePtrs = 30,
+    CameraInfo = 31,
+    GPUScenePointers = 32,
+    LightsRegion = 33,
+    CsmCullMeshesPush = 34,
+    CsmCullMeshletsPush = 35,
+    CsmDrawPush = 36,
+    Count = 37,
 };
 
 class Bindless {
@@ -72,7 +100,10 @@ class Bindless {
     static constexpr uint32_t kMaxStorage = 4096;
     static constexpr uint32_t kPushConstantBytes = 128;
     static constexpr uint32_t kBufferHeapBindingBase = 4;
-    static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {64, 64, 64, 64, 256, 256, 256, 1024, 256};
+    static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {
+        64, 64, 64, 64, 256, 256, 256, 1024, 256, 64, 64, 64, 64, 64, 256,
+        256, 256, 256, 256, 256, 64, 64, 64, 1024, 64, 64, 64, 64, 64, 64,
+        64, 64, 64, 64, 64, 64, 64};
 
     Bindless(const gfx::Context& ctx, UploadContext& upload);
     ~Bindless();
@@ -87,7 +118,8 @@ class Bindless {
     auto addStorage(const gfx::ImageView& view) -> std::optional<uint32_t>;
     void removeStorage(uint32_t storageIdx);
     auto addSampler(const gfx::Sampler& sampler) -> uint32_t;
-    auto addHeapBuffer(BufferHeapKind kind, const gfx::Buffer& buffer) -> std::optional<uint32_t>;
+    auto addHeapBuffer(BufferHeapKind kind, const gfx::Buffer& buffer, uint64_t byteOffset = 0)
+        -> std::optional<uint32_t>;
     void removeHeapBuffer(BufferHeapKind kind, uint32_t slot);
     void setTlas(uint32_t slot, const gfx::AccelerationStructure& tlas);
     void remove(uint32_t sampledIdx);
@@ -128,9 +160,11 @@ class Bindless {
 };
 
 inline auto registerHeapBuffer(Bindless* bindless, const BufferHeapKind kind, const gfx::Buffer& buffer,
-                               uint32_t& slot) -> void {
+                               uint32_t& slot, const uint64_t byteOffset = 0) -> void {
     if (slot != 0xFFFFFFFFU && bindless != nullptr) {
         bindless->removeHeapBuffer(kind, slot);
     }
-    slot = bindless != nullptr && buffer ? bindless->addHeapBuffer(kind, buffer).value_or(0xFFFFFFFFU) : 0xFFFFFFFFU;
+    slot = bindless != nullptr && buffer
+               ? bindless->addHeapBuffer(kind, buffer, byteOffset).value_or(0xFFFFFFFFU)
+               : 0xFFFFFFFFU;
 }

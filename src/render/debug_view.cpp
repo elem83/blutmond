@@ -41,7 +41,8 @@ DebugView::DebugView(const Context& ctx, Bindless& bindless, gfx::Format colorFo
 }
 
 void DebugView::record(rg::RenderGraph& graph, rg::TextureHandle color, rg::TextureHandle visbuffer,
-                       rg::TextureHandle depth, rg::BufferHandle meshlets, gfx::Extent2D extent,
+                       rg::TextureHandle depth, rg::BufferHandle meshlets,
+                       DeviceRef<MeshletInstancesHead> meshletHead, gfx::Extent2D extent,
                        DeviceRef<GlobalData> globals, const DebugViewSettings& settings,
                        std::optional<rg::TextureHandle> hiz, uint32_t hizMips) {
     constexpr gfx::Stage kFragment = gfx::Stage::FragmentShader;
@@ -64,10 +65,10 @@ void DebugView::record(rg::RenderGraph& graph, rg::TextureHandle color, rg::Text
     }
     graph.addPass(
         "debug_view", std::move(usages),
-        [this, color, visbuffer, depth, meshlets, extent, globals, settings](gfx::CommandEncoder& cmd,
+        [this, color, visbuffer, depth, meshlets, meshletHead, extent, globals, settings](gfx::CommandEncoder& cmd,
                                                                             const rg::PassContext& ctx) {
             DebugViewPush push{.globals = {globals},
-                               .head = {ctx.bufferAddress(meshlets)},
+                               .head = meshletHead,
                                .visbuffer_slot = ctx.sampledSlot(visbuffer),
                                .depth_slot = ctx.sampledSlot(depth),
                                .view = settings.view,

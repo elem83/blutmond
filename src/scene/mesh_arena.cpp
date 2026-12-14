@@ -14,8 +14,8 @@ auto alignUp(const uint64_t value, const uint64_t alignment) -> uint64_t {
 
 }
 
-MeshArena::MeshArena(const Context& ctx, UploadContext& upload, const uint64_t chunkBytes)
-    : ctx_(&ctx), upload_(&upload), core_(256, chunkBytes, kFramesInFlight) {}
+MeshArena::MeshArena(const Context& ctx, UploadContext& upload, const uint64_t chunkBytes, Bindless* bindless)
+    : ctx_(&ctx), upload_(&upload), bindless_(bindless), core_(256, chunkBytes, kFramesInFlight) {}
 
 auto MeshArena::stats() const -> scene::runtime::ArenaCore::Stats {
     return core_.stats();
@@ -34,6 +34,17 @@ void MeshArena::ensureChunk(const uint32_t chunk) {
         const uint64_t pad = alignUp(buffer.addr, core_.alignment()) - buffer.addr;
         bases_.push_back(buffer.addr + pad);
         pads_.push_back(pad);
+        std::array<uint32_t, static_cast<size_t>(BufferHeapKind::Count)> slots{};
+        slots.fill(0xFFFFFFFFU);
+        if (bindless_ != nullptr) {
+            for (const BufferHeapKind kind :
+                 {BufferHeapKind::Meshlet, BufferHeapKind::BoundingSphere, BufferHeapKind::Aabb, BufferHeapKind::Uint,
+                  BufferHeapKind::Float3, BufferHeapKind::Float2, BufferHeapKind::Uint4, BufferHeapKind::Float4}) {
+                slots[static_cast<size_t>(kind)] =
+                    bindless_->addHeapBuffer(kind, buffer, pad).value_or(0xFFFFFFFFU);
+            }
+        }
+        chunkSlots_.push_back(slots);
         chunks_.push_back(std::move(buffer));
     }
 }

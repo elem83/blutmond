@@ -17,7 +17,7 @@ struct TransparentDraw {
 // forward_glass.slang: one push block shared by the mesh and fragment stages.
 struct TransparentPush {
     BM_REF(GlobalData) globals;
-    BM_PTR(TransparentDraw) draws;
+    BM_REF(TransparentDraw) draws;
     uint draw_index;
     uint scene_color_slot;          // full mip-chain scene-colour copy (refraction source)
     uint scene_color_mips;          // mip count of scene_color_slot
@@ -36,7 +36,7 @@ struct TransparentPush {
     float max_distance;             // RT refraction ray length
     uint rt_reflection;             // 1: trace the specular reflection lobe instead of the PGI/probe estimate
     float reflection_cut;           // trace only while roughness <= this (rough glass keeps the analytic path)
-    BM_PTR(CsmData) csm;
+    BM_REF(CsmData) csm;
 };
 
 #ifndef __SLANG__

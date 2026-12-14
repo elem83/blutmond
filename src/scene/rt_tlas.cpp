@@ -191,7 +191,7 @@ void RtScene::buildTlas() {
                               .scratch = tlasScratchAddresses_[slot],
                               .instances = instanceBuffers_[slot].addr,
                               .primitiveCount = primitives,
-                              .rtInstances = rtInstanceBuffers_[slot].addr,
+                              .rtInstances = {.slot = rtInstanceSlots_[slot], .elem = 0},
                               .rtInstanceCount = live,
                               .build = false,
                               .update = false};
@@ -258,9 +258,11 @@ void RtScene::growTlas(const uint32_t required, const uint64_t frameIndex, const
                               gfx::BufferUsage::AccelerationStructureBuildInput,
                               MemKind::HostSequential);
     }
-    for (Buffer& buffer : rtInstanceBuffers_) {
-        buffer = createBuffer(*ctx_, gfx::DeviceSize{capacity} * sizeof(RtInstance), gfx::BufferUsage::Storage,
-                              MemKind::HostSequential);
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        rtInstanceBuffers_[slot] =
+            createBuffer(*ctx_, gfx::DeviceSize{capacity} * sizeof(RtInstance), gfx::BufferUsage::Storage,
+                         MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::RtInstance, rtInstanceBuffers_[slot], rtInstanceSlots_[slot]);
     }
     tlasCapacity_ = capacity;
     updatable_ = allowUpdate;
@@ -349,7 +351,7 @@ void RtScene::prepareTlas(const InstanceSource& source, const uint32_t frameSlot
     runtime.scratch = tlasScratchAddresses_[slot];
     runtime.instances = instanceBuffer.addr;
     runtime.primitiveCount = static_cast<uint32_t>(lastInstances_[slot].size());
-    runtime.rtInstances = rtInstanceBuffer.addr;
+    runtime.rtInstances = {.slot = rtInstanceSlots_[slot], .elem = 0};
     runtime.rtInstanceCount = static_cast<uint32_t>(lastTable_[slot].size());
     tlasInstanceCount_ = runtime.rtInstanceCount;
 }

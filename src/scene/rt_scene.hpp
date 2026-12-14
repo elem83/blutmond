@@ -48,11 +48,13 @@ struct TlasRuntime {
     gfx::DeviceAddress scratch = 0;
     gfx::DeviceAddress instances = 0;
     uint32_t primitiveCount = 0;
-    gfx::DeviceAddress rtInstances = 0;
+    DeviceRef<RtInstance> rtInstances{};
     uint32_t rtInstanceCount = 0;
     bool build = false;
     bool update = false;
 };
+
+class MeshArena;
 
 class RtScene {
    public:
@@ -102,7 +104,8 @@ class RtScene {
     auto recordBlasRefit(rg::RenderGraph& graph) -> std::vector<rg::BufferHandle>;
     void recordSkinCompute(rg::RenderGraph& graph);
     void setSkinJobs(std::span<const SkinJob> jobs);
-    auto skinVertsAddressFor(uint32_t slot) const -> gfx::DeviceAddress;
+    auto skinVertsRefFor(uint32_t slot) const -> DeviceRef<float3>;
+    void setArena(MeshArena* arena) { arena_ = arena; }
     auto skinOffsetsRef() const -> DeviceRef<uint> {
         return {.slot = skinVertSlotsSlot_, .elem = 0};
     }
@@ -172,6 +175,7 @@ class RtScene {
 
     const Context* ctx_;
     Bindless* bindless_;
+    MeshArena* arena_ = nullptr;
     UploadContext* upload_;
     const Scene* scene_ = nullptr;
     const SceneCollection* collection_ = nullptr;
@@ -202,6 +206,7 @@ class RtScene {
     uint32_t skinVertSlotsSlot_ = 0xFFFFFFFFU;
     Pipeline skinPipeline_;
     Buffer skinJobsBuffer_;
+    uint32_t skinJobsSlot_ = 0xFFFFFFFFU;
     std::vector<SkinJob> skinJobsCpu_;
     uint32_t skinJobMaxVerts_ = 0;
     std::array<Buffer, kFramesInFlight> tlasBuffers_;
@@ -210,6 +215,7 @@ class RtScene {
     std::array<gfx::DeviceAddress, kFramesInFlight> tlasScratchAddresses_{};
     std::array<Buffer, kFramesInFlight> instanceBuffers_;
     std::array<Buffer, kFramesInFlight> rtInstanceBuffers_;
+    std::array<uint32_t, kFramesInFlight> rtInstanceSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
     uint32_t tlasInstanceCount_ = 0;
     std::array<ResourceState, kFramesInFlight> tlasStates_{};
     std::array<ResourceState, kFramesInFlight> scratchStates_{};

@@ -76,46 +76,46 @@ bool pgiUpdateThisFrame(uint slot, uint frame, uint period)
     return ((pgiHash(slot) % period) + frame) % period == 0u;
 }
 
-uint pgiProbeSlot(PgiData* d, uint cascade, int3 stable)
+uint pgiProbeSlot(PgiData d, uint cascade, int3 stable)
 {
-    return cascade * d->probes_per_cascade + uint(stable.x + d->grid_dim.x * (stable.y + d->grid_dim.y * stable.z));
+    return cascade * d.probes_per_cascade + uint(stable.x + d.grid_dim.x * (stable.y + d.grid_dim.y * stable.z));
 }
 
 // Inverse of pgiProbeSlot: cascade and storage index of a probe slot.
-void pgiSlotToStable(PgiData* d, uint slot, out uint cascade, out int3 stable)
+void pgiSlotToStable(PgiData d, uint slot, out uint cascade, out int3 stable)
 {
-    cascade = slot / d->probes_per_cascade;
-    const uint lin = slot - cascade * d->probes_per_cascade;
-    const uint dx = uint(d->grid_dim.x);
-    const uint dy = uint(d->grid_dim.y);
+    cascade = slot / d.probes_per_cascade;
+    const uint lin = slot - cascade * d.probes_per_cascade;
+    const uint dx = uint(d.grid_dim.x);
+    const uint dy = uint(d.grid_dim.y);
     stable = int3(int(lin % dx), int((lin / dx) % dy), int(lin / (dx * dy)));
 }
 
-int3 pgiExpectedLattice(PgiData* d, PgiCascade cascade, int3 stable)
+int3 pgiExpectedLattice(PgiData d, PgiCascade cascade, int3 stable)
 {
-    return cascade.base + pgiPosMod(stable - cascade.base, d->grid_dim);
+    return cascade.base + pgiPosMod(stable - cascade.base, d.grid_dim);
 }
 
 // uv in the atlas of direction `oct` (octahedral [0, 1]^2) inside the tile of `slot`.
-float2 pgiAtlasUv(PgiData* d, uint slot, uint tile, uint res, float2 oct)
+float2 pgiAtlasUv(PgiData d, uint slot, uint tile, uint res, float2 oct)
 {
-    const uint2 tileIdx = uint2(slot % d->tiles_x, slot / d->tiles_x);
+    const uint2 tileIdx = uint2(slot % d.tiles_x, slot / d.tiles_x);
     const float2 px = float2(tileIdx * tile) + 1.0 + oct * float(res);
-    return px / float2(float(d->tiles_x * tile), float(d->tiles_y * tile));
+    return px / float2(float(d.tiles_x * tile), float(d.tiles_y * tile));
 }
 
-bool pgiProbeScheduled(PgiData* d, uint slot, PgiProbeState st, int3 lattice, uint frame)
+bool pgiProbeScheduled(PgiData d, uint slot, PgiProbeState st, int3 lattice, uint frame)
 {
-    if ((d->flags & PGI_FLAG_FREEZE) != 0u) {
+    if ((d.flags & PGI_FLAG_FREEZE) != 0u) {
         return false;
     }
     if (any(st.lattice != lattice)) {
         return true;
     }
-    if ((st.info & PGI_AGE_MASK) < d->warm_updates) {
+    if ((st.info & PGI_AGE_MASK) < d.warm_updates) {
         return true;
     }
-    const uint period = ((d->flags & PGI_FLAG_RELOCATE) != 0u && (st.info & PGI_INFO_INSIDE) != 0u) ? d->update_period * 4u : d->update_period;
+    const uint period = ((d.flags & PGI_FLAG_RELOCATE) != 0u && (st.info & PGI_INFO_INSIDE) != 0u) ? d.update_period * 4u : d.update_period;
     return pgiUpdateThisFrame(slot, frame, period);
 }
 
@@ -177,17 +177,17 @@ float pgiBadFraction(PgiRayStats st, float spacing)
     return pgiBackFraction(st);
 }
 
-float3 pgiRelocate(PgiData* d, float3 offset, PgiRayStats st, float spacing, uint movesSoFar, out bool moved)
+float3 pgiRelocate(PgiData d, float3 offset, PgiRayStats st, float spacing, uint movesSoFar, out bool moved)
 {
     moved = false;
-    const float maxOff = d->reloc_max * spacing;
-    const float minFront = d->reloc_min_front * spacing;
+    const float maxOff = d.reloc_max * spacing;
+    const float minFront = d.reloc_min_front * spacing;
     const float dead = PGI_RELOC_DEADBAND * spacing;
     if (movesSoFar >= PGI_MAX_RELOC_MOVES || st.rays == 0u) {
         return offset;
     }
     float3 target = offset;
-    if (pgiBackFraction(st) > d->off_above && st.closestBack < 1.0e4) {
+    if (pgiBackFraction(st) > d.off_above && st.closestBack < 1.0e4) {
         target = offset + st.closestBackDir * (st.closestBack + minFront);
     } else if (st.closestFront < minFront) {
         target = offset - st.closestFrontDir * (minFront - st.closestFront);
@@ -217,7 +217,7 @@ float3 pgiProbePosition(PgiCascade cas, int3 lattice, PgiProbeState st)
     return (float3(lattice) + PGI_LATTICE_OFFSET) * cas.spacing + st.offset;
 }
 
-float pgiProbeFactor(PgiData* d, uint slot, float3 probePos, float3 surfacePos, float3 samplePos, float3 N, out float cheb)
+float pgiProbeFactor(PgiData d, uint slot, float3 probePos, float3 surfacePos, float3 samplePos, float3 N, out float cheb)
 {
     const float3 toProbe = normalize(probePos - surfacePos);
     const float backface = (1.0 + dot(N, toProbe)) * 0.5;
@@ -225,7 +225,7 @@ float pgiProbeFactor(PgiData* d, uint slot, float3 probePos, float3 surfacePos, 
     const float3 probeToSample = samplePos - probePos;
     const float dist = max(length(probeToSample), 1e-4);
     const float2 visUv = pgiAtlasUv(d, slot, PGI_VIS_TILE, PGI_VIS_RES, pgiOctEncode(probeToSample / dist));
-    const float2 moments = tex[NonUniformResourceIndex(d->vis_slot)].SampleLevel(smp[NonUniformResourceIndex(d->sampler_slot)], visUv, 0.0).xy;
+    const float2 moments = tex[NonUniformResourceIndex(d.vis_slot)].SampleLevel(smp[NonUniformResourceIndex(d.sampler_slot)], visUv, 0.0).xy;
     const float meanDist = moments.x;
     cheb = 1.0;
     if (dist > meanDist) {
@@ -237,9 +237,9 @@ float pgiProbeFactor(PgiData* d, uint slot, float3 probePos, float3 surfacePos, 
     return weight * cheb;
 }
 
-void pgiSampleCascade(GlobalData g, PgiData* d, uint c, float3 surfacePos, float3 samplePos, float3 N, float3 specDir, bool wantSpec, out float3 avgN, out float3 avgSpec, out float validWeight)
+void pgiSampleCascade(GlobalData g, PgiData d, uint c, float3 surfacePos, float3 samplePos, float3 N, float3 specDir, bool wantSpec, out float3 avgN, out float3 avgSpec, out float validWeight)
 {
-    const PgiCascade cas = d->cascades[c];
+    const PgiCascade cas = d.cascades[c];
     const float3 grid = samplePos * cas.inv_spacing - PGI_LATTICE_OFFSET - float3(cas.base);
     const int3 i0 = int3(floor(grid));
     const float3 a = grid - float3(i0);
@@ -254,8 +254,8 @@ void pgiSampleCascade(GlobalData g, PgiData* d, uint c, float3 surfacePos, float
     for (uint k = 0u; k < 8u; ++k) {
         const int3 off = int3(int(k & 1u), int((k >> 1u) & 1u), int((k >> 2u) & 1u));
         const int3 lattice = cas.base + i0 + off;
-        const uint slot = pgiProbeSlot(d, c, pgiPosMod(lattice, d->grid_dim));
-        const PgiProbeState st = d->probes[slot];
+        const uint slot = pgiProbeSlot(d, c, pgiPosMod(lattice, d.grid_dim));
+        const PgiProbeState st = bmLoadProbeState(d.probes, slot);
         if (!pgiProbeUsable(st, lattice)) {
             continue;
         }
@@ -266,11 +266,11 @@ void pgiSampleCascade(GlobalData g, PgiData* d, uint c, float3 surfacePos, float
         float weight = tri * pgiProbeFactor(d, slot, pgiProbePosition(cas, lattice, st), surfacePos, samplePos, N, cheb);
         weight = tri > 0.0 ? max(weight, 1e-6) : 0.0;
 
-        const float3 cn = tex[NonUniformResourceIndex(d->irr_slot)].SampleLevel(smp[NonUniformResourceIndex(d->sampler_slot)], pgiAtlasUv(d, slot, PGI_IRR_TILE, PGI_IRR_RES, octN), 0.0).rgb;
+        const float3 cn = tex[NonUniformResourceIndex(d.irr_slot)].SampleLevel(smp[NonUniformResourceIndex(d.sampler_slot)], pgiAtlasUv(d, slot, PGI_IRR_TILE, PGI_IRR_RES, octN), 0.0).rgb;
         // Blend in sqrt space (DDGI): less ringing between bright and dark probes.
         accN += weight * sqrt(max(cn, 0.0));
         if (wantSpec) {
-            const float3 cs = tex[NonUniformResourceIndex(d->irr_slot)].SampleLevel(smp[NonUniformResourceIndex(d->sampler_slot)], pgiAtlasUv(d, slot, PGI_IRR_TILE, PGI_IRR_RES, octS), 0.0).rgb;
+            const float3 cs = tex[NonUniformResourceIndex(d.irr_slot)].SampleLevel(smp[NonUniformResourceIndex(d.sampler_slot)], pgiAtlasUv(d, slot, PGI_IRR_TILE, PGI_IRR_RES, octS), 0.0).rgb;
             accS += weight * sqrt(max(cs, 0.0));
         }
         weightSum += weight;
@@ -292,14 +292,14 @@ void pgiSampleCascade(GlobalData g, PgiData* d, uint c, float3 surfacePos, float
 // units of the cascade 0 safe range (spacing * (dim / 2 - 2) per axis) and the shares depend on it ONLY: never on the window position,
 // which moves in whole lattice cells (an edge based fade jumped there). A cascade is only used inside its own safe range, which lies
 // at least ~0.7 cell inside its window (the blend to the next cascade ends exactly at the safe range).
-float pgiSelectCascade(PgiData* d, float3 viewRel)
+float pgiSelectCascade(PgiData d, float3 viewRel)
 {
-    const float3 safe0 = d->cascades[0].spacing * (float3(d->grid_dim / 2) - 2.0);
+    const float3 safe0 = d.cascades[0].spacing * (float3(d.grid_dim / 2) - 2.0);
     const float n = length(viewRel / safe0);
     const float c = max(0.0, log2(max(n, 1e-6)) + 1.0);
     const float fl = floor(c);
-    const float sel = fl + smoothstep(1.0 - d->cascade_blend, 1.0, c - fl);
-    return (d->flags & PGI_FLAG_WORLD) != 0u ? min(sel, float(d->cascade_count - 1u)) : sel;
+    const float sel = fl + smoothstep(1.0 - d.cascade_blend, 1.0, c - fl);
+    return (d.flags & PGI_FLAG_WORLD) != 0u ? min(sel, float(d.cascade_count - 1u)) : sel;
 }
 
 float pgiCascadeConfidence(float validWeight, bool terminal)
@@ -307,17 +307,17 @@ float pgiCascadeConfidence(float validWeight, bool terminal)
     return smoothstep(0.0, terminal ? 0.15 : 0.5, validWeight);
 }
 
-float pgiWorldEdgeFade(PgiData* d, PgiCascade cas, float3 samplePos)
+float pgiWorldEdgeFade(PgiData d, PgiCascade cas, float3 samplePos)
 {
     const float3 grid = samplePos * cas.inv_spacing - PGI_LATTICE_OFFSET - float3(cas.base);
-    const float3 m = min(grid, float3(d->grid_dim - 1) - grid);
+    const float3 m = min(grid, float3(d.grid_dim - 1) - grid);
     return smoothstep(0.0, 1.0, min(m.x, min(m.y, m.z)));
 }
 
 float3 pgiSampleRadianceEx(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, float3 specDir, bool wantSpec, bool ambientFallback, out float3 spec, out float confidence, out float handedDown)
 {
-    PgiData* d = g.pgi;
-    const float sel = pgiSelectCascade(d, pos - d->camera);
+    PgiData d = bmLoadPgiData(g.pgi);
+    const float sel = pgiSelectCascade(d, pos - d.camera);
     const uint lower = uint(floor(sel));
     const float f = sel - float(lower);
     float3 acc = float3(0.0, 0.0, 0.0);
@@ -333,18 +333,18 @@ float3 pgiSampleRadianceEx(GlobalData g, float3 pos, float3 Ng, float3 N, float3
         if (!(want > 0.0)) {
             continue;
         }
-        if (c >= d->cascade_count) {
+        if (c >= d.cascade_count) {
             ambientShare += want;
             continue;
         }
-        const PgiCascade cas = d->cascades[c];
-        const float3 biased = pos + (Ng * d->normal_bias + V * d->view_bias) * cas.spacing;
+        const PgiCascade cas = d.cascades[c];
+        const float3 biased = pos + (Ng * d.normal_bias + V * d.view_bias) * cas.spacing;
         float3 avgN;
         float3 avgS;
         float validW;
         pgiSampleCascade(g, d, c, pos, biased, N, specDir, wantSpec, avgN, avgS, validW);
-        float conf = pgiCascadeConfidence(validW, c + 1u == d->cascade_count);
-        if ((d->flags & PGI_FLAG_WORLD) != 0u && c + 1u == d->cascade_count) {
+        float conf = pgiCascadeConfidence(validW, c + 1u == d.cascade_count);
+        if ((d.flags & PGI_FLAG_WORLD) != 0u && c + 1u == d.cascade_count) {
             conf *= pgiWorldEdgeFade(d, cas, biased);
         }
         acc += want * conf * avgN;
@@ -368,9 +368,9 @@ float3 pgiSampleRadiance(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V
     return pgiSampleRadianceEx(g, pos, Ng, N, V, specDir, wantSpec, ambientFallback, spec, confidence, handedDown);
 }
 
-void pgiDebugWeights(PgiData* d, uint c, float3 surfacePos, float3 samplePos, float3 N, out float w[8], out float tri[8], out float cheb[8], out uint kind[8], out float nearShare)
+void pgiDebugWeights(PgiData d, uint c, float3 surfacePos, float3 samplePos, float3 N, out float w[8], out float tri[8], out float cheb[8], out uint kind[8], out float nearShare)
 {
-    const PgiCascade cas = d->cascades[c];
+    const PgiCascade cas = d.cascades[c];
     const float3 grid = samplePos * cas.inv_spacing - PGI_LATTICE_OFFSET - float3(cas.base);
     const int3 i0 = int3(floor(grid));
     const float3 a = grid - float3(i0);
@@ -379,8 +379,8 @@ void pgiDebugWeights(PgiData* d, uint c, float3 surfacePos, float3 samplePos, fl
     for (uint k = 0u; k < 8u; ++k) {
         const int3 off = int3(int(k & 1u), int((k >> 1u) & 1u), int((k >> 2u) & 1u));
         const int3 lattice = cas.base + i0 + off;
-        const uint slot = pgiProbeSlot(d, c, pgiPosMod(lattice, d->grid_dim));
-        const PgiProbeState st = d->probes[slot];
+        const uint slot = pgiProbeSlot(d, c, pgiPosMod(lattice, d.grid_dim));
+        const PgiProbeState st = bmLoadProbeState(d.probes, slot);
         const float3 w3 = lerp(float3(1.0, 1.0, 1.0) - a, a, float3(off));
         tri[k] = w3.x * w3.y * w3.z;
         w[k] = 0.0;
@@ -420,11 +420,11 @@ float3 pgiHeat(float v)
 // --gi-debug 8 / 9 / 10 (see pgiDebugColor): probe quality, abrupt weight changes, dominant probe.
 float3 pgiDebugProbeView(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, uint mode)
 {
-    PgiData* d = g.pgi;
-    const float sel = pgiSelectCascade(d, pos - d->camera);
-    const uint c = min(uint(floor(sel)), d->cascade_count - 1u);
-    const PgiCascade cas = d->cascades[c];
-    const float3 biased = pos + (Ng * d->normal_bias + V * d->view_bias) * cas.spacing;
+    PgiData d = bmLoadPgiData(g.pgi);
+    const float sel = pgiSelectCascade(d, pos - d.camera);
+    const uint c = min(uint(floor(sel)), d.cascade_count - 1u);
+    const PgiCascade cas = d.cascades[c];
+    const float3 biased = pos + (Ng * d.normal_bias + V * d.view_bias) * cas.spacing;
     float w[8];
     float tri[8];
     float cheb[8];
@@ -475,7 +475,7 @@ float3 pgiDebugProbeView(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V
 
 float3 pgiDebugColor(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, uint mode)
 {
-    PgiData* d = g.pgi;
+    PgiData d = bmLoadPgiData(g.pgi);
     if (mode >= 11u) {
         float3 sp;
         float cf;
@@ -490,20 +490,20 @@ float3 pgiDebugColor(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, ui
     float3 spec;
     float conf;
     pgiSampleRadiance(g, pos, Ng, N, V, N, false, false, spec, conf);
-    const float sel = pgiSelectCascade(d, pos - d->camera);
-    const uint c = min(uint(floor(sel)), d->cascade_count - 1u);
+    const float sel = pgiSelectCascade(d, pos - d.camera);
+    const uint c = min(uint(floor(sel)), d.cascade_count - 1u);
     const float3 palette[4] = { float3(1.0, 0.2, 0.2), float3(0.2, 1.0, 0.2), float3(0.3, 0.3, 1.0), float3(1.0, 1.0, 1.0) };
     const float3 firstColor = lerp(palette[min(c, 3u)], palette[min(c + 1u, 3u)], sel - floor(sel));
     float3 counts = float3(0.0, 0.0, 0.0);
     {
-        const PgiCascade cas = d->cascades[c];
-        const float3 biased = pos + (Ng * d->normal_bias + V * d->view_bias) * cas.spacing;
+        const PgiCascade cas = d.cascades[c];
+        const float3 biased = pos + (Ng * d.normal_bias + V * d.view_bias) * cas.spacing;
         const float3 grid = biased * cas.inv_spacing - PGI_LATTICE_OFFSET - float3(cas.base);
         const int3 i0 = int3(floor(grid));
         for (uint k = 0u; k < 8u; ++k) {
             const int3 off = int3(int(k & 1u), int((k >> 1u) & 1u), int((k >> 2u) & 1u));
             const int3 lattice = cas.base + i0 + off;
-            const PgiProbeState st = d->probes[pgiProbeSlot(d, c, pgiPosMod(lattice, d->grid_dim))];
+            const PgiProbeState st = bmLoadProbeState(d.probes, pgiProbeSlot(d, c, pgiPosMod(lattice, d.grid_dim)));
             if (any(st.lattice != lattice) || (st.info & PGI_AGE_MASK) == 0u) {
                 counts.g += 0.125;
             } else if ((st.info & PGI_INFO_INSIDE) != 0u) {
@@ -515,8 +515,8 @@ float3 pgiDebugColor(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, ui
     }
     if (mode >= 4u && mode <= 7u) {
         const uint cc = mode - 4u;
-        const PgiCascade cas = d->cascades[cc];
-        const float3 biased = pos + (Ng * d->normal_bias + V * d->view_bias) * cas.spacing;
+        const PgiCascade cas = d.cascades[cc];
+        const float3 biased = pos + (Ng * d.normal_bias + V * d.view_bias) * cas.spacing;
         float3 aN;
         float3 aS;
         float vw;
@@ -534,7 +534,7 @@ float3 pgiDebugColor(GlobalData g, float3 pos, float3 Ng, float3 N, float3 V, ui
 
 float3 pgiUpsampleHalf(GlobalData g, uint2 px, float viewZ, float3 N, uint gbufDepthSlot, uint gbufNormalSlot)
 {
-    PgiData* d = g.pgi;
+    PgiData d = bmLoadPgiData(g.pgi);
     const float2 t = float2(px) * 0.5;
     const int2 i0 = int2(floor(t));
     const float2 f = t - float2(i0);
@@ -552,7 +552,7 @@ float3 pgiUpsampleHalf(GlobalData g, uint2 px, float viewZ, float3 N, uint gbufD
             continue;  // sky texel: no GI
         }
         const float3 n = tex[NonUniformResourceIndex(gbufNormalSlot)].Load(int3(ip, 0)).xyz;
-        const float3 gi = tex[NonUniformResourceIndex(d->gi_half_slot)].Load(int3(ip, 0)).rgb;
+        const float3 gi = tex[NonUniformResourceIndex(d.gi_half_slot)].Load(int3(ip, 0)).rgb;
         const float2 b2 = lerp(float2(1.0, 1.0) - f, f, float2(o));
         const float dz = abs(z - viewZ) / (0.04 * viewZ + 0.03);
         const float w = b2.x * b2.y * exp(-dz * dz) * pow(saturate(dot(n, N)), 8.0);

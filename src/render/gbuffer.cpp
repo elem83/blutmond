@@ -66,7 +66,7 @@ auto Gbuffer::velocityDesc() const -> rg::TextureDesc {
 }
 
 void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, DeviceRef<GlobalData> globals,
-                     gfx::DeviceAddress meshletInstancesHead) {
+                     DeviceRef<MeshletInstancesHead> meshletInstancesHead) {
     GenGbufferPush push{};
     push.globals = {globals};
     push.head = {meshletInstancesHead};
@@ -119,7 +119,7 @@ void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, DeviceRe
                               const frame::FrameRuntime* rt = rt0;
                               if (rt != nullptr) {
                               pc.globals = {rt->scene.globals};
-                              if (rt->scene.meshletInstancesHead != 0) {
+                              if (rt->scene.meshletInstancesHead) {
                                   pc.head = {rt->scene.meshletInstancesHead};
                               }
                           }
@@ -148,7 +148,7 @@ void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, DeviceRe
                               const frame::FrameRuntime* rt = rt0;
                               if (rt != nullptr) {
                     pc.globals = {rt->scene.globals};
-                    if (rt->scene.meshletInstancesHead != 0) {
+                    if (rt->scene.meshletInstancesHead) {
                         pc.head = {rt->scene.meshletInstancesHead};
                     }
                 }

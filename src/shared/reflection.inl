@@ -28,7 +28,7 @@ constexpr uint32_t REFLECTION_FLAG_DUAL_LOBE = 4U;
 // One struct for every reflection entry point: the unused slots of an entry are 0 and never read.
 struct ReflectionPush {
     BM_REF(GlobalData) globals;
-    BM_PTR(MeshletInstancesHead) head;
+    BM_REF(MeshletInstancesHead) head;
     uint visbuffer_slot;   // trace: current visibility
     uint depth_slot;       // trace SSR / upsample: full-resolution reverse-Z depth
     uint depth_half_slot;  // spatial: half-resolution linear view distance (R32F)
@@ -57,10 +57,10 @@ struct ReflectionPush {
 #ifndef __SLANG__
 #include <cstddef>
 
-static_assert(sizeof(ReflectionPush) == 112 && offsetof(ReflectionPush, ao_slot) == 32 &&
+static_assert(sizeof(ReflectionPush) == 108 && offsetof(ReflectionPush, ao_slot) == 32 &&
               offsetof(ReflectionPush, src_slot) == 44 && offsetof(ReflectionPush, size_x) == 60 &&
               offsetof(ReflectionPush, mode) == 72 && offsetof(ReflectionPush, max_steps) == 84 &&
               offsetof(ReflectionPush, max_distance) == 92 && offsetof(ReflectionPush, ao_scale) == 100 &&
-              offsetof(ReflectionPush, rays) == 104 && sizeof(ReflectionPush) == 112);
+              offsetof(ReflectionPush, rays) == 104 && sizeof(ReflectionPush) == 108);
 static_assert(sizeof(ReflectionPush) <= 128);
 #endif

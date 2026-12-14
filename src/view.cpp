@@ -47,6 +47,7 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
           createBuffer(ctx, sizeof(MeshInstancesHead), gfx::BufferUsage::Storage, MemKind::HostSequential)) {
     std::memset(emptyInstances_.mapped, 0, sizeof(MeshInstancesHead));
     flushBuffer(ctx, emptyInstances_);
+    registerHeapBuffer(&bindless, BufferHeapKind::MeshInstancesHead, emptyInstances_, emptyInstancesHeadSlot_);
 
     if (ctx.features.meshShader) {
         drawCapacity_ = meshDrawCapacity(queryMeshDrawLimits(ctx));

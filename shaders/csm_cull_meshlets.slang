@@ -2,12 +2,7 @@
 #include "common/cull_util.slang"
 #include "../src/shared/csm.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<CsmCullMeshletsPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] CsmCullMeshletsPush pc;
-#endif
 
 bool sphereInCsmFrustum(CsmCascade cascade, WorldSphere s)
 {
@@ -24,12 +19,14 @@ bool sphereInCsmFrustum(CsmCascade cascade, WorldSphere s)
 [numthreads(128, 1, 1)]
 void cullMeshlets(uint3 tid : SV_DispatchThreadID)
 {
-    WorkExpansionHead* work = pc.work;
-    MeshletInstancesHead* head = pc.meshlet_head;
+    BMRef work = pc.work;
+    BMRef head = pc.meshlet_head;
+    const WorkExpansionHead workHead = bmLoadWorkHead(work);
+    const MeshletInstancesHead meshletHead = bmLoadMeshletHead(head);
     GlobalData g = bmLoadGlobals(pc.globals);
     BMRef meshes = g.scene.meshes;
-    const uint threadCount = work->thread_count;
-    const uint argCount = min(work->arg_count, pc.args_capacity);
+    const uint threadCount = workHead.thread_count;
+    const uint argCount = min(workHead.arg_count, pc.args_capacity);
     const uint t = tid.x;
     bool visible = false;
     bool masked = false;
@@ -40,9 +37,9 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     uint inGroupIndex = 0;
     uint meshInstanceIndex = 0;
     if (t < threadCount && argCount > 0) {
-        const uint slot = work->owners[t];
-        const uint2 arg = slot < argCount ? work->args[slot] : uint2(0, 0xffffffffu);
-        const MeshInstance inst = pc.mesh_instances->instances[arg.x];
+        const uint slot = bmLoadUint(workHead.owners, t);
+        const uint2 arg = slot < argCount ? bmLoadUint2(workHead.args, slot) : uint2(0, 0xffffffffu);
+        const MeshInstance inst = bmLoadMeshInstance(bmLoadMeshInstancesHead(pc.mesh_instances).instances, arg.x);
         meshletIndex = t - arg.y;
         meshIndex = inst.mesh_index;
         if (meshletIndex < bmLoadMesh(meshes, meshIndex).meshlet_count) {
@@ -50,17 +47,17 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
             inGroupIndex = inst.in_mesh_group_index;
             meshInstanceIndex = arg.x;
             const uint overrideMaterial =
-                pc.instance_materials != nullptr ? pc.instance_materials[entityIndex] : MESH_INSTANCE_MATERIAL_USE_MESH;
+                !bmIsNull(pc.instance_materials) ? bmLoadUint(pc.instance_materials, entityIndex) : MESH_INSTANCE_MATERIAL_USE_MESH;
             materialIndex = overrideMaterial != MESH_INSTANCE_MATERIAL_USE_MESH ? overrideMaterial
                                                                                 : bmLoadMesh(meshes, meshIndex).material_index;
             materialIndex = bmMaterialRow(g.scene, materialIndex);
             masked = (inst.flags & MESH_INSTANCE_FLAG_ALPHA_MASKED) != 0;
             visible = true;
             if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
-                const bool skinned = bmLoadMesh(meshes, meshIndex).joints != nullptr;
+                const bool skinned = !bmIsNull(bmLoadMesh(meshes, meshIndex).joints);
                 WorldSphere s = transformSphere(bmLoadTransform(g.scene.entity_transforms, entityIndex),
                                                 skinned ? bmLoadMesh(meshes, meshIndex).bounding_sphere
-                                                        : bmLoadMesh(meshes, meshIndex).meshlet_bounds[meshletIndex],
+                                                        : bmLoadSphere(bmLoadMesh(meshes, meshIndex).meshlet_bounds, meshletIndex),
                                                 inst.radius_scale);
                 if (skinned && !bmIsNull(g.scene.entity_bounds)) {
                     const float4 bounds = bmLoadFloat4(g.scene.entity_bounds, entityIndex);
@@ -71,33 +68,22 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                         s.radius *= 2.0;
                     }
                 }
-                visible = sphereInCsmFrustum(pc.csm->cascades[pc.cascade], s);
+                visible = sphereInCsmFrustum(bmLoadCsmData(pc.csm).cascades[pc.cascade], s);
             }
         }
     }
-#ifdef BLUTMOND_METAL
-    uint slot = 0;
-    bool stored = false;
-    if (visible) {
-        InterlockedAdd(head->count, 1, slot);
-        stored = slot < pc.capacity;
-        if (!stored) {
-            InterlockedOr(head->overflow, CULL_OVERFLOW_INSTANCES);
-        }
-    }
-#else
     const uint visibleCount = WaveActiveCountBits(visible);
     uint base = 0;
     if (visibleCount > 0 && WaveIsFirstLane()) {
-        InterlockedAdd(head->count, visibleCount, base);
+        base = bmMeshletHeadAddCount(head, visibleCount);
     }
     base = WaveReadLaneFirst(base);
     const uint slot = base + WavePrefixCountBits(visible);
     const bool stored = visible && slot < pc.capacity;
     if (visible && !stored) {
-        InterlockedOr(head->overflow, CULL_OVERFLOW_INSTANCES);
+        bmMeshletHeadOrOverflow(head, CULL_OVERFLOW_INSTANCES);
     }
-#endif
+
     if (stored) {
         MeshletInstance mi;
         mi.entity_index = entityIndex;
@@ -106,45 +92,29 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
         mi.material_index = materialIndex;
         mi.in_mesh_group_index = inGroupIndex;
         mi.mesh_instance_index = meshInstanceIndex;
-        head->instances[slot] = mi;
+        bmStoreMeshletInstance(meshletHead.instances, slot, mi);
     }
     const bool inOpaque = stored && !masked;
     const bool inMasked = stored && masked;
-#ifdef BLUTMOND_METAL
-    if (inOpaque) {
-        uint opaqueSlot;
-        InterlockedAdd(head->list_count[MESHLET_LIST_OPAQUE], 1, opaqueSlot);
-        if (opaqueSlot < pc.capacity) {
-            head->lists[MESHLET_LIST_OPAQUE][opaqueSlot] = slot;
-        }
-    }
-    if (inMasked) {
-        uint maskedSlot;
-        InterlockedAdd(head->list_count[MESHLET_LIST_MASKED], 1, maskedSlot);
-        if (maskedSlot < pc.capacity) {
-            head->lists[MESHLET_LIST_MASKED][maskedSlot] = slot;
-        }
-    }
-#else
     const uint opaqueCount = WaveActiveCountBits(inOpaque);
     const uint maskedCount = WaveActiveCountBits(inMasked);
     uint opaqueBase = 0;
     uint maskedBase = 0;
     if (opaqueCount > 0 && WaveIsFirstLane()) {
-        InterlockedAdd(head->list_count[MESHLET_LIST_OPAQUE], opaqueCount, opaqueBase);
+        opaqueBase = bmMeshletHeadAddListCount(head, MESHLET_LIST_OPAQUE, opaqueCount);
     }
     if (maskedCount > 0 && WaveIsFirstLane()) {
-        InterlockedAdd(head->list_count[MESHLET_LIST_MASKED], maskedCount, maskedBase);
+        maskedBase = bmMeshletHeadAddListCount(head, MESHLET_LIST_MASKED, maskedCount);
     }
     opaqueBase = WaveReadLaneFirst(opaqueBase);
     maskedBase = WaveReadLaneFirst(maskedBase);
     const uint opaqueSlot = opaqueBase + WavePrefixCountBits(inOpaque);
     const uint maskedSlot = maskedBase + WavePrefixCountBits(inMasked);
     if (inOpaque) {
-        head->lists[MESHLET_LIST_OPAQUE][opaqueSlot] = slot;
+        bmStoreUint(meshletHead.lists[MESHLET_LIST_OPAQUE], opaqueSlot, slot);
     }
     if (inMasked) {
-        head->lists[MESHLET_LIST_MASKED][maskedSlot] = slot;
+        bmStoreUint(meshletHead.lists[MESHLET_LIST_MASKED], maskedSlot, slot);
     }
-#endif
+
 }

@@ -27,8 +27,10 @@ LightsPool::LightsPool(frame::CreateMode mode) {
 }
 
 LightsPool::LightsPool(const Context& ctx, Bindless& bindless) : bindless_(&bindless) {
-    for (Buffer& b : buffers_) {
-        b = createBuffer(ctx, sizeof(LightsRegion), gfx::BufferUsage::Storage, MemKind::HostSequential);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        buffers_[i] = createBuffer(ctx, sizeof(LightsRegion), gfx::BufferUsage::Storage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::GpuLight, buffers_[i], lightsSlots_[i]);
+        registerHeapBuffer(bindless_, BufferHeapKind::Uint, buffers_[i], maskSlots_[i], offsetof(LightsRegion, mask));
     }
     const ShaderModule module = loadShader(ctx, "cull_lights");
     cullPipeline_ = createComputePipeline(ctx, bindless, module, "cullLights", false);
@@ -51,7 +53,7 @@ auto LightsPool::prepare(const uint32_t ringSlot) -> LightsFrame {
         return {};
     }
     const Buffer& b = buffers_[ringSlot];
-    return {.lights = b.addr, .lightsMask = b.addr + offsetof(LightsRegion, mask), .count = count_, .valid = true};
+    return {.lights = {.slot = lightsSlots_[ringSlot], .elem = 0}, .lightsMask = {.slot = maskSlots_[ringSlot], .elem = 0}, .count = count_, .valid = true};
 }
 
 void LightsPool::recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, const DeviceRef<GlobalData> globals) {

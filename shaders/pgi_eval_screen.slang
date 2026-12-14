@@ -9,12 +9,7 @@
 #include "common/pgi.slang"
 #include "../src/shared/shading.inl"
 
-#ifdef BLUTMOND_METAL
-[[vk::binding(0, 1)]] StructuredBuffer<PgiPush> pc_buf;
-#define pc pc_buf[0]
-#else
 [[vk::push_constant]] PgiPush pc;
-#endif
 
 [[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> giImg[];
 
@@ -23,14 +18,14 @@
 void pgiEvalScreen(uint3 tid : SV_DispatchThreadID)
 {
     GlobalData g = bmLoadGlobals(pc.globals);
-    PgiData* d = g.pgi;
+    PgiData d = bmLoadPgiData(g.pgi);
     const uint2 halfSize = (g.render_size + 1u) / 2u;
     if (any(tid.xy >= halfSize)) {
         return;
     }
     const float viewZ = tex[NonUniformResourceIndex(pc.gbuf_depth_slot)].Load(int3(int2(tid.xy), 0)).x;
     if (!(viewZ > 0.0)) {
-        giImg[NonUniformResourceIndex(d->gi_half_storage)][tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        giImg[NonUniformResourceIndex(d.gi_half_storage)][tid.xy] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
     const float3 N = normalize(tex[NonUniformResourceIndex(pc.gbuf_normal_slot)].Load(int3(int2(tid.xy), 0)).xyz);
@@ -45,6 +40,6 @@ void pgiEvalScreen(uint3 tid : SV_DispatchThreadID)
     float3 gi = pgiSampleRadiance(g, worldPos, N, N, V, N, false, true, spec, conf);
     const float3 fillSky = ambientRadiance(N, g.ambient, g);
     const float3 fillWarm = dot(fillSky, float3(0.2126, 0.7152, 0.0722)) * float3(1.0, 0.92, 0.82);
-    gi += lerp(fillSky, fillWarm, 0.5) * d->ambient_fill;
-    giImg[NonUniformResourceIndex(d->gi_half_storage)][tid.xy] = float4(gi, conf);
+    gi += lerp(fillSky, fillWarm, 0.5) * d.ambient_fill;
+    giImg[NonUniformResourceIndex(d.gi_half_storage)][tid.xy] = float4(gi, conf);
 }

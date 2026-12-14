@@ -83,8 +83,9 @@ Transparent::Transparent(frame::CreateMode mode) {
 
 Transparent::Transparent(const Context& ctx, Bindless& bindless, gfx::Format hdrFormat)
     : ctx_(&ctx), bindless_(&bindless) {
-    for (Buffer& b : draws_) {
-        b = createBuffer(ctx, drawListBytes(), kDrawUsage, MemKind::HostSequential);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        draws_[i] = createBuffer(ctx, drawListBytes(), kDrawUsage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::TransparentDraw, draws_[i], drawsSlots_[i]);
     }
     meshShaders_ = ctx.features.meshShader;
     if (meshShaders_) {
@@ -338,7 +339,7 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
                           }
                           const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>();
                           const uint32_t slot = rt != nullptr ? rt->frameSlot : 0U;
-                          const gfx::DeviceAddress drawPtr = ctx.bufferAddress(in.draws);
+                          const DeviceRef<TransparentDraw> drawPtr = drawsRef(ctx.bufferObject(in.draws));
                           const uint32_t drawCount = rt != nullptr ? rt->transparent.drawCount : in.drawCount;
                           const DeviceRef<GlobalData> globalsAddress = rt != nullptr ? rt->transparent.globals : globals;
                           const GlassLayerRange range = glassLayerRange(drawCount, in.hasGlass && !in.rtRefraction,
@@ -384,7 +385,7 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
                           for (uint32_t i = first; i < last; ++i) {
                               TransparentPush push{};
                               push.globals = {globalsAddress};
-                              push.draws = {drawPtr};
+                              push.draws = drawPtr;
                               push.draw_index = i;
                               push.scene_color_slot = ctx.sampledSlot(chain);
                               push.scene_color_mips = mipLevels;
@@ -394,7 +395,7 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
                               push.gbuf_normal_slot = in.gbufNormalHalf ? ctx.sampledSlot(in.gbufNormalHalf) : 0;
                               push.shadow_slot = in.shadowSlot;
                               push.shadow_scale = in.shadowScale;
-                              push.csm = {rt != nullptr && rt->csm.data != 0 ? rt->csm.data : in.csmAddress};
+                              push.csm = rt != nullptr && rt->csm.data ? rt->csm.data : in.csmAddress;
                               push.rt_refraction = in.rtRefraction ? 1U : 0U;
                               push.rt_reflection = in.rtReflection ? 1U : 0U;
                               push.reflection_cut = in.reflectionCut;

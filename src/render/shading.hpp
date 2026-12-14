@@ -38,6 +38,7 @@ constexpr auto hdrShaderEntry(gfx::Format format, bool transmittance = false) ->
 struct ShadingRgInputs {
     rg::TextureHandle visbuffer{};
     rg::BufferHandle meshlets{};
+    DeviceRef<MeshletInstancesHead> meshletHead{};
     std::optional<rg::BufferHandle> tlas;
     std::optional<rg::TextureHandle> pgiIrradiance;
     std::optional<rg::TextureHandle> pgiVisibility;
@@ -58,7 +59,7 @@ struct ShadingRgInputs {
     std::optional<rg::BufferHandle> lights;
     std::array<rg::TextureHandle, 4> csmDepth{};
     std::optional<rg::BufferHandle> csmData;
-    gfx::DeviceAddress csmAddress = 0;
+    DeviceRef<CsmData> csmAddress{};
     uint32_t csmCount = 0;
 };
 
