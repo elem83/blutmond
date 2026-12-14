@@ -33,6 +33,7 @@ uint skinPaletteBase(GlobalData* g, GPUMesh mesh, uint entity)
 
 float3 morphedPositionAt(GlobalData* g, GPUMesh mesh, uint entity, uint vi, uint weightOffset)
 {
+    if (mesh.joints != nullptr) { vi = min(vi, mesh.vertex_count - 1u); }
     float3 p = mesh.positions[vi];
     if (mesh.morph_positions != nullptr && g->scene.morph_weights != nullptr && g->scene.morph_stride != 0u)
     {
@@ -51,6 +52,7 @@ float3 morphedPositionAt(GlobalData* g, GPUMesh mesh, uint entity, uint vi, uint
 
 float3 morphedNormalAt(GlobalData* g, GPUMesh mesh, uint entity, uint vi, uint weightOffset)
 {
+    if (mesh.joints != nullptr) { vi = min(vi, mesh.vertex_count - 1u); }
     float3 n = mesh.normals[vi];
     if (mesh.morph_normals != nullptr && g->scene.morph_weights != nullptr && g->scene.morph_stride != 0u)
     {
@@ -96,7 +98,7 @@ float3 skinPoint(GlobalData* g, GPUMesh mesh, uint entity, uint paletteBase, uin
         const float w = weights[k & 3u];
         if (w > 0.0)
         {
-            result += w * transformPoint(g->scene.joint_matrices[paletteBase + joints[k & 3u]], localPos);
+            result += w * transformPoint(g->scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g->scene.joint_stride - 1u)], localPos);
         }
     }
     return result;
@@ -132,7 +134,7 @@ float3 skinNormal(GlobalData* g, GPUMesh mesh, uint paletteBase, uint vi, float3
         const float w = weights[k & 3u];
         if (w > 0.0)
         {
-            result += w * transformNormal(g->scene.joint_matrices[paletteBase + joints[k & 3u]], localNormal);
+            result += w * transformNormal(g->scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g->scene.joint_stride - 1u)], localNormal);
         }
     }
     const float len = length(result);
