@@ -1,5 +1,11 @@
 #include "gfx/pipelines.hpp"
 
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/mapping.hpp"
+#include "vkwrapper.hpp"
+
+#include <volk.h>
+
 #include "core/platform_paths.hpp"
 
 #include <cstdint>
@@ -10,6 +16,8 @@
 #include <print>
 #include <string>
 #include <vector>
+
+namespace gfx {
 
 using vkw::chk;
 
@@ -34,7 +42,7 @@ void setShaderDir(std::filesystem::path dir) {
     shaderDirOverride() = std::move(dir);
 }
 
-auto loadShader(const Context& ctx, std::string_view name) -> vkw::ShaderModule {
+auto loadShader(const Context& ctx, std::string_view name) -> ShaderModule {
     std::filesystem::path path = shaderDir() / (std::string{name} + ".spv");
     if (!ctx.features.rayQuery) {
         std::error_code ec;
@@ -62,11 +70,12 @@ auto loadShader(const Context& ctx, std::string_view name) -> vkw::ShaderModule 
         .codeSize = size,
         .pCode = code.data(),
     };
-    return vkw::create<vkw::ShaderModule>(ctx.device.get(), ci, vkCreateShaderModule);
+    return backend::vulkan::makeShaderModuleHandle(
+        vkw::create<vkw::ShaderModule>(vulkanImpl(ctx).device.get(), ci, vkCreateShaderModule));
 }
 
-auto createComputePipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* entry,
-                           bool subgroup32) -> vkw::Pipeline {
+auto createComputePipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                           const char* entry, bool subgroup32) -> Pipeline {
     const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupCI{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO,
         .requiredSubgroupSize = 32,
@@ -90,13 +99,13 @@ auto createComputePipeline(const Context& ctx, const Bindless& bindless, VkShade
         .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                   .pNext = wantSubgroup32 ? &subgroupCI : nullptr,
                   .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                  .module = module,
+                  .module = backend::vulkan::vkShaderModule(module),
                   .pName = entry},
-        .layout = bindless.pipelineLayout(),
+        .layout = reinterpret_cast<VkPipelineLayout>(backend::vulkan::vkBindlessLayout(bindless)),
     };
     VkPipeline raw = VK_NULL_HANDLE;
-    chk(vkCreateComputePipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
-    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+    chk(vkCreateComputePipelines(vulkanImpl(ctx).device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return backend::vulkan::makePipelineHandle(vkw::Pipeline{raw, vkw::PipelineDeleter{vulkanImpl(ctx).device.get()}}, true);
 }
 
 namespace {
@@ -129,28 +138,32 @@ struct FixedState {
     auto operator=(const FixedState&) -> FixedState& = delete;
 };
 
-auto stage(VkShaderStageFlagBits kind, VkShaderModule module, const char* entry) -> VkPipelineShaderStageCreateInfo {
+auto stage(VkShaderStageFlagBits kind, const ShaderModule& module, const char* entry)
+    -> VkPipelineShaderStageCreateInfo {
     return {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = kind, .module = module, .pName = entry};
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage = kind,
+        .module = backend::vulkan::vkShaderModule(module),
+        .pName = entry};
 }
 
 auto blendState(const BlendDesc& b) -> VkPipelineColorBlendAttachmentState {
     return {
         .blendEnable = b.enable ? VK_TRUE : VK_FALSE,
-        .srcColorBlendFactor = b.srcColor,
-        .dstColorBlendFactor = b.dstColor,
-        .colorBlendOp = b.colorOp,
-        .srcAlphaBlendFactor = b.srcAlpha,
-        .dstAlphaBlendFactor = b.dstAlpha,
-        .alphaBlendOp = b.alphaOp,
-        .colorWriteMask = b.writeMask,
+        .srcColorBlendFactor = backend::vulkan::toVkBlendFactor(b.srcColor),
+        .dstColorBlendFactor = backend::vulkan::toVkBlendFactor(b.dstColor),
+        .colorBlendOp = backend::vulkan::toVkBlendOp(b.colorOp),
+        .srcAlphaBlendFactor = backend::vulkan::toVkBlendFactor(b.srcAlpha),
+        .dstAlphaBlendFactor = backend::vulkan::toVkBlendFactor(b.dstAlpha),
+        .alphaBlendOp = backend::vulkan::toVkBlendOp(b.alphaOp),
+        .colorWriteMask = backend::vulkan::toVkColorComponents(b.writeMask),
     };
 }
 
 }  // namespace
 
-auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* meshEntry,
-                        const char* fragEntry, const MeshPipelineDesc& desc) -> vkw::Pipeline {
+auto createMeshPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                        const char* meshEntry, const char* fragEntry, const MeshPipelineDesc& desc) -> Pipeline {
     std::array<VkPipelineShaderStageCreateInfo, 3> stages{};
     uint32_t stageCount = 0;
     if (desc.taskEntry != nullptr) {
@@ -165,8 +178,8 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
     std::array<VkPipelineColorBlendAttachmentState, kMaxMeshColorAttachments> blendAttachments{};
     for (uint32_t i = 0; i < attachmentCount; ++i) {
         const ColorAttachmentDesc& a = desc.colorAttachments[i];
-        colorFormats[i] =
-            a.format != VK_FORMAT_UNDEFINED ? a.format : (i == 0 ? desc.colorFormat : VK_FORMAT_UNDEFINED);
+        colorFormats[i] = backend::vulkan::toVkFormat(
+            a.format != Format::Undefined ? a.format : (i == 0 ? desc.colorFormat : Format::Undefined));
         blendAttachments[i] = blendState(a.blend);
     }
     fixed.blend.attachmentCount = attachmentCount;
@@ -181,7 +194,7 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
         .colorAttachmentCount = attachmentCount == 0U ? 0U : attachmentCount,
         .pColorAttachmentFormats = attachmentCount == 0U ? nullptr : colorFormats.data(),
-        .depthAttachmentFormat = desc.depthFormat,
+        .depthAttachmentFormat = backend::vulkan::toVkFormat(desc.depthFormat),
         .stencilAttachmentFormat = VK_FORMAT_UNDEFINED,
     };
     // Mesh pipelines have no vertex input / input assembly state.
@@ -196,16 +209,17 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderMo
         .pDepthStencilState = &depthStencil,
         .pColorBlendState = &fixed.blend,
         .pDynamicState = &fixed.dynamic,
-        .layout = bindless.pipelineLayout(),
+        .layout = reinterpret_cast<VkPipelineLayout>(backend::vulkan::vkBindlessLayout(bindless)),
     };
     VkPipeline raw = VK_NULL_HANDLE;
-    chk(vkCreateGraphicsPipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
-    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+    chk(vkCreateGraphicsPipelines(vulkanImpl(ctx).device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return backend::vulkan::makePipelineHandle(
+        vkw::Pipeline{raw, vkw::PipelineDeleter{vulkanImpl(ctx).device.get()}}, false);
 }
 
-auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* vertEntry,
-                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat, bool depthWrite)
-    -> vkw::Pipeline {
+auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                          const char* vertEntry, const char* fragEntry, Format colorFormat, Format depthFormat,
+                          bool depthWrite) -> Pipeline {
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{stage(VK_SHADER_STAGE_VERTEX_BIT, module, vertEntry),
                                                                 stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry)};
     FixedState fixed;
@@ -220,11 +234,12 @@ auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShader
         .depthWriteEnable = depthWrite ? VK_TRUE : VK_FALSE,
         .depthCompareOp = VK_COMPARE_OP_GREATER,
     };
+    const VkFormat vkColorFormat = backend::vulkan::toVkFormat(colorFormat);
     const VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-        .colorAttachmentCount = colorFormat == VK_FORMAT_UNDEFINED ? 0U : 1U,
-        .pColorAttachmentFormats = colorFormat == VK_FORMAT_UNDEFINED ? nullptr : &colorFormat,
-        .depthAttachmentFormat = depthFormat,
+        .colorAttachmentCount = colorFormat == Format::Undefined ? 0U : 1U,
+        .pColorAttachmentFormats = colorFormat == Format::Undefined ? nullptr : &vkColorFormat,
+        .depthAttachmentFormat = backend::vulkan::toVkFormat(depthFormat),
     };
     const VkGraphicsPipelineCreateInfo ci{
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -239,15 +254,16 @@ auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShader
         .pDepthStencilState = &depthStencil,
         .pColorBlendState = &fixed.blend,
         .pDynamicState = &fixed.dynamic,
-        .layout = bindless.pipelineLayout(),
+        .layout = reinterpret_cast<VkPipelineLayout>(backend::vulkan::vkBindlessLayout(bindless)),
     };
     VkPipeline raw = VK_NULL_HANDLE;
-    chk(vkCreateGraphicsPipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
-    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+    chk(vkCreateGraphicsPipelines(vulkanImpl(ctx).device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return backend::vulkan::makePipelineHandle(
+        vkw::Pipeline{raw, vkw::PipelineDeleter{vulkanImpl(ctx).device.get()}}, false);
 }
 
-auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module,
-                              const char* vertEntry, const char* fragEntry, VkFormat colorFormat) -> vkw::Pipeline {
+auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                              const char* vertEntry, const char* fragEntry, Format colorFormat) -> Pipeline {
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{stage(VK_SHADER_STAGE_VERTEX_BIT, module, vertEntry),
                                                                 stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry)};
     FixedState fixed;
@@ -258,10 +274,11 @@ auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, VkSh
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
     const VkPipelineDepthStencilStateCreateInfo depthStencil{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    const VkFormat vkColorFormat = backend::vulkan::toVkFormat(colorFormat);
     const VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
         .colorAttachmentCount = 1,
-        .pColorAttachmentFormats = &colorFormat,
+        .pColorAttachmentFormats = &vkColorFormat,
     };
     const VkGraphicsPipelineCreateInfo ci{
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -276,9 +293,12 @@ auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, VkSh
         .pDepthStencilState = &depthStencil,
         .pColorBlendState = &fixed.blend,
         .pDynamicState = &fixed.dynamic,
-        .layout = bindless.pipelineLayout(),
+        .layout = reinterpret_cast<VkPipelineLayout>(backend::vulkan::vkBindlessLayout(bindless)),
     };
     VkPipeline raw = VK_NULL_HANDLE;
-    chk(vkCreateGraphicsPipelines(ctx.device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
-    return vkw::Pipeline{raw, vkw::PipelineDeleter{ctx.device.get()}};
+    chk(vkCreateGraphicsPipelines(vulkanImpl(ctx).device.get(), VK_NULL_HANDLE, 1, &ci, nullptr, &raw));
+    return backend::vulkan::makePipelineHandle(
+        vkw::Pipeline{raw, vkw::PipelineDeleter{vulkanImpl(ctx).device.get()}}, false);
+}
+
 }

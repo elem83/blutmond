@@ -39,3 +39,5 @@ struct Caps {
 };
 
 }
+
+using Caps = gfx::Caps;

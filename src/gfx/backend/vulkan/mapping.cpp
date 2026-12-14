@@ -334,7 +334,10 @@ auto vkImage(const Image& value) -> VkImage {
         return VK_NULL_HANDLE;
     }
     const auto& impl = std::static_pointer_cast<ImageImpl>(value.impl);
-    return impl->vma ? impl->vma.get() : impl->plain.get();
+    if (impl->vma) {
+        return impl->vma.get();
+    }
+    return impl->plain ? impl->plain.get() : impl->raw;
 }
 
 auto vkImageView(const ImageView& value) -> VkImageView {
@@ -390,6 +393,12 @@ auto makeShaderModuleHandle(vkw::ShaderModule&& value) -> ShaderModule {
 auto makePlainImageHandle(vkw::Image&& value) -> Image {
     auto impl = std::make_shared<ImageImpl>();
     impl->plain = std::move(value);
+    return Image{.impl = impl};
+}
+
+auto makeRawImageHandle(VkImage image) -> Image {
+    auto impl = std::make_shared<ImageImpl>();
+    impl->raw = image;
     return Image{.impl = impl};
 }
 

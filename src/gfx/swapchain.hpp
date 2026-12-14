@@ -1,15 +1,19 @@
 #pragma once
 
-#include <cstdint>
-
+#include "gfx/api/command_encoder.hpp"
+#include "gfx/api/types.hpp"
 #include "gfx/context.hpp"
-#include "vkwrapper.hpp"
 
 #include <array>
-#include <vector>
-#include <volk.h>
+#include <cstdint>
+#include <memory>
+#include <span>
 
 struct GLFWwindow;
+
+class Bindless;
+
+namespace gfx {
 
 struct ScreenResources {
     ScreenResources() = default;
@@ -18,14 +22,12 @@ struct ScreenResources {
     ScreenResources(ScreenResources&&) = delete;
     auto operator=(ScreenResources&&) -> ScreenResources& = delete;
     virtual ~ScreenResources() = default;
-    virtual void resize(VkExtent2D extent) = 0;
+    virtual void resize(Extent2D extent) = 0;
 };
 
-// One frame in flight. Handles are owned by FrameRing.
 struct Frame {
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    VkSemaphore imageAvailable = VK_NULL_HANDLE;
-    VkFence fence = VK_NULL_HANDLE;  // created signaled; signaled again when this frame's submit completes
+    CommandEncoder* encoder = nullptr;
+    Fence fence;
 };
 
 constexpr uint32_t kFramesInFlight = 2;
@@ -33,67 +35,58 @@ constexpr uint32_t kFramesInFlight = 2;
 class FrameRing {
    public:
     explicit FrameRing(const Context& ctx);
+    ~FrameRing();
+    FrameRing(const FrameRing&) = delete;
+    auto operator=(const FrameRing&) -> FrameRing& = delete;
+    FrameRing(FrameRing&&) = delete;
+    auto operator=(FrameRing&&) -> FrameRing& = delete;
 
-    // Hands out frames round-robin.
-    auto current() const -> Frame {
-        return view_[index_];
-    }
-    auto index() const -> uint32_t {
-        return index_;
-    }
-    void advance() {
-        index_ = (index_ + 1) % kFramesInFlight;
-    }
+    void setBindless(::Bindless* bindless);
+
+    [[nodiscard]] auto current() const -> Frame;
+    [[nodiscard]] auto index() const -> uint32_t;
+    void advance();
 
    private:
-    struct Slot {
-        vkw::CommandPool pool;
-        vkw::CommandBuffer cmd;
-        vkw::Semaphore imageAvailable;
-        vkw::Fence fence;
-    };
-    std::array<Slot, kFramesInFlight> slots_;
-    std::array<Frame, kFramesInFlight> view_{};
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
     uint32_t index_ = 0;
+};
+
+struct SwapchainAcquired {
+    bool outOfDate = false;
+    bool suboptimal = false;
+    uint32_t index = 0;
+};
+
+enum class PresentResult : uint8_t {
+    Presented,
+    OutOfDate,
+    Suboptimal,
 };
 
 class Swapchain {
    public:
-    struct Acquired {
-        VkResult result = VK_SUCCESS;  // SUCCESS / SUBOPTIMAL (image usable) or OUT_OF_DATE (nothing acquired)
-        uint32_t index = 0;
-    };
-
+    friend auto acquireSwapchainImage(Swapchain& swapchain, const Frame& frame) -> SwapchainAcquired;
+    friend void submitFrame(const Context& ctx, Swapchain* swapchainOrNull, const Frame& frame, uint32_t imageIndex);
+    friend auto presentFrame(const Context& ctx, Swapchain& swapchain, uint32_t imageIndex) -> PresentResult;
     Swapchain(const Context& ctx, GLFWwindow* windowOrNull, uint32_t w, uint32_t h);
+    ~Swapchain();
+    Swapchain(const Swapchain&) = delete;
+    auto operator=(const Swapchain&) -> Swapchain& = delete;
+    Swapchain(Swapchain&&) = delete;
+    auto operator=(Swapchain&&) -> Swapchain& = delete;
 
-    // Caller must have waited for the device to be idle.
     void recreate(uint32_t w, uint32_t h);
 
-    auto acquire(VkSemaphore imageAvailable) -> Acquired;
-    auto present(VkQueue queue, uint32_t index) -> VkResult;
-
-    auto extent() const -> VkExtent2D {
-        return extent_;
-    }
-    auto format() const -> VkFormat {
-        return format_;
-    }
-    auto images() const -> const std::vector<VkImage>& {
-        return images_;
-    }
-    auto renderFinished(uint32_t index) const -> VkSemaphore {
-        return renderFinished_[index].get();
-    }
+    [[nodiscard]] auto extent() const -> Extent2D;
+    [[nodiscard]] auto format() const -> Format;
+    [[nodiscard]] auto images() const -> std::span<const Image>;
 
    private:
     void build(uint32_t w, uint32_t h);
-
-    const Context* ctx_;
-    vkw::Surface surface_;
-    vkw::Swapchain swapchain_;
-    VkExtent2D extent_{};
-    VkFormat format_ = VK_FORMAT_UNDEFINED;
-    VkColorSpaceKHR colorSpace_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-    std::vector<VkImage> images_;
-    std::vector<vkw::Semaphore> renderFinished_;  // one per swapchain image; present waits on these
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
+
+}

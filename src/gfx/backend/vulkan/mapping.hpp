@@ -14,6 +14,7 @@ struct BufferImpl {
 struct ImageImpl {
     vkw::VmaImage vma;
     vkw::Image plain;
+    VkImage raw = VK_NULL_HANDLE;
 };
 
 struct ImageViewImpl {
@@ -66,6 +67,7 @@ auto vkAccelerationStructure(const AccelerationStructure& as) -> VkAccelerationS
 auto makeBufferHandle(vkw::VmaBuffer&& buffer) -> Buffer;
 auto makeImageHandle(vkw::VmaImage&& image) -> Image;
 auto makePlainImageHandle(vkw::Image&& image) -> Image;
+auto makeRawImageHandle(VkImage image) -> Image;
 auto makeImageViewHandle(vkw::ImageView&& view) -> ImageView;
 auto makePipelineHandle(vkw::Pipeline&& pipeline, bool compute) -> Pipeline;
 auto makeSamplerHandle(vkw::Sampler&& sampler) -> Sampler;

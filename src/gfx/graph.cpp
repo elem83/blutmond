@@ -1,5 +1,7 @@
 #include "gfx/graph.hpp"
 
+#include "gfx/api/types.hpp"
+
 #include "gfx/resources.hpp"
 
 #include <cassert>
@@ -20,60 +22,60 @@ namespace {
 
 using Cells = std::vector<ImageRegionState>;
 
-constexpr VkAccessFlags2 kWriteAccess =
-    VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT |
-    VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-    VK_ACCESS_2_HOST_WRITE_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR |
-    VK_ACCESS_2_VIDEO_DECODE_WRITE_BIT_KHR | VK_ACCESS_2_VIDEO_ENCODE_WRITE_BIT_KHR;
+constexpr gfx::Access kWriteAccess =
+    gfx::Access::ShaderWrite | gfx::Access::ShaderStorageWrite | gfx::Access::TransferWrite |
+    gfx::Access::ColorAttachmentWrite | gfx::Access::DepthStencilAttachmentWrite |
+    gfx::Access::HostWrite | gfx::Access::MemoryWrite | gfx::Access::AccelerationStructureWrite |
+    gfx::Access::VideoDecodeWrite | gfx::Access::VideoEncodeWrite;
 
-auto isWrite(VkAccessFlags2 access) -> bool {
-    return (access & kWriteAccess) != 0;
+auto isWrite(gfx::Access access) -> bool {
+    return (access & kWriteAccess) != gfx::Access::None;
 }
 
 // One state transition of one region by one use. `barrier` is false when nothing has to be emitted.
 struct Step {
     bool barrier = false;
-    VkPipelineStageFlags2 srcStage = 0;
-    VkAccessFlags2 srcAccess = 0;
-    VkImageLayout oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImageLayout newLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    gfx::Stage srcStage = gfx::Stage::None;
+    gfx::Access srcAccess = gfx::Access::None;
+    gfx::ImageState oldLayout = gfx::ImageState::Undefined;
+    gfx::ImageState newLayout = gfx::ImageState::Undefined;
 };
 
-auto covered(const std::vector<StateScope>& visible, VkPipelineStageFlags2 stage, VkAccessFlags2 access) -> bool {
+auto covered(const std::vector<StateScope>& visible, gfx::Stage stage, gfx::Access access) -> bool {
     return std::ranges::any_of(
-        visible, [&](const StateScope& v) { return (stage & ~v.stage) == 0 && (access & ~v.access) == 0; });
+        visible, [&](const StateScope& v) { return (stage & ~v.stage) == gfx::Stage::None && (access & ~v.access) == gfx::Access::None; });
 }
 
-auto step(ImageRegionState& s, VkPipelineStageFlags2 stage, VkAccessFlags2 access, VkImageLayout layout) -> Step {
-    const VkImageLayout newLayout = layout != VK_IMAGE_LAYOUT_UNDEFINED ? layout : s.layout;
+auto step(ImageRegionState& s, gfx::Stage stage, gfx::Access access, gfx::ImageState layout) -> Step {
+    const gfx::ImageState newLayout = layout != gfx::ImageState::Undefined ? layout : s.layout;
     const bool write = isWrite(access);
     Step r{.oldLayout = s.layout, .newLayout = newLayout};
 
     if (newLayout != s.layout) {
         // Layout transition: waits for the last write and every reader since, then acts as a write.
         r.barrier = true;
-        r.srcStage = (s.written ? s.stage : 0) | s.readStages;
-        r.srcAccess = s.written ? s.access : 0;
+        r.srcStage = (s.written ? s.stage : gfx::Stage::None) | s.readStages;
+        r.srcAccess = s.written ? s.access : gfx::Access::None;
         s.stage = stage;
         s.access = access;
         s.layout = newLayout;
         s.written = true;
-        s.readStages = 0;
+        s.readStages = gfx::Stage::None;
         s.visible.clear();
         if (!write) {
             s.visible.push_back({stage, access});  // the transition is already visible to this read scope
             s.readStages = stage;                  // and this use is a reader the next write must wait for
         }
     } else if (write) {
-        if (s.written || s.readStages != 0) {  // WAW / WAR / WAW-after-RAW; a first write has nothing to wait for
+        if (s.written || s.readStages != gfx::Stage::None) {  // WAW / WAR / WAW-after-RAW; a first write has nothing to wait for
             r.barrier = true;
-            r.srcStage = (s.written ? s.stage : 0) | s.readStages;
-            r.srcAccess = s.written ? s.access : 0;
+            r.srcStage = (s.written ? s.stage : gfx::Stage::None) | s.readStages;
+            r.srcAccess = s.written ? s.access : gfx::Access::None;
         }
         s.stage = stage;
         s.access = access;
         s.written = true;
-        s.readStages = 0;
+        s.readStages = gfx::Stage::None;
         s.visible.clear();
     } else {
         if (s.written && !covered(s.visible, stage, access)) {  // RAW
@@ -169,14 +171,14 @@ void mergeCells(Cells& cells) {
 }
 
 auto endOf(uint32_t base, uint32_t count) -> uint32_t {
-    if (count == VK_REMAINING_MIP_LEVELS) {  // == VK_REMAINING_ARRAY_LAYERS
+    if (count == gfx::kRemaining) {  // == gfx::kRemaining
         return UINT32_MAX;
     }
     return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{base} + count, UINT32_MAX));
 }
 
 auto countOf(uint32_t begin, uint32_t end) -> uint32_t {
-    return end == UINT32_MAX ? VK_REMAINING_MIP_LEVELS : end - begin;
+    return end == UINT32_MAX ? gfx::kRemaining : end - begin;
 }
 
 // Debug check: a resource is listed once per pass (images: once per disjoint mip/layer range).
@@ -200,8 +202,8 @@ auto countOf(uint32_t begin, uint32_t end) -> uint32_t {
             if (a.res != b.res) {
                 continue;
             }
-            const bool mipsOverlap = a.range.baseMipLevel < endOf(b.range.baseMipLevel, b.range.levelCount) &&
-                                     b.range.baseMipLevel < endOf(a.range.baseMipLevel, a.range.levelCount);
+            const bool mipsOverlap = a.range.baseMipLevel < endOf(b.range.baseMipLevel, b.range.mipLevelCount) &&
+                                     b.range.baseMipLevel < endOf(a.range.baseMipLevel, a.range.mipLevelCount);
             const bool layersOverlap = a.range.baseArrayLayer < endOf(b.range.baseArrayLayer, b.range.layerCount) &&
                                        b.range.baseArrayLayer < endOf(a.range.baseArrayLayer, a.range.layerCount);
             if (mipsOverlap && layersOverlap) {
@@ -246,7 +248,7 @@ auto solveBarriers(std::span<const PassDecl> passes, std::unordered_map<ResId, R
 
         for (const BufferUse& use : pass.buffers) {
             ImageRegionState& s = workOf(use.res).cells.front();  // buffers are never split
-            const Step st = step(s, use.stage, use.access, VK_IMAGE_LAYOUT_UNDEFINED);
+            const Step st = step(s, use.stage, use.access, gfx::ImageState::Undefined);
             if (st.barrier) {
                 pb.buffers.push_back({.res = use.res,
                                       .srcStage = st.srcStage,
@@ -261,7 +263,7 @@ auto solveBarriers(std::span<const PassDecl> passes, std::unordered_map<ResId, R
             Cells& cells = w.cells;
             // REMAINING and over-long counts resolve against the real image size.
             const uint32_t um0 = use.range.baseMipLevel;
-            const uint32_t um1 = std::min(endOf(um0, use.range.levelCount), w.mips);
+            const uint32_t um1 = std::min(endOf(um0, use.range.mipLevelCount), w.mips);
             const uint32_t ul0 = use.range.baseArrayLayer;
             const uint32_t ul1 = std::min(endOf(ul0, use.range.layerCount), w.layers);
             assert(um0 < um1 && ul0 < ul1 && "image use outside the imported image");
@@ -299,9 +301,9 @@ auto solveBarriers(std::span<const PassDecl> passes, std::unordered_map<ResId, R
                 const Step st = step(hit, use.stage, use.access, use.layout);
                 if (st.barrier) {
                     pb.images.push_back({.res = use.res,
-                                         .range = {.aspectMask = use.range.aspectMask,
+                                         .range = {.aspect = use.range.aspect,
                                                    .baseMipLevel = i0,
-                                                   .levelCount = countOf(i0, i1),
+                                                   .mipLevelCount = countOf(i0, i1),
                                                    .baseArrayLayer = j0,
                                                    .layerCount = countOf(j0, j1)},
                                          .srcStage = st.srcStage,
@@ -336,10 +338,10 @@ struct ResourceRecord {
     TextureDesc texture;
     BufferDesc buffer;
     AccelerationStructureDesc accelerationStructure;
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkBuffer vkBuffer = VK_NULL_HANDLE;
-    VkAccelerationStructureKHR vkAccelerationStructure = VK_NULL_HANDLE;
+    const gfx::Image* image = nullptr;
+    gfx::ImageView view;
+    const gfx::Buffer* vkBuffer = nullptr;
+    gfx::AccelerationStructure vkAccelerationStructure;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
     ResourceState initialState;
@@ -379,8 +381,8 @@ auto alignUp(uint64_t value, uint64_t alignment) -> uint64_t {
 }
 
 
-auto estimateTextureSize(const TextureDesc& desc, VkExtent2D reference) -> uint64_t {
-    const VkExtent2D extent = desc.size.resolve(reference);
+auto estimateTextureSize(const TextureDesc& desc, gfx::Extent2D reference) -> uint64_t {
+    const gfx::Extent2D extent = desc.size.resolve(reference);
     uint64_t width = extent.width == 0 ? 1 : extent.width;
     uint64_t height = extent.height == 0 ? 1 : extent.height;
     const uint64_t bytesPerPixel = formatPixelBytes(desc.format);
@@ -396,7 +398,7 @@ auto estimateTextureSize(const TextureDesc& desc, VkExtent2D reference) -> uint6
     return total;
 }
 
-auto resourceSize(const ResourceRecord& resource, VkExtent2D reference) -> uint64_t {
+auto resourceSize(const ResourceRecord& resource, gfx::Extent2D reference) -> uint64_t {
     switch (resource.kind) {
         case ResourceKind::Texture:
             return resource.texture.memorySize != 0 ? resource.texture.memorySize
@@ -458,7 +460,7 @@ auto modeName(UsageMode mode) -> const char* {
 }
 
 auto endOfRange(uint32_t base, uint32_t count) -> uint32_t {
-    if (count == VK_REMAINING_MIP_LEVELS) {
+    if (count == gfx::kRemaining) {
         return UINT32_MAX;
     }
     const uint64_t end = static_cast<uint64_t>(base) + count;
@@ -466,29 +468,30 @@ auto endOfRange(uint32_t base, uint32_t count) -> uint32_t {
 }
 
 
-auto resolveTextureRange(VkImageSubresourceRange range, uint32_t mips, uint32_t layers) -> VkImageSubresourceRange {
-    if (range.levelCount == VK_REMAINING_MIP_LEVELS) {
-        range.levelCount = mips - range.baseMipLevel;
+auto resolveTextureRange(gfx::SubresourceRange range, uint32_t mips, uint32_t layers) -> gfx::SubresourceRange {
+    if (range.mipLevelCount == gfx::kRemaining) {
+        range.mipLevelCount = mips - range.baseMipLevel;
     }
-    if (range.layerCount == VK_REMAINING_ARRAY_LAYERS) {
+    if (range.layerCount == gfx::kRemaining) {
         range.layerCount = layers - range.baseArrayLayer;
     }
     return range;
 }
 
-auto textureRangeCovered(const VkImageSubresourceRange& read, const std::vector<VkImageSubresourceRange>& written,
+auto textureRangeCovered(const gfx::SubresourceRange& read, const std::vector<gfx::SubresourceRange>& written,
                          uint32_t mips, uint32_t layers) -> bool {
-    const VkImageSubresourceRange r = resolveTextureRange(read, mips, layers);
-    for (uint32_t aspect = 1; aspect <= VK_IMAGE_ASPECT_STENCIL_BIT; aspect <<= 1) {
-        if ((r.aspectMask & aspect) == 0) {
+    const gfx::SubresourceRange r = resolveTextureRange(read, mips, layers);
+    for (gfx::Aspect aspect = gfx::Aspect::Color; aspect <= gfx::Aspect::Stencil;
+         aspect = static_cast<gfx::Aspect>(static_cast<uint32_t>(aspect) << 1)) {
+        if ((r.aspect & aspect) == gfx::Aspect::None) {
             continue;
         }
-        for (uint32_t mip = r.baseMipLevel; mip < r.baseMipLevel + r.levelCount; ++mip) {
+        for (uint32_t mip = r.baseMipLevel; mip < r.baseMipLevel + r.mipLevelCount; ++mip) {
             for (uint32_t layer = r.baseArrayLayer; layer < r.baseArrayLayer + r.layerCount; ++layer) {
                 bool covered = false;
-                for (const VkImageSubresourceRange& w0 : written) {
-                    const VkImageSubresourceRange w = resolveTextureRange(w0, mips, layers);
-                    if ((w.aspectMask & aspect) != 0 && mip >= w.baseMipLevel && mip < w.baseMipLevel + w.levelCount &&
+                for (const gfx::SubresourceRange& w0 : written) {
+                    const gfx::SubresourceRange w = resolveTextureRange(w0, mips, layers);
+                    if ((w.aspect & aspect) != gfx::Aspect::None && mip >= w.baseMipLevel && mip < w.baseMipLevel + w.mipLevelCount &&
                         layer >= w.baseArrayLayer && layer < w.baseArrayLayer + w.layerCount) {
                         covered = true;
                         break;
@@ -503,9 +506,9 @@ auto textureRangeCovered(const VkImageSubresourceRange& read, const std::vector<
     return true;
 }
 
-auto rangesOverlap(const VkImageSubresourceRange& a, const VkImageSubresourceRange& b) -> bool {
-    const bool mipsOverlap = a.baseMipLevel < endOfRange(b.baseMipLevel, b.levelCount) &&
-                             b.baseMipLevel < endOfRange(a.baseMipLevel, a.levelCount);
+auto rangesOverlap(const gfx::SubresourceRange& a, const gfx::SubresourceRange& b) -> bool {
+    const bool mipsOverlap = a.baseMipLevel < endOfRange(b.baseMipLevel, b.mipLevelCount) &&
+                             b.baseMipLevel < endOfRange(a.baseMipLevel, a.mipLevelCount);
     const bool layersOverlap = a.baseArrayLayer < endOfRange(b.baseArrayLayer, b.layerCount) &&
                                b.baseArrayLayer < endOfRange(a.baseArrayLayer, a.layerCount);
     return mipsOverlap && layersOverlap;
@@ -537,9 +540,7 @@ auto lookupResource(const std::vector<ResourceRecord>& resources, uint32_t id, u
 struct AliasKey {
     uint32_t kind = 0;
     uint32_t format = 0;
-    uint32_t tiling = 0;
     uint32_t samples = 0;
-    uint32_t imageFlags = 0;
     uint32_t imageUsage = 0;
     uint32_t bufferUsage = 0;
 
@@ -558,7 +559,7 @@ struct AliasItem {
 struct RenderGraph::Impl {
     std::vector<ResourceRecord> resources;
     std::vector<PassRecord> passes;
-    VkExtent2D referenceExtent{};
+    gfx::Extent2D referenceExtent{};
 };
 
 auto SizeSpec::absolute(uint32_t w, uint32_t h) -> SizeSpec {
@@ -588,7 +589,7 @@ auto SizeSpec::divided(uint32_t d) -> SizeSpec {
     return spec;
 }
 
-auto SizeSpec::resolve(VkExtent2D reference) const -> VkExtent2D {
+auto SizeSpec::resolve(gfx::Extent2D reference) const -> gfx::Extent2D {
     if (mode == Mode::Absolute) {
         return {.width = width, .height = height};
     }
@@ -601,58 +602,58 @@ auto SizeSpec::resolve(VkExtent2D reference) const -> VkExtent2D {
             .height = scale(static_cast<float>(reference.height), scaleY / divisorValue)};
 }
 
-void PassUsageVisitor::texture(TextureHandle handle, UsageMode mode, VkPipelineStageFlags2 stage, VkAccessFlags2 access,
-                               VkImageLayout layout, VkImageSubresourceRange range) {
+void PassUsageVisitor::texture(TextureHandle handle, UsageMode mode, gfx::Stage stage, gfx::Access access,
+                               gfx::ImageState layout, gfx::SubresourceRange range) {
     textures.push_back(
         {.handle = handle, .mode = mode, .stage = stage, .access = access, .layout = layout, .range = range});
 }
 
-void PassUsageVisitor::buffer(BufferHandle handle, UsageMode mode, VkPipelineStageFlags2 stage, VkAccessFlags2 access) {
+void PassUsageVisitor::buffer(BufferHandle handle, UsageMode mode, gfx::Stage stage, gfx::Access access) {
     buffers.push_back({.handle = handle, .mode = mode, .stage = stage, .access = access});
 }
 
-auto passKindStage(const PassKind kind) -> VkPipelineStageFlags2 {
+auto passKindStage(const PassKind kind) -> gfx::Stage {
     switch (kind) {
         case PassKind::Custom:
-            return 0;
+            return gfx::Stage::None;
         case PassKind::Compute:
-            return VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            return gfx::Stage::ComputeShader;
         case PassKind::Graphics:
         case PassKind::Mesh:
-            return VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+            return gfx::Stage::AllGraphics;
         case PassKind::Transfer:
-            return VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+            return gfx::Stage::AllTransfer;
     }
-    return 0;
+    return gfx::Stage::None;
 }
 
 namespace {
 
 auto fillTextureUse(const PassKind kind, TextureUse& use) -> void {
-    if (use.stage == 0) {
+    if (use.stage == gfx::Stage::None) {
         use.stage = passKindStage(kind);
     }
-    const bool needAccess = use.access == 0;
-    const bool needLayout = use.layout == VK_IMAGE_LAYOUT_UNDEFINED;
+    const bool needAccess = use.access == gfx::Access::None;
+    const bool needLayout = use.layout == gfx::ImageState::Undefined;
     if (!needAccess && !needLayout) {
         return;
     }
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;
     switch (kind) {
         case PassKind::Compute:
             switch (use.mode) {
                 case UsageMode::Read:
-                    access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-                    layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    access = gfx::Access::ShaderSampledRead;
+                    layout = gfx::ImageState::ShaderReadOnly;
                     break;
                 case UsageMode::Write:
-                    access = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-                    layout = VK_IMAGE_LAYOUT_GENERAL;
+                    access = gfx::Access::ShaderStorageWrite;
+                    layout = gfx::ImageState::General;
                     break;
                 case UsageMode::ReadWrite:
-                    access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-                    layout = VK_IMAGE_LAYOUT_GENERAL;
+                    access = gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite;
+                    layout = gfx::ImageState::General;
                     break;
             }
             break;
@@ -660,29 +661,29 @@ auto fillTextureUse(const PassKind kind, TextureUse& use) -> void {
         case PassKind::Mesh:
             switch (use.mode) {
                 case UsageMode::Read:
-                    access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-                    layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    access = gfx::Access::ShaderSampledRead;
+                    layout = gfx::ImageState::ShaderReadOnly;
                     break;
                 case UsageMode::Write:
-                    access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-                    layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    access = gfx::Access::ColorAttachmentWrite;
+                    layout = gfx::ImageState::ColorAttachment;
                     break;
                 case UsageMode::ReadWrite:
-                    access = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-                    layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    access = gfx::Access::ColorAttachmentRead | gfx::Access::ColorAttachmentWrite;
+                    layout = gfx::ImageState::ColorAttachment;
                     break;
             }
             break;
         case PassKind::Transfer:
             switch (use.mode) {
                 case UsageMode::Read:
-                    access = VK_ACCESS_2_TRANSFER_READ_BIT;
-                    layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                    access = gfx::Access::TransferRead;
+                    layout = gfx::ImageState::TransferSrc;
                     break;
                 case UsageMode::Write:
                 case UsageMode::ReadWrite:
-                    access = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-                    layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                    access = gfx::Access::TransferWrite;
+                    layout = gfx::ImageState::TransferDst;
                     break;
             }
             break;
@@ -698,31 +699,31 @@ auto fillTextureUse(const PassKind kind, TextureUse& use) -> void {
 }
 
 auto fillBufferUse(const PassKind kind, BufferUse& use) -> void {
-    if (use.stage == 0) {
+    if (use.stage == gfx::Stage::None) {
         use.stage = passKindStage(kind);
     }
-    if (use.access != 0) {
+    if (use.access != gfx::Access::None) {
         return;
     }
     switch (use.mode) {
         case UsageMode::Read:
-            use.access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+            use.access = gfx::Access::ShaderStorageRead;
             break;
         case UsageMode::Write:
-            use.access = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+            use.access = gfx::Access::ShaderStorageWrite;
             break;
         case UsageMode::ReadWrite:
-            use.access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+            use.access = gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite;
             break;
     }
 }
 
 auto fillAccelerationStructureUse(const PassKind kind, AccelerationStructureUse& use) -> void {
-    if (use.stage == 0) {
+    if (use.stage == gfx::Stage::None) {
         use.stage = passKindStage(kind);
     }
-    if (use.access == 0) {
-        use.access = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    if (use.access == gfx::Access::None) {
+        use.access = gfx::Access::AccelerationStructureRead;
     }
 }
 
@@ -745,7 +746,7 @@ auto resolveUsages(const PassKind kind, PassUsageVisitor& usages) -> void {
 }  // namespace
 
 void PassUsageVisitor::accelerationStructure(AccelerationStructureHandle handle, UsageMode mode,
-                                             VkPipelineStageFlags2 stage, VkAccessFlags2 access) {
+                                             gfx::Stage stage, gfx::Access access) {
     accelerationStructures.push_back({.handle = handle, .mode = mode, .stage = stage, .access = access});
 }
 
@@ -830,18 +831,18 @@ auto CompiledGraph::dump() const -> std::string {
         }
         out << "]\n";
         for (const TextureUse& use : pass.textures) {
-            out << "    texture \"" << nameOf(use.handle.id) << "\" " << modeName(use.mode) << " stage=" << use.stage
-                << " access=" << use.access << " layout=" << static_cast<uint32_t>(use.layout) << " range=["
-                << use.range.baseMipLevel << "+" << use.range.levelCount << "," << use.range.baseArrayLayer << "+"
+            out << "    texture \"" << nameOf(use.handle.id) << "\" " << modeName(use.mode) << " stage=" << static_cast<uint32_t>(use.stage)
+                << " access=" << static_cast<uint32_t>(use.access) << " layout=" << static_cast<uint32_t>(use.layout) << " range=["
+                << use.range.baseMipLevel << "+" << use.range.mipLevelCount << "," << use.range.baseArrayLayer << "+"
                 << use.range.layerCount << "]\n";
         }
         for (const BufferUse& use : pass.buffers) {
-            out << "    buffer \"" << nameOf(use.handle.id) << "\" " << modeName(use.mode) << " stage=" << use.stage
-                << " access=" << use.access << "\n";
+            out << "    buffer \"" << nameOf(use.handle.id) << "\" " << modeName(use.mode) << " stage=" << static_cast<uint32_t>(use.stage)
+                << " access=" << static_cast<uint32_t>(use.access) << "\n";
         }
         for (const AccelerationStructureUse& use : pass.accelerationStructures) {
             out << "    acceleration-structure \"" << nameOf(use.handle.id) << "\" " << modeName(use.mode)
-                << " stage=" << use.stage << " access=" << use.access << "\n";
+                << " stage=" << static_cast<uint32_t>(use.stage) << " access=" << static_cast<uint32_t>(use.access) << "\n";
         }
         out << "    barriers buffers=" << pass.barriers.buffers.size() << " images=" << pass.barriers.images.size()
             << " memory=" << pass.barriers.memory.size() << "\n";
@@ -887,7 +888,7 @@ auto solveFrameBarriers(const CompiledGraph& graph, const ImportBindings& import
             resourceState.arrayLayers = resource.texture.arrayLayers;
             // Transients are created UNDEFINED; their previous contents are discarded every frame.
             if (!resource.imported) {
-                resourceState.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+                resourceState.layout = gfx::ImageState::Undefined;
             }
         }
         state.emplace(resource.id, std::move(resourceState));
@@ -928,11 +929,11 @@ void RenderGraph::reset() {
     impl_->passes.clear();
 }
 
-void RenderGraph::setReferenceExtent(VkExtent2D extent) {
+void RenderGraph::setReferenceExtent(gfx::Extent2D extent) {
     impl_->referenceExtent = extent;
 }
 
-auto RenderGraph::referenceExtent() const -> VkExtent2D {
+auto RenderGraph::referenceExtent() const -> gfx::Extent2D {
     return impl_->referenceExtent;
 }
 
@@ -946,22 +947,22 @@ auto RenderGraph::createTexture(const TextureDesc& desc, std::string name) -> Te
 }
 
 auto RenderGraph::createTransient(const TransientDesc& desc) -> TextureHandle {
-    const bool depth = desc.format == VK_FORMAT_D32_SFLOAT || desc.format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
-                       desc.format == VK_FORMAT_D24_UNORM_S8_UINT || desc.format == VK_FORMAT_D16_UNORM;
-    constexpr VkImageUsageFlags kDefaultUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
-                                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                                VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const bool depth = desc.format == gfx::Format::D32Sfloat || desc.format == gfx::Format::D32SfloatS8Uint ||
+                       desc.format == gfx::Format::D24UnormS8Uint || desc.format == gfx::Format::D16Unorm;
+    constexpr gfx::ImageUsage kDefaultUsage = gfx::ImageUsage::Sampled | gfx::ImageUsage::Storage |
+                                                gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc |
+                                                gfx::ImageUsage::TransferDst;
     TextureDesc texture;
     texture.size = desc.size;
     texture.format = desc.format;
     texture.mipLevels = desc.mipLevels == 0 ? 1 : desc.mipLevels;
     texture.arrayLayers = desc.arrayLayers == 0 ? 1 : desc.arrayLayers;
     texture.samples = desc.samples;
-    texture.usage = desc.usage != 0 ? desc.usage
-                                    : (depth ? (kDefaultUsage | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+    texture.usage = desc.usage != gfx::ImageUsage::None ? desc.usage
+                                    : (depth ? (kDefaultUsage | gfx::ImageUsage::DepthAttachment)
                                              : kDefaultUsage);
-    texture.aspect = desc.aspect != 0 ? desc.aspect
-                                      : (depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
+    texture.aspect = desc.aspect != gfx::Aspect::None ? desc.aspect
+                                      : (depth ? gfx::Aspect::Depth : gfx::Aspect::Color);
     return createTexture(texture, desc.name);
 }
 
@@ -980,22 +981,25 @@ auto RenderGraph::createAccelerationStructure(const AccelerationStructureDesc& d
     return {.id = resource.id, .version = resource.version};
 }
 
-auto RenderGraph::importTexture(VkImage image, const TextureDesc& desc, ResourceState init, std::string name)
+auto RenderGraph::importTexture(const gfx::Image& image, const TextureDesc& desc, ResourceState init,
+                                  std::string name)
     -> TextureHandle {
-    return importTexture(image, VK_NULL_HANDLE, desc, std::move(init), std::move(name));
+    return importTexture(image, gfx::ImageView{}, desc, std::move(init), std::move(name));
 }
 
-auto RenderGraph::importTexture(VkImage image, VkImageView view, const TextureDesc& desc, ResourceState init,
+auto RenderGraph::importTexture(const gfx::Image& image, const gfx::ImageView& view, const TextureDesc& desc,
+                                  ResourceState init,
                                 std::string name) -> TextureHandle {
     return importTexture(image, desc, TextureImport{.view = view}, std::move(init), std::move(name));
 }
 
-auto RenderGraph::importTexture(VkImage image, const TextureDesc& desc, const TextureImport& import, ResourceState init,
+auto RenderGraph::importTexture(const gfx::Image& image, const TextureDesc& desc, const TextureImport& import,
+                                  ResourceState init,
                                 std::string name) -> TextureHandle {
     ResourceRecord& resource = allocateResource(impl_->resources, ResourceKind::Texture);
     resource.name = std::move(name);
     resource.imported = true;
-    resource.image = image;
+    resource.image = &image;
     resource.view = import.view;
     resource.sampledSlot = import.sampledSlot;
     resource.storageSlot = import.storageSlot;
@@ -1006,18 +1010,19 @@ auto RenderGraph::importTexture(VkImage image, const TextureDesc& desc, const Te
     return {.id = resource.id, .version = resource.version};
 }
 
-auto RenderGraph::importBuffer(VkBuffer buffer, const BufferDesc& desc, ResourceState init, std::string name)
+auto RenderGraph::importBuffer(const gfx::Buffer& buffer, const BufferDesc& desc, ResourceState init,
+                                 std::string name)
     -> BufferHandle {
     ResourceRecord& resource = allocateResource(impl_->resources, ResourceKind::Buffer);
     resource.name = std::move(name);
     resource.imported = true;
-    resource.vkBuffer = buffer;
+    resource.vkBuffer = &buffer;
     resource.buffer = desc;
     resource.initialState = std::move(init);
     return {.id = resource.id, .version = resource.version};
 }
 
-auto RenderGraph::importAccelerationStructure(VkAccelerationStructureKHR accelerationStructure,
+auto RenderGraph::importAccelerationStructure(const gfx::AccelerationStructure& accelerationStructure,
                                               const AccelerationStructureDesc& desc, std::string name)
     -> AccelerationStructureHandle {
     ResourceRecord& resource = allocateResource(impl_->resources, ResourceKind::AccelerationStructure);
@@ -1053,7 +1058,7 @@ auto RenderGraph::addPass(std::string name, RecordFn record, PassOptions options
 auto RenderGraph::compile() const -> std::expected<CompiledGraph, std::string> {
     const auto& resources = impl_->resources;
     const auto& passes = impl_->passes;
-    const VkExtent2D reference = impl_->referenceExtent;
+    const gfx::Extent2D reference = impl_->referenceExtent;
 
     const auto fail = [](std::string message) -> std::expected<CompiledGraph, std::string> {
         return std::unexpected(std::move(message));
@@ -1103,17 +1108,17 @@ auto RenderGraph::compile() const -> std::expected<CompiledGraph, std::string> {
                 use.range.baseArrayLayer >= resource->texture.arrayLayers) {
                 return fail("pass '" + pass.name + "' uses texture '" + resource->name + "' outside its extent");
             }
-            if (use.range.levelCount != VK_REMAINING_MIP_LEVELS && use.range.levelCount == 0) {
+            if (use.range.mipLevelCount != gfx::kRemaining && use.range.mipLevelCount == 0) {
                 return fail("pass '" + pass.name + "' uses texture '" + resource->name + "' with an empty mip range");
             }
-            if (use.range.layerCount != VK_REMAINING_ARRAY_LAYERS && use.range.layerCount == 0) {
+            if (use.range.layerCount != gfx::kRemaining && use.range.layerCount == 0) {
                 return fail("pass '" + pass.name + "' uses texture '" + resource->name + "' with an empty layer range");
             }
-            if (use.range.levelCount != VK_REMAINING_MIP_LEVELS &&
-                static_cast<uint64_t>(use.range.baseMipLevel) + use.range.levelCount > resource->texture.mipLevels) {
+            if (use.range.mipLevelCount != gfx::kRemaining &&
+                static_cast<uint64_t>(use.range.baseMipLevel) + use.range.mipLevelCount > resource->texture.mipLevels) {
                 return fail("pass '" + pass.name + "' uses texture '" + resource->name + "' outside its mip levels");
             }
-            if (use.range.layerCount != VK_REMAINING_ARRAY_LAYERS &&
+            if (use.range.layerCount != gfx::kRemaining &&
                 static_cast<uint64_t>(use.range.baseArrayLayer) + use.range.layerCount >
                     resource->texture.arrayLayers) {
                 return fail("pass '" + pass.name + "' uses texture '" + resource->name + "' outside its array layers");
@@ -1153,7 +1158,7 @@ auto RenderGraph::compile() const -> std::expected<CompiledGraph, std::string> {
     }
 
     std::unordered_set<uint32_t> written;
-    std::unordered_map<uint32_t, std::vector<VkImageSubresourceRange>> writtenTextures;
+    std::unordered_map<uint32_t, std::vector<gfx::SubresourceRange>> writtenTextures;
     for (const PassRecord& pass : passes) {
         for (const TextureUse& use : pass.usages.textures) {
             const ResourceRecord& resource = resources[use.handle.id];
@@ -1364,9 +1369,7 @@ auto RenderGraph::compile() const -> std::expected<CompiledGraph, std::string> {
         }
         AliasKey key{.kind = static_cast<uint32_t>(resource.kind),
                      .format = static_cast<uint32_t>(resource.texture.format),
-                     .tiling = static_cast<uint32_t>(resource.texture.tiling),
                      .samples = static_cast<uint32_t>(resource.texture.samples),
-                     .imageFlags = static_cast<uint32_t>(resource.texture.flags),
                      .imageUsage = static_cast<uint32_t>(resource.texture.usage),
                      .bufferUsage = static_cast<uint32_t>(resource.buffer.usage)};
         groups[key].push_back(
@@ -1487,7 +1490,7 @@ auto RenderGraph::compile() const -> std::expected<CompiledGraph, std::string> {
             resourceState.mipLevels = resource.texture.mipLevels;
             resourceState.arrayLayers = resource.texture.arrayLayers;
             if (!resource.imported) {
-                resourceState.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+                resourceState.layout = gfx::ImageState::Undefined;
             }
         }
         state[id] = std::move(resourceState);
@@ -1541,8 +1544,8 @@ auto RenderGraph::compile() const -> std::expected<CompiledGraph, std::string> {
         compiled.accelerationStructure = resource.accelerationStructure;
         compiled.image = resource.image;
         compiled.view = resource.view;
-        compiled.vkBuffer = resource.vkBuffer;
-        compiled.vkAccelerationStructure = resource.vkAccelerationStructure;
+        compiled.bufferObject = resource.vkBuffer;
+        compiled.accelerationStructureObject = resource.vkAccelerationStructure;
         compiled.sampledSlot = resource.sampledSlot;
         compiled.storageSlot = resource.storageSlot;
         compiled.initialState = resource.initialState;

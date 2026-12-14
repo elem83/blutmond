@@ -140,18 +140,15 @@ struct AccelerationStructureGeometry {
         Instances,
     };
     Kind kind = Kind::Triangles;
-    const Buffer* vertices = nullptr;
-    DeviceSize vertexOffset = 0;
+    DeviceAddress vertexAddress = 0;
     Format vertexFormat = Format::Undefined;
     uint64_t vertexStride = 0;
     uint32_t vertexCount = 0;
-    const Buffer* indices = nullptr;
-    DeviceSize indexOffset = 0;
+    DeviceAddress indexAddress = 0;
     IndexType indexType = IndexType::Uint32;
-    const Buffer* instances = nullptr;
-    DeviceSize instanceOffset = 0;
-    uint32_t instanceCount = 0;
-    uint32_t instanceStride = 0;
+    DeviceAddress instanceAddress = 0;
+    bool opaque = false;
+    bool noDuplicateAnyHit = false;
 };
 
 struct AccelerationStructureBuildDesc {
@@ -160,6 +157,7 @@ struct AccelerationStructureBuildDesc {
     DeviceAddress scratch = 0;
     bool update = false;
     bool preferFastTrace = false;
+    bool allowCompaction = false;
     AccelerationStructureGeometry geometry;
     uint32_t primitiveCount = 0;
 };
@@ -168,11 +166,18 @@ struct AccelerationStructureSizeQuery {
     AccelerationStructureType type = AccelerationStructureType::BottomLevel;
     bool instances = false;
     uint32_t primitiveCount = 0;
+    bool update = false;
+};
+
+struct AccelerationStructureBuildSizes {
+    DeviceSize accelerationStructureSize = 0;
+    DeviceSize buildScratchSize = 0;
 };
 
 auto createAccelerationStructure(const Context& ctx, const Buffer& buffer, DeviceSize offset, DeviceSize size,
                                  AccelerationStructureType type) -> AccelerationStructure;
-auto accelerationStructureBuildSize(const Context& ctx, const AccelerationStructureSizeQuery& query) -> DeviceSize;
+auto accelerationStructureBuildSizes(const Context& ctx, const AccelerationStructureSizeQuery& query)
+    -> AccelerationStructureBuildSizes;
 auto createTimestampPool(const Context& ctx, uint32_t count) -> TimestampPool;
 auto destroyTimestampPool(const TimestampPool& pool) -> void;
 auto readTimestamps(const TimestampPool& pool, uint32_t first, std::span<uint64_t> values) -> bool;
@@ -185,6 +190,10 @@ class CommandEncoder {
     CommandEncoder(CommandEncoder&&) = delete;
     auto operator=(CommandEncoder&&) -> CommandEncoder& = delete;
     CommandEncoder() = default;
+
+    virtual void reset() = 0;
+    virtual void begin() = 0;
+    virtual void end() = 0;
 
     virtual void bindPipeline(const Pipeline& pipeline) = 0;
     virtual void bindBindless(BindPoint bindPoint) = 0;
@@ -229,3 +238,24 @@ class CommandEncoder {
 };
 
 }
+
+using CommandEncoder = gfx::CommandEncoder;
+using BindPoint = gfx::BindPoint;
+using LoadOp = gfx::LoadOp;
+using StoreOp = gfx::StoreOp;
+using ClearValue = gfx::ClearValue;
+using RenderingAttachment = gfx::RenderingAttachment;
+using RenderingDesc = gfx::RenderingDesc;
+using BufferCopy = gfx::BufferCopy;
+using BufferImageCopy = gfx::BufferImageCopy;
+using Offset3D = gfx::Offset3D;
+using ImageBlitRegion = gfx::ImageBlitRegion;
+using BufferBarrier = gfx::BufferBarrier;
+using ImageBarrier = gfx::ImageBarrier;
+using MemoryBarrier = gfx::MemoryBarrier;
+using AccelerationStructureType = gfx::AccelerationStructureType;
+using IndexType = gfx::IndexType;
+using AccelerationStructureGeometry = gfx::AccelerationStructureGeometry;
+using AccelerationStructureBuildDesc = gfx::AccelerationStructureBuildDesc;
+using AccelerationStructureSizeQuery = gfx::AccelerationStructureSizeQuery;
+using AccelerationStructureBuildSizes = gfx::AccelerationStructureBuildSizes;

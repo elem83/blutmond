@@ -227,7 +227,7 @@ if(BLUTMOND_BUILD_APP)
         src/main.cpp
         src/app.cpp
         src/app_flicker.cpp
-        src/host_device.cpp)
+        src/gfx/backend/vulkan/host_device.cpp)
     blutmond_warnings(blutmond)
     target_include_directories(blutmond SYSTEM PRIVATE ${stb_SOURCE_DIR})
     target_link_libraries(blutmond PRIVATE blutmond_lib)

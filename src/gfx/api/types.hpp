@@ -205,6 +205,11 @@ constexpr auto operator&(Flags lhs, Flags rhs) -> Flags {
 }
 
 template <typename Flags>
+constexpr auto operator~(Flags value) -> Flags {
+    return static_cast<Flags>(~static_cast<uint32_t>(value));
+}
+
+template <typename Flags>
 constexpr auto operator|=(Flags& lhs, Flags rhs) -> Flags& {
     lhs = lhs | rhs;
     return lhs;
@@ -371,6 +376,12 @@ struct AccelerationStructure {
     auto operator<=>(const AccelerationStructure&) const = default;
 };
 
+struct Fence {
+    std::shared_ptr<void> impl;
+    explicit operator bool() const { return impl != nullptr; }
+    auto operator<=>(const Fence&) const = default;
+};
+
 struct TimestampPool {
     std::shared_ptr<void> impl;
     explicit operator bool() const { return impl != nullptr; }
@@ -399,3 +410,41 @@ auto blockMipBytes(Format format, uint32_t width, uint32_t height, uint32_t leve
 auto blockChainBytes(Format format, uint32_t width, uint32_t height, uint32_t mips) -> uint64_t;
 
 }
+
+using Buffer = gfx::Buffer;
+using Image = gfx::Image;
+using ImageView = gfx::ImageView;
+using ImageDesc = gfx::ImageDesc;
+using Pipeline = gfx::Pipeline;
+using ShaderModule = gfx::ShaderModule;
+using Sampler = gfx::Sampler;
+using SamplerDesc = gfx::SamplerDesc;
+using AccelerationStructure = gfx::AccelerationStructure;
+using TimestampPool = gfx::TimestampPool;
+using Fence = gfx::Fence;
+using Format = gfx::Format;
+using BufferUsage = gfx::BufferUsage;
+using ImageUsage = gfx::ImageUsage;
+using Stage = gfx::Stage;
+using Access = gfx::Access;
+using ImageState = gfx::ImageState;
+using Aspect = gfx::Aspect;
+using SubresourceRange = gfx::SubresourceRange;
+using MemKind = gfx::MemKind;
+using Extent2D = gfx::Extent2D;
+using Extent3D = gfx::Extent3D;
+using Offset2D = gfx::Offset2D;
+using Rect2D = gfx::Rect2D;
+using Filter = gfx::Filter;
+using MipmapMode = gfx::MipmapMode;
+using AddressMode = gfx::AddressMode;
+using BlendFactor = gfx::BlendFactor;
+using BlendOp = gfx::BlendOp;
+using ColorComponent = gfx::ColorComponent;
+using ViewType = gfx::ViewType;
+using DeviceSize = gfx::DeviceSize;
+using DeviceAddress = gfx::DeviceAddress;
+inline constexpr gfx::SubresourceRange kColorAll = gfx::kColorAll;
+inline constexpr gfx::SubresourceRange kDepthAll = gfx::kDepthAll;
+inline constexpr gfx::DeviceSize kWholeSize = gfx::kWholeSize;
+inline constexpr uint32_t kRemaining = gfx::kRemaining;

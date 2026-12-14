@@ -1,8 +1,11 @@
 #include "gfx/context.hpp"
 
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/mapping.hpp"
+
 #include <cstdlib>
 
-#include "gfx/device_creation.hpp"
+#include "gfx/backend/vulkan/device_creation.hpp"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -14,6 +17,8 @@
 #include <utility>
 #include <vector>
 #include <volk.h>
+
+namespace gfx {
 
 namespace {
 
@@ -87,8 +92,8 @@ struct FeatureChain {
         }
     }
 
-    auto toSet() const -> FeatureSet {
-        FeatureSet s;
+    auto toSet() const -> Caps {
+        Caps s;
         s.samplerAnisotropy = f2.features.samplerAnisotropy != VK_FALSE;
         s.shaderInt64 = f2.features.shaderInt64 != VK_FALSE;
         s.geometryShader = f2.features.geometryShader != VK_FALSE;
@@ -119,7 +124,7 @@ struct FeatureChain {
         return s;
     }
 
-    void fromSet(const FeatureSet& s) {
+    void fromSet(const Caps& s) {
         auto b = [](bool v) { return v ? VK_TRUE : VK_FALSE; };
         f2.features.samplerAnisotropy = b(s.samplerAnisotropy);
         f2.features.shaderInt64 = b(s.shaderInt64);
@@ -179,9 +184,9 @@ auto hasName(const std::vector<std::string>& names, std::string_view n) -> bool 
 }  // namespace
 
 // Wave32 is what s_and_saveexec_b32 and friends need; gfx9 (Vega/Renoir/Polaris) cannot encode it.
-auto wave32Available(const FeatureSet& f) -> bool {
+auto wave32Available(const Caps& f) -> bool {
     return f.subgroupSizeControl && f.minSubgroupSize <= 32 && f.maxSubgroupSize >= 32 &&
-           (f.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+           (f.requiredSubgroupSizeStages & Stage::ComputeShader) != Stage::None;
 }
 
 auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain, bool disableRayTracing) -> DeviceCaps {
@@ -211,7 +216,8 @@ auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain, bool disableRayT
     vkGetPhysicalDeviceProperties2(phys, &props);
     caps.features.minSubgroupSize = subgroupProps.minSubgroupSize;
     caps.features.maxSubgroupSize = subgroupProps.maxSubgroupSize;
-    caps.features.requiredSubgroupSizeStages = subgroupProps.requiredSubgroupSizeStages;
+    caps.features.requiredSubgroupSizeStages =
+        (subgroupProps.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 ? Stage::ComputeShader : Stage::None;
     caps.meshSupported = caps.hasMeshExt && caps.features.meshShader;
     caps.rayTracingSupported = caps.hasRayQueryExt && caps.hasAccelerationStructureExt &&
                                caps.hasDeferredHostOperationsExt && caps.features.rayQuery &&
@@ -242,7 +248,7 @@ auto createDeviceFromCaps(VkPhysicalDevice phys, uint32_t queueFamily, const Dev
     FeatureChain enabled;
     enabled.link(caps.meshSupported, caps.rayTracingSupported, caps.rayTracingSupported, caps.imageAtomicExt);
     enabled.fromSet(caps.features);
-    FeatureSet features = caps.features;
+    Caps features = caps.features;
     if (!caps.meshSupported) {
         features.meshShader = false;
         features.taskShader = false;
@@ -317,8 +323,8 @@ auto findQueueFamily(VkInstance instance, VkPhysicalDevice phys, bool needPresen
     return -1;
 }
 
-auto allRequiredFeatures() -> FeatureSet {
-    FeatureSet s;
+auto allRequiredFeatures() -> Caps {
+    Caps s;
     s.samplerAnisotropy = true;
     s.shaderInt64 = true;
     s.geometryShader = true;
@@ -341,7 +347,7 @@ auto allRequiredFeatures() -> FeatureSet {
     return s;
 }
 
-auto missingFeatures(const FeatureSet& f) -> std::vector<std::string> {
+auto missingFeatures(const Caps& f) -> std::vector<std::string> {
     std::vector<std::string> missing;
     auto need = [&missing](bool have, const char* name) {
         if (!have) {
@@ -376,7 +382,8 @@ auto checkFeatures(VkPhysicalDevice phys, const bool needSwapchain) -> std::vect
 }
 
 auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context {
-    Context ctx;
+    auto raw = std::make_shared<VulkanContextImpl>();
+    VulkanContextImpl& ctx = *raw;
     ctx.headless = windowOrNull == nullptr;
 
     vkw::chk(volkInitialize() == VK_SUCCESS);
@@ -586,7 +593,7 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
     vkw::chk(vmaCreateAllocator(&allocatorCI, &allocator));
     ctx.vma = vkw::VmaAllocatorHandle{allocator};
 
-    return ctx;
+    return Context{.impl = raw, .features = ctx.features, .headless = ctx.headless};
 }
 
 namespace {
@@ -624,21 +631,23 @@ auto probeDescriptorIndexing(VkDevice device) -> VkResult {
 }  // namespace
 
 auto adoptContext(const ContextConfig& config) -> Context {
-    Context ctx;
+    auto raw = std::make_shared<VulkanContextImpl>();
+    VulkanContextImpl& ctx = *raw;
+    const auto adopted = *std::static_pointer_cast<VulkanAdopted>(config.adopted);
     ctx.headless = config.headless;
-    ctx.phys = config.phys;
-    ctx.queueFamily = config.queueFamily;
-    ctx.instance = vkw::Instance{config.instance, vkw::InstanceDeleter{.own = false}};
-    ctx.device = vkw::Device{config.device, vkw::DeviceDeleter{.own = false}};
+    ctx.phys = adopted.phys;
+    ctx.queueFamily = adopted.queueFamily;
+    ctx.instance = vkw::Instance{adopted.instance, vkw::InstanceDeleter{.own = false}};
+    ctx.device = vkw::Device{adopted.device, vkw::DeviceDeleter{.own = false}};
 
     vkw::chk(volkInitialize() == VK_SUCCESS);
     if (const uint32_t apiVersion = volkGetInstanceVersion(); apiVersion < VK_API_VERSION_1_3) {
         fatal(std::format("Vulkan 1.3 required, the adopted instance reports {}.{}", VK_API_VERSION_MAJOR(apiVersion),
                           VK_API_VERSION_MINOR(apiVersion)));
     }
-    volkLoadInstance(config.instance);
+    volkLoadInstance(adopted.instance);
 
-    const auto missing = checkFeatures(config.phys, config.needSwapchain);
+    const auto missing = checkFeatures(adopted.phys, config.needSwapchain);
     for (const auto& m : missing) {
         std::println(stderr, "missing GPU feature or extension: {}", m);
     }
@@ -647,29 +656,29 @@ auto adoptContext(const ContextConfig& config) -> Context {
     }
 
     uint32_t familyCount = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(config.phys, &familyCount, nullptr);
-    if (config.queueFamily >= familyCount) {
+    vkGetPhysicalDeviceQueueFamilyProperties(adopted.phys, &familyCount, nullptr);
+    if (adopted.queueFamily >= familyCount) {
         fatal(std::format("adopt: queue family {} does not exist on the adopted device ({} families)",
-                          config.queueFamily, familyCount));
+                          adopted.queueFamily, familyCount));
     }
     std::vector<VkQueueFamilyProperties> families(familyCount);
-    vkGetPhysicalDeviceQueueFamilyProperties(config.phys, &familyCount, families.data());
+    vkGetPhysicalDeviceQueueFamilyProperties(adopted.phys, &familyCount, families.data());
     constexpr VkQueueFlags kWanted = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
-    if ((families[config.queueFamily].queueFlags & kWanted) != kWanted) {
-        fatal(std::format("adopt: queue family {} lacks graphics + compute + transfer", config.queueFamily));
+    if ((families[adopted.queueFamily].queueFlags & kWanted) != kWanted) {
+        fatal(std::format("adopt: queue family {} lacks graphics + compute + transfer", adopted.queueFamily));
     }
 
     volkLoadDevice(ctx.device.get());
     VkQueue queue = VK_NULL_HANDLE;
-    vkGetDeviceQueue(ctx.device.get(), config.queueFamily, 0, &queue);
+    vkGetDeviceQueue(ctx.device.get(), adopted.queueFamily, 0, &queue);
     if (queue == VK_NULL_HANDLE) {
         fatal(
             std::format("adopt: vkGetDeviceQueue returned no queue for family {} (the host may have created the "
                         "device with queueCount 0 for it)",
-                        config.queueFamily));
+                        adopted.queueFamily));
     }
-    if (config.queue != VK_NULL_HANDLE && queue != config.queue) {
-        fatal("adopt: config.queue is not the queue vkGetDeviceQueue returns for config.queueFamily");
+    if (adopted.queue != VK_NULL_HANDLE && queue != adopted.queue) {
+        fatal("adopt: config.queue is not the queue vkGetDeviceQueue returns for adopted.queueFamily");
     }
     ctx.queue = queue;
 
@@ -759,22 +768,67 @@ auto adoptContext(const ContextConfig& config) -> Context {
                      "fallback for visibility");
     }
 
-    return ctx;
+    return Context{.impl = raw, .features = ctx.features, .headless = ctx.headless};
 }
 
 auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context {
-    const bool anyAdopted = config.instance != VK_NULL_HANDLE || config.phys != VK_NULL_HANDLE ||
-                            config.device != VK_NULL_HANDLE || config.queue != VK_NULL_HANDLE;
-    const bool allAdopted = config.instance != VK_NULL_HANDLE && config.phys != VK_NULL_HANDLE &&
-                            config.device != VK_NULL_HANDLE && config.queue != VK_NULL_HANDLE;
-    if (anyAdopted != allAdopted) {
-        fatal("createContext: the adopted instance, physical device, device and queue are all or nothing");
-    }
-    if (allAdopted) {
+    if (config.adopted != nullptr) {
         if (windowOrNull != nullptr) {
             std::println(stderr, "adopt: the window is ignored, the host presents");
         }
         return adoptContext(config);
     }
     return createOwnedContext(config, windowOrNull);
+}
+
+auto vulkanImpl(const Context& ctx) -> VulkanContextImpl& {
+    return *std::static_pointer_cast<VulkanContextImpl>(ctx.impl);
+}
+
+auto vkDevice(const Context& ctx) -> VkDevice {
+    return vulkanImpl(ctx).device.get();
+}
+
+auto vkInstance(const Context& ctx) -> VkInstance {
+    return vulkanImpl(ctx).instance.get();
+}
+
+auto vkQueue(const Context& ctx) -> VkQueue {
+    return vulkanImpl(ctx).queue;
+}
+
+auto makeAdopted(VkInstance instance, VkPhysicalDevice phys, VkDevice device, VkQueue queue,
+                 uint32_t queueFamily) -> std::shared_ptr<void> {
+    return std::make_shared<VulkanAdopted>(
+        VulkanAdopted{.instance = instance, .phys = phys, .device = device, .queue = queue, .queueFamily = queueFamily});
+}
+
+void waitIdle(const Context& ctx) {
+    vkw::chk(vkDeviceWaitIdle(vkDevice(ctx)));
+}
+
+auto formatSupportsStorageSampled(const Context& ctx, Format format) -> bool {
+    VkFormatProperties2 props{.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
+    vkGetPhysicalDeviceFormatProperties2(vulkanImpl(ctx).phys, backend::vulkan::toVkFormat(format), &props);
+    const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    return (props.formatProperties.optimalTilingFeatures & needed) == needed;
+}
+
+auto meshShaderLimits(const Context& ctx) -> MeshShaderLimits {
+    VkPhysicalDeviceMeshShaderPropertiesEXT mesh{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
+    VkPhysicalDeviceProperties2 props{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &mesh};
+    vkGetPhysicalDeviceProperties2(vulkanImpl(ctx).phys, &props);
+    MeshShaderLimits limits;
+    limits.maxWorkGroupCount[0] = mesh.maxMeshWorkGroupCount[0];
+    limits.maxWorkGroupCount[1] = mesh.maxMeshWorkGroupCount[1];
+    limits.maxWorkGroupCount[2] = mesh.maxMeshWorkGroupCount[2];
+    limits.maxWorkGroupTotalCount = mesh.maxMeshWorkGroupTotalCount;
+    limits.maxWorkGroupSize[0] = mesh.maxMeshWorkGroupSize[0];
+    limits.maxWorkGroupSize[1] = mesh.maxMeshWorkGroupSize[1];
+    limits.maxWorkGroupSize[2] = mesh.maxMeshWorkGroupSize[2];
+    limits.maxOutputVertices = mesh.maxMeshOutputVertices;
+    limits.maxOutputPrimitives = mesh.maxMeshOutputPrimitives;
+    return limits;
+}
+
 }

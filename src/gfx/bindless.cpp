@@ -1,5 +1,11 @@
 #include "gfx/bindless.hpp"
 
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/mapping.hpp"
+#include "vkwrapper.hpp"
+
+#include <volk.h>
+
 #include <cstdlib>
 
 #include <algorithm>
@@ -70,10 +76,10 @@ struct Limits {
     uint32_t storage;
 };
 
-auto clampedLimits(const Context& ctx) -> Limits {
+auto clampedLimits(const gfx::Context& ctx) -> Limits {
     VkPhysicalDeviceVulkan12Properties v12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
     VkPhysicalDeviceProperties2 props{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &v12};
-    vkGetPhysicalDeviceProperties2(ctx.phys, &props);
+    vkGetPhysicalDeviceProperties2(gfx::vulkanImpl(ctx).phys, &props);
 
     auto clamp = [](const char* what, uint32_t requested, uint32_t setLimit, uint32_t stageLimit) {
         const uint32_t cap = std::min({requested, setLimit, stageLimit});
@@ -105,27 +111,37 @@ auto clampedLimits(const Context& ctx) -> Limits {
 
 }  // namespace
 
-Bindless::Bindless(const Context& ctx, UploadContext& upload)
+Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload)
     : Bindless(ctx, upload, [&ctx] {
-          const Limits l = clampedLimits(ctx);
-          return Caps{.sampled = l.sampled, .samplers = l.samplers, .storage = l.storage};
+          const auto l = clampedLimits(ctx);
+          return Limits{.sampled = l.sampled, .samplers = l.samplers, .storage = l.storage};
       }()) {}
 
-Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
-    : ctx_(&ctx),
+struct Bindless::Impl {
+    vkw::DescriptorSetLayout setLayout;
+    vkw::PipelineLayout pipelineLayout;
+    vkw::DescriptorPool pool;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+};
+
+Bindless::~Bindless() = default;
+
+Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload, Limits caps)
+    : impl_(std::make_unique<Impl>()),
+      ctx_(&ctx),
       sampledCap_(caps.sampled),
       samplerCap_(caps.samplers),
       storageCap_(caps.storage),
       sampled_(sampledCap_, 1),  // slot 0 = white fallback
       samplers_(samplerCap_),
       storage_(storageCap_) {
-    const VkDevice device = ctx.device.get();
-    chk(ctx.props.properties.limits.maxPushConstantsSize >= kPushConstantBytes);
+    const VkDevice device = gfx::vulkanImpl(ctx).device.get();
+    chk(gfx::vulkanImpl(ctx).props.properties.limits.maxPushConstantsSize >= kPushConstantBytes);
 
     // 1x1 white fallback texture (sampled slot 0).
-    fallback_ = createImage(ctx, {.format = VK_FORMAT_R8G8B8A8_UNORM,
+    fallback_ = createImage(ctx, {.format = gfx::Format::R8G8B8A8Unorm,
                                   .extent = {.width = 1, .height = 1, .depth = 1},
-                                  .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+                                  .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst});
     constexpr std::array<std::byte, 4> kWhite{std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}};
     upload.uploadImage2D(fallback_, kWhite);
     upload.flush();
@@ -154,7 +170,7 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
     if (accelerationBinding_) {
         bindings.push_back({.binding = 3,
                             .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-                            .descriptorCount = kFramesInFlight,
+                            .descriptorCount = gfx::kFramesInFlight,
                             .stageFlags = kStages});
         flags.push_back(kBindingFlags);
     }
@@ -175,10 +191,10 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
         result != VK_SUCCESS) {
         failDescriptorIndexing("vkCreateDescriptorSetLayout", result);
     }
-    setLayout_ = vkw::DescriptorSetLayout{setLayoutRaw, vkw::DescriptorSetLayoutDeleter{.device = device}};
+    impl_->setLayout = vkw::DescriptorSetLayout{setLayoutRaw, vkw::DescriptorSetLayoutDeleter{.device = device}};
 
     const VkPushConstantRange pushRange{.stageFlags = VK_SHADER_STAGE_ALL, .offset = 0, .size = kPushConstantBytes};
-    const VkDescriptorSetLayout setLayout = setLayout_.get();
+    const VkDescriptorSetLayout setLayout = impl_->setLayout.get();
     const VkPipelineLayoutCreateInfo pipelineLayoutCI{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1,
@@ -186,7 +202,7 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &pushRange,
     };
-    pipelineLayout_ = vkw::create<vkw::PipelineLayout>(device, pipelineLayoutCI, vkCreatePipelineLayout);
+    impl_->pipelineLayout = vkw::create<vkw::PipelineLayout>(device, pipelineLayoutCI, vkCreatePipelineLayout);
 
     std::vector<VkDescriptorPoolSize> poolSizes{{
         {.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = sampledCap_},
@@ -195,7 +211,7 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
     }};
     if (accelerationBinding_) {
         poolSizes.push_back(
-            {.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = kFramesInFlight});
+            {.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, .descriptorCount = gfx::kFramesInFlight});
     }
     const VkDescriptorPoolCreateInfo poolCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -204,33 +220,34 @@ Bindless::Bindless(const Context& ctx, UploadContext& upload, Caps caps)
         .poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
         .pPoolSizes = poolSizes.data(),
     };
-    pool_ = vkw::create<vkw::DescriptorPool>(device, poolCI, vkCreateDescriptorPool);
+    impl_->pool = vkw::create<vkw::DescriptorPool>(device, poolCI, vkCreateDescriptorPool);
     const VkDescriptorSetAllocateInfo allocInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool = pool_.get(),
+        .descriptorPool = impl_->pool.get(),
         .descriptorSetCount = 1,
         .pSetLayouts = &setLayout,
     };
-    chk(vkAllocateDescriptorSets(device, &allocInfo, &set_));
+    chk(vkAllocateDescriptorSets(device, &allocInfo, &impl_->set));
 
-    writeSampled(0, fallback_.view.get());
+    writeSampled(0, fallback_.view);
 }
 
-void Bindless::writeSampled(uint32_t slot, VkImageView view) {
-    const VkDescriptorImageInfo info{.imageView = view, .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+void Bindless::writeSampled(uint32_t slot, const gfx::ImageView& view) {
+    const VkDescriptorImageInfo info{.imageView = gfx::backend::vulkan::vkImageView(view),
+                                   .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkWriteDescriptorSet write{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = set_,
+        .dstSet = impl_->set,
         .dstBinding = 0,
         .dstArrayElement = slot,
         .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
         .pImageInfo = &info,
     };
-    vkUpdateDescriptorSets(ctx_->device.get(), 1, &write, 0, nullptr);
+    vkUpdateDescriptorSets(gfx::vulkanImpl(*ctx_).device.get(), 1, &write, 0, nullptr);
 }
 
-auto Bindless::addSampled(VkImageView view) -> std::optional<uint32_t> {
+auto Bindless::addSampled(const gfx::ImageView& view) -> std::optional<uint32_t> {
     const auto slot = sampled_.alloc();
     if (!slot) {
         std::println(stderr, "bindless: out of sampled image slots ({})", sampledCap_);
@@ -240,50 +257,52 @@ auto Bindless::addSampled(VkImageView view) -> std::optional<uint32_t> {
     return slot;
 }
 
-auto Bindless::addStorage(VkImageView view) -> std::optional<uint32_t> {
+auto Bindless::addStorage(const gfx::ImageView& view) -> std::optional<uint32_t> {
     const auto slot = storage_.alloc();
     if (!slot) {
         std::println(stderr, "bindless: out of storage image slots ({})", storageCap_);
         return std::nullopt;
     }
-    const VkDescriptorImageInfo info{.imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    const VkDescriptorImageInfo info{.imageView = gfx::backend::vulkan::vkImageView(view),
+                                   .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
     const VkWriteDescriptorSet write{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = set_,
+        .dstSet = impl_->set,
         .dstBinding = 2,
         .dstArrayElement = *slot,
         .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
         .pImageInfo = &info,
     };
-    vkUpdateDescriptorSets(ctx_->device.get(), 1, &write, 0, nullptr);
+    vkUpdateDescriptorSets(gfx::vulkanImpl(*ctx_).device.get(), 1, &write, 0, nullptr);
     return slot;
 }
 
-auto Bindless::addSampler(VkSampler sampler) -> uint32_t {
+auto Bindless::addSampler(const gfx::Sampler& sampler) -> uint32_t {
     const auto slot = samplers_.alloc();
     if (!slot) {
         std::println(stderr, "bindless: out of sampler slots ({}), using slot 0", samplerCap_);
         return 0;
     }
-    const VkDescriptorImageInfo info{.sampler = sampler};
+    const VkDescriptorImageInfo info{.sampler = gfx::backend::vulkan::vkSampler(sampler)};
     const VkWriteDescriptorSet write{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = set_,
+        .dstSet = impl_->set,
         .dstBinding = 1,
         .dstArrayElement = *slot,
         .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
         .pImageInfo = &info,
     };
-    vkUpdateDescriptorSets(ctx_->device.get(), 1, &write, 0, nullptr);
+    vkUpdateDescriptorSets(gfx::vulkanImpl(*ctx_).device.get(), 1, &write, 0, nullptr);
     return *slot;
 }
 
-void Bindless::setTlas(const uint32_t slot, VkAccelerationStructureKHR tlas) {
+void Bindless::setTlas(const uint32_t slot, const gfx::AccelerationStructure& tlasValue) {
     if (!accelerationBinding_) {
         return;
     }
+    const VkAccelerationStructureKHR tlas = gfx::backend::vulkan::vkAccelerationStructure(tlasValue);
     const VkWriteDescriptorSetAccelerationStructureKHR asInfo{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
         .accelerationStructureCount = 1,
@@ -292,18 +311,18 @@ void Bindless::setTlas(const uint32_t slot, VkAccelerationStructureKHR tlas) {
     const VkWriteDescriptorSet write{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
         .pNext = &asInfo,
-        .dstSet = set_,
+        .dstSet = impl_->set,
         .dstBinding = 3,
-        .dstArrayElement = slot % kFramesInFlight,
+        .dstArrayElement = slot % gfx::kFramesInFlight,
         .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
     };
-    vkUpdateDescriptorSets(ctx_->device.get(), 1, &write, 0, nullptr);
+    vkUpdateDescriptorSets(gfx::vulkanImpl(*ctx_).device.get(), 1, &write, 0, nullptr);
 }
 
 void Bindless::remove(uint32_t sampledIdx) {
     if (sampledIdx != 0 && sampled_.isActive(sampledIdx)) {
-        writeSampled(sampledIdx, fallback_.view.get());
+        writeSampled(sampledIdx, fallback_.view);
     }
     sampled_.retire(sampledIdx, currentFrame_);  // slot 0 / invalid / already retired: ignored
 }
@@ -314,7 +333,7 @@ void Bindless::removeStorage(uint32_t storageIdx) {
 
 void Bindless::recycle(const std::vector<uint32_t>& slots) {
     for (const uint32_t slot : slots) {
-        writeSampled(slot, fallback_.view.get());
+        writeSampled(slot, fallback_.view);
     }
 }
 
@@ -327,4 +346,17 @@ void Bindless::advanceFrame(uint64_t frame) {
 void Bindless::flushRetired() {
     recycle(sampled_.collectAll());
     (void)storage_.collectAll();
+}
+
+
+namespace gfx::backend::vulkan {
+
+auto vkBindlessSet(const Bindless& bindless) -> void* {
+    return reinterpret_cast<void*>(bindless.impl_->set);
+}
+
+auto vkBindlessLayout(const Bindless& bindless) -> void* {
+    return reinterpret_cast<void*>(bindless.impl_->pipelineLayout.get());
+}
+
 }

@@ -3,7 +3,7 @@
 #include <cstdint>
 
 #include "blutmond.hpp"
-#include "gfx/host_device.hpp"
+#include "gfx/backend/vulkan/host_device.hpp"
 
 #include <array>
 #include <filesystem>
