@@ -53,3 +53,27 @@ Pointer-free shader parameters for Metal, without disturbing Vulkan:
 Toolchain notes: `xcodebuild -downloadComponent MetalToolchain` is
 required on this machine for the `metal`/`metallib` tools (Xcode 27 does
 not ship them by default). spirv-cross is available via Homebrew.
+
+## Follow-up experiments (2026-12-14)
+
+- Hand-written MSL probes: discrete SSBO params whose structs contain
+  nested device pointers (3 levels, const fields) compile fine. The
+  pointee restriction only bites constant structs and argument-buffer
+  structs. So Slang-native metallib would work for push/SSBO data if
+  not for blocker 1.
+- spirv-cross route fails differently: it emits double pointers
+  (`const device float3* const device *`) for pointer fields of structs
+  stored in buffers, which Metal rejects in pointee types. No spirv-cross
+  option avoids this for nested pointer structs.
+- Slang descriptor-heap bindless (`ResourceDescriptorHeap[...]`) is
+  reported unavailable on the Metal target.
+- KernelContext field order follows first-use order in the entry point;
+  binding-number reordering does not change it. Force-inlining helpers
+  (`[ForceInline]`) removes helper functions but KernelContext is still
+  emitted for the entry point. Entry-point array parameters with
+  `[[vk::binding]]` are unsupported.
+- Conclusion: both toolchains require stored pointers to be eliminated
+  from GPU structs (flatten to addresses/offsets with accessor helpers)
+  before Metal can compile our shaders. That redesign touches every
+  BM_PTR dereference site (~600) and is the next work item, behind the
+  existing BLUTMOND_METAL macro switches.
