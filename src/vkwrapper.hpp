@@ -138,6 +138,15 @@ struct SwapchainDeleter {
     }
 };
 
+struct ImageDeleter {
+    VkDevice device{VK_NULL_HANDLE};
+    auto operator()(VkImage image) const noexcept -> void {
+        if (image != VK_NULL_HANDLE) {
+            vkDestroyImage(device, image, nullptr);
+        }
+    }
+};
+
 struct ImageViewDeleter {
     VkDevice device{VK_NULL_HANDLE};
     auto operator()(VkImageView view) const noexcept -> void {
@@ -291,6 +300,7 @@ using DebugMessenger = UniqueHandle<VkDebugUtilsMessengerEXT, DebugMessengerDele
 using Device = UniqueHandle<VkDevice, DeviceDeleter>;
 using Surface = UniqueHandle<VkSurfaceKHR, SurfaceDeleter>;
 using Swapchain = UniqueHandle<VkSwapchainKHR, SwapchainDeleter>;
+using Image = UniqueHandle<VkImage, ImageDeleter>;
 using ImageView = UniqueHandle<VkImageView, ImageViewDeleter>;
 using Semaphore = UniqueHandle<VkSemaphore, SemaphoreDeleter>;
 using Fence = UniqueHandle<VkFence, FenceDeleter>;

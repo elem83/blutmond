@@ -139,7 +139,8 @@ endfunction()
 # core: shader-shared data layouts and CPU scene data, no Vulkan.
 file(GLOB_RECURSE BLUTMOND_CORE_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/shared/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/api/*.cpp)
 add_library(blutmond_core STATIC ${BLUTMOND_CORE_SOURCES})
 blutmond_warnings(blutmond_core)
 target_include_directories(blutmond_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -154,7 +155,9 @@ target_compile_definitions(blutmond_core PUBLIC
     SHADER_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 
 # gfx: Vulkan device context, resources, swapchain, bindless and pipelines.
-file(GLOB BLUTMOND_GFX_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/*.cpp)
+file(GLOB BLUTMOND_GFX_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backend/vulkan/*.cpp)
 list(FILTER BLUTMOND_GFX_SOURCES EXCLUDE REGEX "/src/gfx/(graph|graph_exec)\\.cpp$")
 add_library(blutmond_gfx STATIC ${BLUTMOND_GFX_SOURCES})
 blutmond_warnings(blutmond_gfx)
