@@ -1235,29 +1235,29 @@ void SceneRuntime::registerSkinInstance(const SkinInstance& reg) {
         copy.jointBindSpheres.assign(jointCount, glm::vec4{0.0F, 0.0F, 0.0F, -1.0F});
         std::vector<glm::vec3> mins(jointCount, glm::vec3{1e30F});
         std::vector<glm::vec3> maxs(jointCount, glm::vec3{-1e30F});
-        const auto influence = [&](size_t v, uint32_t jointIdx) -> bool {
-            const uint4 first = v < mesh.joints.size() ? mesh.joints[v] : uint4{0U};
-            const uint4 second = v < mesh.joints2.size() ? mesh.joints2[v] : uint4{0U};
-            for (uint32_t k = 0; k < 4; ++k) {
-                if (first[k] == jointIdx) {
-                    return true;
-                }
-                if (second[k] == jointIdx) {
-                    return true;
-                }
+        const auto visitJoint = [&](const uint32_t jointIdx, const size_t v) {
+            if (jointIdx >= jointCount) {
+                return;
             }
-            return false;
+            const glm::mat4 ibm =
+                jointIdx < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[jointIdx] : glm::mat4{1.0F};
+            const glm::vec3 p{ibm * glm::vec4{mesh.positions[v], 1.0F}};
+            mins[jointIdx] = glm::min(mins[jointIdx], p);
+            maxs[jointIdx] = glm::max(maxs[jointIdx], p);
         };
-        for (size_t j = 0; j < jointCount; ++j) {
-            const glm::mat4 ibm = j < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[j] : glm::mat4{1.0F};
-            for (size_t v = 0; v < vertCount; ++v) {
-                if (!influence(v, static_cast<uint32_t>(j))) {
-                    continue;
+        for (size_t v = 0; v < vertCount; ++v) {
+            if (v < mesh.joints.size()) {
+                for (uint32_t k = 0; k < 4; ++k) {
+                    visitJoint(mesh.joints[v][k], v);
                 }
-                const glm::vec3 p{ibm * glm::vec4{mesh.positions[v], 1.0F}};
-                mins[j] = glm::min(mins[j], p);
-                maxs[j] = glm::max(maxs[j], p);
             }
+            if (v < mesh.joints2.size()) {
+                for (uint32_t k = 0; k < 4; ++k) {
+                    visitJoint(mesh.joints2[v][k], v);
+                }
+            }
+        }
+        for (size_t j = 0; j < jointCount; ++j) {
             if (maxs[j].x >= mins[j].x) {
                 const glm::vec3 center = (mins[j] + maxs[j]) * 0.5F;
                 const float radius = glm::length((maxs[j] - mins[j]) * 0.5F);
