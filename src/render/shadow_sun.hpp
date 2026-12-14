@@ -12,7 +12,6 @@
 
 #include <array>
 #include <functional>
-#include <volk.h>
 
 inline constexpr gfx::Format kShadowRawFormat = gfx::Format::R16G16Sfloat;
 inline constexpr gfx::Format kShadowAccumFormat = gfx::Format::R16G16B16A16Sfloat;

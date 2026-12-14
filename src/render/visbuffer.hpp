@@ -11,7 +11,6 @@
 #include "vkwrapper.hpp"
 
 #include <array>
-#include <volk.h>
 
 inline constexpr gfx::Format kVisbufferFormat = gfx::Format::R32Uint;
 inline constexpr gfx::Format kVisDepthFormat = gfx::Format::D32Sfloat;

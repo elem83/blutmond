@@ -17,7 +17,6 @@
 #include <array>
 #include <cstdint>
 #include <vector>
-#include <volk.h>
 
 class SceneCollection;
 
@@ -57,8 +56,8 @@ class Transparent final {
     Transparent(Transparent&&) = delete;
     auto operator=(Transparent&&) -> Transparent& = delete;
 
-    static constexpr auto drawListBytes() -> VkDeviceSize {
-        return static_cast<VkDeviceSize>(kMaxTransparentDraws) * sizeof(TransparentDraw);
+    static constexpr auto drawListBytes() -> gfx::DeviceSize {
+        return static_cast<gfx::DeviceSize>(kMaxTransparentDraws) * sizeof(TransparentDraw);
     }
     static constexpr gfx::BufferUsage kDrawUsage =
         gfx::BufferUsage::Storage;

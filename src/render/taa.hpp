@@ -11,7 +11,6 @@
 #include "vkwrapper.hpp"
 
 #include <array>
-#include <volk.h>
 
 inline constexpr gfx::Format kTaaHistoryFormat = gfx::Format::R16G16B16A16Sfloat;
 

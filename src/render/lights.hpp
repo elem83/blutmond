@@ -14,7 +14,6 @@
 #include <array>
 #include <span>
 #include <string>
-#include <volk.h>
 
 struct LightsUse {
     ResId res = 0;
@@ -48,7 +47,7 @@ class LightsPool {
 
     void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, gfx::DeviceAddress globals);
     // Byte size of one ring slot, for the registry entry (the same in declare and device mode).
-    static constexpr auto bufferSize() -> VkDeviceSize {
+    static constexpr auto bufferSize() -> gfx::DeviceSize {
         return sizeof(LightsRegion);
     }
 

@@ -33,7 +33,6 @@
 #include <array>
 #include <optional>
 #include <utility>
-#include <volk.h>
 
 inline constexpr gfx::Format kPgiIrradianceFormat = gfx::Format::R16G16B16A16Sfloat;
 inline constexpr gfx::Format kPgiVisibilityFormat = gfx::Format::R16G16Sfloat;

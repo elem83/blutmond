@@ -10,7 +10,6 @@
 #include "vkwrapper.hpp"
 
 #include <optional>
-#include <volk.h>
 
 struct TonemapRgAux {
     std::optional<rg::TextureHandle> velocity;

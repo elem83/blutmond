@@ -10,7 +10,6 @@
 
 #include <array>
 #include <optional>
-#include <volk.h>
 
 inline constexpr gfx::Format kReflectionFormat = gfx::Format::R16G16B16A16Sfloat;
 

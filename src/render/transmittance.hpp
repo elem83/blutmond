@@ -7,7 +7,6 @@
 #include "shared/transmittance.inl"
 #include "vkwrapper.hpp"
 
-#include <volk.h>
 
 inline constexpr gfx::Format kTransmittanceFormat = gfx::Format::R16G16B16A16Sfloat;
 

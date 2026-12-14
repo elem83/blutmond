@@ -10,7 +10,6 @@
 
 #include <optional>
 #include <string_view>
-#include <volk.h>
 
 struct DebugViewSettings {
     uint32_t view = DEBUG_VIEW_FINAL;

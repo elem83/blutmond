@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
-#include <volk.h>
 
 class GlobalsRing {
    public:

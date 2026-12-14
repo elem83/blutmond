@@ -8,7 +8,6 @@
 #include "frame/frame.hpp"
 #include "gfx/graph.hpp"
 
-#include <volk.h>
 
 namespace frame {
 

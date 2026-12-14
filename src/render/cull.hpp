@@ -15,7 +15,6 @@
 #include <glm/glm.hpp>
 #include <span>
 #include <vector>
-#include <volk.h>
 
 auto selectLod(const Aabb& aabb, const glm::mat4& world, const CameraInfo& camera, std::span<const float> lodErrors,
                float pixelErrorThreshold, float viewportHeight = 1080.0F) -> uint;
@@ -85,16 +84,16 @@ class CullPasses {
         return kWorkHeadBytes + gfx::DeviceSize{maxMeshInstances} * sizeof(uint2) +
                gfx::DeviceSize{kOwnersCapacity} * sizeof(uint32_t);
     }
-    static constexpr auto meshletBufferSize() -> VkDeviceSize {
+    static constexpr auto meshletBufferSize() -> gfx::DeviceSize {
         return listOffset(2);
     }
-    static constexpr auto bitsBufferSize() -> VkDeviceSize {
-        return VkDeviceSize{FIRST_PASS_BITFIELD_WORDS} * sizeof(uint32_t);
+    static constexpr auto bitsBufferSize() -> gfx::DeviceSize {
+        return gfx::DeviceSize{FIRST_PASS_BITFIELD_WORDS} * sizeof(uint32_t);
     }
-    static constexpr auto commandBufferSize() -> VkDeviceSize {
+    static constexpr auto commandBufferSize() -> gfx::DeviceSize {
         return kCommandBytes;
     }
-    static constexpr auto statsBufferSize() -> VkDeviceSize {
+    static constexpr auto statsBufferSize() -> gfx::DeviceSize {
         return sizeof(Readback);
     }
     // Buffers / device addresses for the passes that consume the culling result.
@@ -121,20 +120,20 @@ class CullPasses {
     auto settings() const -> uint32_t {
         return settings_;
     }
-    static constexpr auto commandOffset(uint32_t pass, uint32_t list) -> VkDeviceSize {
-        return static_cast<VkDeviceSize>((pass - 1U) * 2U + list) * sizeof(VisbufferDrawCommand);
+    static constexpr auto commandOffset(uint32_t pass, uint32_t list) -> gfx::DeviceSize {
+        return static_cast<gfx::DeviceSize>((pass - 1U) * 2U + list) * sizeof(VisbufferDrawCommand);
     }
-    static constexpr auto rasterCommandOffset(uint32_t pass, uint32_t list) -> VkDeviceSize {
+    static constexpr auto rasterCommandOffset(uint32_t pass, uint32_t list) -> gfx::DeviceSize {
         return VISBUFFER_RASTER_COMMAND_OFFSET +
-               static_cast<VkDeviceSize>((pass - 1U) * 2U + list) * VISBUFFER_RASTER_COMMAND_STRIDE;
+               static_cast<gfx::DeviceSize>((pass - 1U) * 2U + list) * VISBUFFER_RASTER_COMMAND_STRIDE;
     }
-    static constexpr VkDeviceSize kCommandBytes = 4 * sizeof(VisbufferDrawCommand) + VISBUFFER_RASTER_COMMAND_BYTES;
+    static constexpr gfx::DeviceSize kCommandBytes = 4 * sizeof(VisbufferDrawCommand) + VISBUFFER_RASTER_COMMAND_BYTES;
     // Byte layout of the meshlet buffer (head, instances, list 0, list 1).
-    static constexpr VkDeviceSize kMeshletHeadBytes = 64;
-    static constexpr VkDeviceSize kInstancesOffset = kMeshletHeadBytes;
-    static constexpr auto listOffset(uint32_t list) -> VkDeviceSize {
-        return kInstancesOffset + (VkDeviceSize{MESHLET_INSTANCE_CAPACITY} * sizeof(MeshletInstance)) +
-               (VkDeviceSize{list} * MESHLET_INSTANCE_CAPACITY * sizeof(uint32_t));
+    static constexpr gfx::DeviceSize kMeshletHeadBytes = 64;
+    static constexpr gfx::DeviceSize kInstancesOffset = kMeshletHeadBytes;
+    static constexpr auto listOffset(uint32_t list) -> gfx::DeviceSize {
+        return kInstancesOffset + (gfx::DeviceSize{MESHLET_INSTANCE_CAPACITY} * sizeof(MeshletInstance)) +
+               (gfx::DeviceSize{list} * MESHLET_INSTANCE_CAPACITY * sizeof(uint32_t));
     }
     static constexpr gfx::DeviceSize kWorkHeadBytes = 40;
 

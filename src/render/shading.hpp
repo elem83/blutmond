@@ -16,7 +16,6 @@
 #include "vkwrapper.hpp"
 
 #include <optional>
-#include <volk.h>
 
 inline constexpr gfx::Format kHdrPreferredFormat = gfx::Format::B10G11R11UfloatPack32;
 inline constexpr gfx::Format kHdrFallbackFormat = gfx::Format::R16G16B16A16Sfloat;

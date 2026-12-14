@@ -13,7 +13,6 @@
 #include "vkwrapper.hpp"
 
 #include <array>
-#include <volk.h>
 
 class Exposure {
    public:
@@ -28,10 +27,10 @@ class Exposure {
     auto stateBuffer(uint32_t index) const -> const Buffer& {
         return state_[index];
     }
-    static constexpr auto histogramSize() -> VkDeviceSize {
+    static constexpr auto histogramSize() -> gfx::DeviceSize {
         return kExposureBinCount * sizeof(uint32_t);
     }
-    static constexpr auto stateSize() -> VkDeviceSize {
+    static constexpr auto stateSize() -> gfx::DeviceSize {
         return sizeof(AutoExposureState);
     }
 

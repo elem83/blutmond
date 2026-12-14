@@ -1,5 +1,7 @@
 #pragma once
 
+#define VK_NO_PROTOTYPES 1
+
 #include <cstdlib>
 
 // volk must come before GLFW so glfw3.h sees the Vulkan types (and VK_NO_PROTOTYPES is set).

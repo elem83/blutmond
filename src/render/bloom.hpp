@@ -13,7 +13,6 @@
 
 #include <optional>
 #include <vector>
-#include <volk.h>
 
 inline constexpr gfx::Format kBloomFormat = gfx::Format::R16G16B16A16Sfloat;
 

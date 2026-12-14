@@ -12,7 +12,6 @@
 
 #include <string_view>
 #include <vector>
-#include <volk.h>
 
 inline constexpr gfx::Format kHizFormat = gfx::Format::R32Sfloat;
 
@@ -51,8 +50,8 @@ class Hiz final : public ScreenResources {
     }
     static auto imageDesc(gfx::Extent2D renderExtent) -> ImageDesc;
     // Byte size of the registry entry, for the declare-mode (device-less) description.
-    static constexpr auto counterBufferSize() -> VkDeviceSize {
-        return (1 + (VkDeviceSize{HIZ_TILE} * HIZ_TILE)) * sizeof(uint32_t);
+    static constexpr auto counterBufferSize() -> gfx::DeviceSize {
+        return (1 + (gfx::DeviceSize{HIZ_TILE} * HIZ_TILE)) * sizeof(uint32_t);
     }
 
    private:

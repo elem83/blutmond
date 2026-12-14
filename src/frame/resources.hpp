@@ -10,7 +10,6 @@
 #include "frame/history.hpp"
 #include "gfx/graph.hpp"
 
-#include <volk.h>
 
 namespace frame {
 

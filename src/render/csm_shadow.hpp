@@ -14,7 +14,6 @@
 #include <array>
 #include <glm/glm.hpp>
 #include <optional>
-#include <volk.h>
 
 inline constexpr gfx::Format kCsmDepthFormat = gfx::Format::D32Sfloat;
 

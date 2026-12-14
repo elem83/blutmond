@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <volk.h>
 
 inline constexpr gfx::Format kNormalsFullFormat = gfx::Format::R32Uint;
 inline constexpr gfx::Format kDepthHalfFormat = gfx::Format::R32Sfloat;

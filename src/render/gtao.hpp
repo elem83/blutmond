@@ -29,7 +29,6 @@
 
 #include <array>
 #include <functional>
-#include <volk.h>
 
 inline constexpr gfx::Format kGtaoDepthFormat = gfx::Format::R32Sfloat;
 inline constexpr gfx::Format kGtaoTermFormat = gfx::Format::R8Unorm;

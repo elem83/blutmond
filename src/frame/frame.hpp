@@ -9,7 +9,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include <volk.h>
 
 class View;
 class SceneRuntime;
