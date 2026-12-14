@@ -129,6 +129,7 @@ void View::resetHistory() {
     prevJitter = glm::vec2{0.0F};
     havePrevCamera = false;
     history_.clear();
+    resources_.invalidateAll();
     for (auto& [name, target] : histories_) {
         (void)name;
         target.invalidate();

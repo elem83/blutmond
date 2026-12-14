@@ -188,6 +188,7 @@ class FrameResources {
 
     [[nodiscard]] auto historyValid(std::string_view key) const -> bool;
     void invalidate(std::string_view key);
+    void invalidateAll();
 
     [[nodiscard]] auto temporalAddress(std::string_view key, TemporalRole role) const -> VkDeviceAddress;
     [[nodiscard]] auto state(std::string_view key) const -> ResourceState;

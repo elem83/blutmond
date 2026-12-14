@@ -325,6 +325,26 @@ void FrameResources::invalidate(const std::string_view key) {
     entry.temporal->invalidate();
 }
 
+void FrameResources::invalidateAll() {
+    for (auto& entryPtr : entries_) {
+        Entry& entry = *entryPtr;
+        if (entry.bufferPair) {
+            entry.states.assign(2, ResourceState{});
+            entry.pairDeclared = false;
+            if (entry.pairWriteSlot != 0) {
+                entry.pairWriteSlot = 0;
+            }
+            continue;
+        }
+        if (isTemporal(entry.shape)) {
+            entry.temporal->invalidate();
+        }
+        for (auto& state : entry.states) {
+            state = {};
+        }
+    }
+}
+
 void FrameResources::flipForTest(const std::string_view key) {
     Entry& entry = findEntryMut(key);
     assert(isTemporal(entry.shape) && "FrameResources: flipForTest() needs a temporal entry");

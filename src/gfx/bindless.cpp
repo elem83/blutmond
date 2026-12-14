@@ -309,7 +309,7 @@ void Bindless::remove(uint32_t sampledIdx) {
 }
 
 void Bindless::removeStorage(uint32_t storageIdx) {
-    storage_.free(storageIdx);
+    storage_.retire(storageIdx, currentFrame_);
 }
 
 void Bindless::recycle(const std::vector<uint32_t>& slots) {
@@ -321,8 +321,10 @@ void Bindless::recycle(const std::vector<uint32_t>& slots) {
 void Bindless::advanceFrame(uint64_t frame) {
     currentFrame_ = std::max(currentFrame_, frame);
     recycle(sampled_.collect(currentFrame_, kRetireDelay));
+    (void)storage_.collect(currentFrame_, kRetireDelay);
 }
 
 void Bindless::flushRetired() {
     recycle(sampled_.collectAll());
+    (void)storage_.collectAll();
 }

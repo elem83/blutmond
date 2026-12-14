@@ -97,6 +97,8 @@ class HistoryTarget {
     // The next declared frame ignores its history input (camera cut, scene change).
     void invalidate() {
         valid_ = false;
+        declared_ = false;
+        state_ = {};
     }
 
     // Test hooks: change the roles / the validity without a commit or an executed frame.
