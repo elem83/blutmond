@@ -167,7 +167,7 @@ float4 bmSampleMaterial(uint texIndex, SamplerState s, TriangleGeometry geo, boo
 
 SurfaceSample evalSurfaceImpl(GlobalData g, TriangleGeometry geo, bool useGradients)
 {
-    const GPUMaterial m = g.scene.materials[bmMaterialRow(g.scene, geo.materialIndex)];
+    const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, geo.materialIndex));
     const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
 
     SurfaceSample r;

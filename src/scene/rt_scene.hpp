@@ -103,8 +103,8 @@ class RtScene {
     void recordSkinCompute(rg::RenderGraph& graph);
     void setSkinJobs(std::span<const SkinJob> jobs);
     auto skinVertsAddressFor(uint32_t slot) const -> gfx::DeviceAddress;
-    auto skinVertsAddress() const -> gfx::DeviceAddress {
-        return skinVertAddrs_.addr;
+    auto skinOffsetsRef() const -> DeviceRef<uint> {
+        return {.slot = skinVertSlotsSlot_, .elem = 0};
     }
     auto hasDynamicBlas() const -> bool {
         return !dynBlas_.empty();
@@ -182,6 +182,7 @@ class RtScene {
     std::vector<gfx::DeviceAddress> blasAddress_;
     struct DynBlas {
         Buffer verts;
+        uint32_t vertsSlot = 0xFFFFFFFFU;
         Buffer storage;
         gfx::AccelerationStructure blas;
         gfx::DeviceAddress address = 0;
@@ -196,8 +197,9 @@ class RtScene {
     Buffer dynScratch_;
     uint64_t dynScratchBytes_ = 0;
     Buffer skinVertAddrs_;
-    std::vector<uint64_t> skinVertAddrCpu_;
+    std::vector<uint32_t> skinVertAddrCpu_;
     uint32_t skinVertCapacity_ = 0;
+    uint32_t skinVertSlotsSlot_ = 0xFFFFFFFFU;
     Pipeline skinPipeline_;
     Buffer skinJobsBuffer_;
     std::vector<SkinJob> skinJobsCpu_;

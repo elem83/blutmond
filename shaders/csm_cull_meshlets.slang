@@ -27,7 +27,7 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     WorkExpansionHead* work = pc.work;
     MeshletInstancesHead* head = pc.meshlet_head;
     GlobalData g = bmLoadGlobals(pc.globals);
-    GPUMesh* meshes = g.scene.meshes;
+    BMRef meshes = g.scene.meshes;
     const uint threadCount = work->thread_count;
     const uint argCount = min(work->arg_count, pc.args_capacity);
     const uint t = tid.x;
@@ -45,25 +45,25 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
         const MeshInstance inst = pc.mesh_instances->instances[arg.x];
         meshletIndex = t - arg.y;
         meshIndex = inst.mesh_index;
-        if (meshletIndex < meshes[meshIndex].meshlet_count) {
+        if (meshletIndex < bmLoadMesh(meshes, meshIndex).meshlet_count) {
             entityIndex = inst.entity_index;
             inGroupIndex = inst.in_mesh_group_index;
             meshInstanceIndex = arg.x;
             const uint overrideMaterial =
                 pc.instance_materials != nullptr ? pc.instance_materials[entityIndex] : MESH_INSTANCE_MATERIAL_USE_MESH;
             materialIndex = overrideMaterial != MESH_INSTANCE_MATERIAL_USE_MESH ? overrideMaterial
-                                                                                : meshes[meshIndex].material_index;
+                                                                                : bmLoadMesh(meshes, meshIndex).material_index;
             materialIndex = bmMaterialRow(g.scene, materialIndex);
             masked = (inst.flags & MESH_INSTANCE_FLAG_ALPHA_MASKED) != 0;
             visible = true;
             if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
-                const bool skinned = meshes[meshIndex].joints != nullptr;
-                WorldSphere s = transformSphere(g.scene.entity_transforms[entityIndex],
-                                                skinned ? meshes[meshIndex].bounding_sphere
-                                                        : meshes[meshIndex].meshlet_bounds[meshletIndex],
+                const bool skinned = bmLoadMesh(meshes, meshIndex).joints != nullptr;
+                WorldSphere s = transformSphere(bmLoadTransform(g.scene.entity_transforms, entityIndex),
+                                                skinned ? bmLoadMesh(meshes, meshIndex).bounding_sphere
+                                                        : bmLoadMesh(meshes, meshIndex).meshlet_bounds[meshletIndex],
                                                 inst.radius_scale);
-                if (skinned && g.scene.entity_bounds != nullptr) {
-                    const float4 bounds = g.scene.entity_bounds[entityIndex];
+                if (skinned && !bmIsNull(g.scene.entity_bounds)) {
+                    const float4 bounds = bmLoadFloat4(g.scene.entity_bounds, entityIndex);
                     if (bounds.w > 0.0) {
                         s.center = bounds.xyz;
                         s.radius = bounds.w;

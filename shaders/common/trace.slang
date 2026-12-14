@@ -251,22 +251,22 @@ bool traceTriangleHit(GlobalData g, float3 origin, float3 dir, float tMax, out T
         hit.instance.mesh_index = custom;
         hit.instance.entity_index = 0u;
     }
-    const GPUMesh mesh = g.scene.meshes[hit.meshIndex];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, hit.meshIndex);
     const uint i0 = mesh.primitive_indices[3 * hit.primitive + 0];
     const uint i1 = mesh.primitive_indices[3 * hit.primitive + 1];
     const uint i2 = mesh.primitive_indices[3 * hit.primitive + 2];
     const float w0 = 1.0 - hit.bary.x - hit.bary.y;
     const float4x3 o2w = q.CommittedObjectToWorld4x3();
-    float3* dynVerts = dynSkinVerts(g, hit.instance.entity_index);
-    const float3 p0 = mul(float4(dynVerts != nullptr ? dynVerts[i0 * 2u] : mesh.positions[i0], 1.0), o2w);
-    const float3 p1 = mul(float4(dynVerts != nullptr ? dynVerts[i1 * 2u] : mesh.positions[i1], 1.0), o2w);
-    const float3 p2 = mul(float4(dynVerts != nullptr ? dynVerts[i2 * 2u] : mesh.positions[i2], 1.0), o2w);
+    BMRef dynVerts = dynSkinVerts(g, hit.instance.entity_index);
+    const float3 p0 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i0 * 2u) : mesh.positions[i0], 1.0), o2w);
+    const float3 p1 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i1 * 2u) : mesh.positions[i1], 1.0), o2w);
+    const float3 p2 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i2 * 2u) : mesh.positions[i2], 1.0), o2w);
     float3 ng = normalize(cross(p1 - p0, p2 - p0));
     hit.backFacing = dot(ng, dir) > 0.0;
     float3 n = ng;
-    if (dynVerts != nullptr) {
-        const float3 nObj = dynVerts[i0 * 2u + 1u] * w0 + dynVerts[i1 * 2u + 1u] * hit.bary.x +
-                            dynVerts[i2 * 2u + 1u] * hit.bary.y;
+    if (!bmIsNull(dynVerts)) {
+        const float3 nObj = bmLoadFloat3(dynVerts, i0 * 2u + 1u) * w0 + bmLoadFloat3(dynVerts, i1 * 2u + 1u) * hit.bary.x +
+                            bmLoadFloat3(dynVerts, i2 * 2u + 1u) * hit.bary.y;
         n = mul(float4(nObj, 0.0), o2w);
         n = dot(n, n) > 1e-12 ? normalize(n) : ng;
     } else if (mesh.normals != nullptr) {
@@ -383,7 +383,7 @@ TraceResult traceRadiance(GlobalData g, float3 origin, float3 dir, TraceParams p
             seg.throughput *= exp(-seg.sigma * hit.t);
         }
         const SurfaceSample surface = evalSurfaceRT(g, hit.geo);
-        const GPUMaterial m = g.scene.materials[hit.geo.materialIndex];
+        const GPUMaterial m = bmLoadMaterial(g.scene.materials, hit.geo.materialIndex);
         if ((m.flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0u && !rtCandidateBlocks(g, hit.meshIndex, hit.primitive, hit.bary)) {
             TraceSegment next = seg;
             next.origin = hit.worldPos + seg.dir * 1.0e-4;

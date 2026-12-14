@@ -74,8 +74,8 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             const uint meshIndex = q.CommittedInstanceID();
             const uint prim = q.CommittedPrimitiveIndex();
             const float2 bary = q.CommittedTriangleBarycentrics();
-            const GPUMesh mesh = g.scene.meshes[meshIndex];
-            const GPUMaterial m = g.scene.materials[bmMaterialRow(g.scene, mesh.material_index)];
+            const GPUMesh mesh = bmLoadMesh(g.scene.meshes, meshIndex);
+            const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, mesh.material_index));
             const uint i0 = mesh.primitive_indices[3 * prim + 0];
             const uint i1 = mesh.primitive_indices[3 * prim + 1];
             const uint i2 = mesh.primitive_indices[3 * prim + 2];
@@ -84,10 +84,10 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             const RtInstance rtInst = g.rt_instances != nullptr && q.CommittedInstanceIndex() < g.rt_instance_count
                                           ? g.rt_instances[q.CommittedInstanceIndex()]
                                           : RtInstance(0u, 0u, 0u, 0u);
-            float3* dynVerts = dynSkinVerts(g, rtInst.entity_index);
-            const float3 p0 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i0 * 2u] : mesh.positions[i0], 1.0));
-            const float3 p1 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i1 * 2u] : mesh.positions[i1], 1.0));
-            const float3 p2 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i2 * 2u] : mesh.positions[i2], 1.0));
+            BMRef dynVerts = dynSkinVerts(g, rtInst.entity_index);
+            const float3 p0 = mul(o2w, float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i0 * 2u) : mesh.positions[i0], 1.0));
+            const float3 p1 = mul(o2w, float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i1 * 2u) : mesh.positions[i1], 1.0));
+            const float3 p2 = mul(o2w, float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i2 * 2u) : mesh.positions[i2], 1.0));
             float3 Ng = normalize(cross(p1 - p0, p2 - p0));
             const bool doubleSided = (m.flags & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
             const bool backface = dot(Ng, dir) > 0.0;
@@ -100,9 +100,9 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             } else {
                 const float3 hitPos = origin + dir * t;
                 float3 Ns = Ng;
-                if (dynVerts != nullptr) {
-                    const float3 nObj = dynVerts[i0 * 2u + 1u] * w.x + dynVerts[i1 * 2u + 1u] * w.y +
-                                        dynVerts[i2 * 2u + 1u] * w.z;
+                if (!bmIsNull(dynVerts)) {
+                    const float3 nObj = bmLoadFloat3(dynVerts, i0 * 2u + 1u) * w.x + bmLoadFloat3(dynVerts, i1 * 2u + 1u) * w.y +
+                                        bmLoadFloat3(dynVerts, i2 * 2u + 1u) * w.z;
                     float3 n = mul(o2w, float4(nObj, 0.0));
                     if (dot(n, n) > 1e-12) {
                         n = normalize(n);

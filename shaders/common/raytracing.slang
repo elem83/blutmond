@@ -89,8 +89,8 @@ float3 rtGlassTint(const GPUMaterial m)
 
 bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
 {
-    const GPUMesh mesh = g.scene.meshes[meshIndex];
-    const GPUMaterial m = g.scene.materials[bmMaterialRow(g.scene, mesh.material_index)];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, meshIndex);
+    const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, mesh.material_index));
     if (skipTransmissive && rtMaterialIsTransmissive(m)) {
         return false;
     }
@@ -163,7 +163,7 @@ float3 rayShadowTransmittance(GlobalData g, float3 origin, float3 dir, float tMa
         while (q.Proceed()) {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                 const uint meshIndex = q.CandidateInstanceID();
-                const GPUMaterial m = g.scene.materials[bmMaterialRow(g.scene, g.scene.meshes[meshIndex].material_index)];
+                const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, bmLoadMesh(g.scene.meshes, meshIndex).material_index));
                 const bool transmissive = rtMaterialIsTransmissive(m);
                 if (transmissive) {
                     q.CommitNonOpaqueTriangleHit();
@@ -181,7 +181,7 @@ float3 rayShadowTransmittance(GlobalData g, float3 origin, float3 dir, float tMa
             return float3(0.0);
         }
         const uint meshIndex = q.CommittedInstanceID();
-        const GPUMaterial m = g.scene.materials[bmMaterialRow(g.scene, g.scene.meshes[meshIndex].material_index)];
+        const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, bmLoadMesh(g.scene.meshes, meshIndex).material_index));
         const bool transmissive = rtMaterialIsTransmissive(m);
         if (!transmissive) {
             return float3(0.0);

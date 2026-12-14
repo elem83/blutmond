@@ -46,7 +46,7 @@ void skinMain(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
         return;
     }
     GlobalData g = bmLoadGlobals(pc.globals);
-    const GPUMesh mesh = g.scene.meshes[job.mesh_index];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, job.mesh_index);
     const float3 localPos = morphedPosition(g, mesh, job.entity_index, vi);
     float3 pos = localPos;
     float3 nrm = mesh.normals != nullptr ? morphedNormal(g, mesh, job.entity_index, vi) : float3(0.0, 0.0, 1.0);
@@ -54,7 +54,7 @@ void skinMain(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
     if (skinBase != INVALID_SKIN)
     {
         const float3 world = skinPoint(g, mesh, job.entity_index, skinBase, vi, localPos);
-        const Transform3x4 xf = g.scene.entity_transforms[job.entity_index];
+        const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, job.entity_index);
         pos = inverseAffinePoint(xf, world);
         if (mesh.normals != nullptr)
         {

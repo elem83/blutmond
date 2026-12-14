@@ -114,22 +114,21 @@ struct RtInstance {
 };
 
 struct GPUScenePointers {
-    BM_PTR(GPUMesh) meshes;
-    BM_PTR(GPUMaterial) materials;
-    BM_PTR(Transform3x4) entity_transforms;
-    BM_PTR(uint) entity_mesh_groups;
-    BM_PTR(uint) mesh_group_lod_counts;
-    BM_PTR(Transform3x4) entity_prev_transforms;
-    BM_PTR(uint) instance_flags;
-    BM_PTR(Transform3x4) joint_matrices;
-    BM_PTR(uint) entity_skins;
+    BM_REF(GPUMesh) meshes;
+    BM_REF(GPUMaterial) materials;
+    BM_REF(Transform3x4) entity_transforms;
+    BM_REF(uint) entity_mesh_groups;
+    BM_REF(uint) mesh_group_lod_counts;
+    BM_REF(Transform3x4) entity_prev_transforms;
+    BM_REF(uint) instance_flags;
+    BM_REF(Transform3x4) joint_matrices;
+    BM_REF(uint) entity_skins;
     uint material_count;
     uint joint_stride;
-    BM_PTR(float4) entity_bounds;
-    BM_PTR(BM_PTR(float3)) entity_skin_verts;
-    BM_PTR(float) morph_weights;
+    BM_REF(float4) entity_bounds;
+    BM_REF(float) morph_weights;
     uint morph_stride;
-    uint reserved0;
+    BM_REF(uint) entity_skin_offsets;
 };
 
 #ifdef __SLANG__
@@ -189,13 +188,13 @@ static_assert(offsetof(GPUScenePointers, entity_skins) == 64);
 static_assert(offsetof(GPUScenePointers, material_count) == 72);
 static_assert(offsetof(GPUScenePointers, joint_stride) == 76);
 static_assert(offsetof(GPUScenePointers, entity_bounds) == 80);
-static_assert(offsetof(GPUScenePointers, entity_skin_verts) == 88);
-static_assert(offsetof(GPUScenePointers, morph_weights) == 96);
-static_assert(offsetof(GPUScenePointers, morph_stride) == 104);
+static_assert(offsetof(GPUScenePointers, morph_weights) == 88);
+static_assert(offsetof(GPUScenePointers, morph_stride) == 96);
+static_assert(offsetof(GPUScenePointers, entity_skin_offsets) == 100);
 static_assert(offsetof(RtInstance, mesh_index) == 0);
 static_assert(offsetof(RtInstance, entity_index) == 4);
 static_assert(offsetof(RtInstance, material_index) == 8);
 static_assert(offsetof(RtInstance, reserved) == 12);
 static_assert(sizeof(RtInstance) == 16 && alignof(RtInstance) == 4);
-static_assert(sizeof(GPUScenePointers) == 112 && alignof(GPUScenePointers) == 8);
+static_assert(sizeof(GPUScenePointers) == 108 && alignof(GPUScenePointers) == 4);
 #endif

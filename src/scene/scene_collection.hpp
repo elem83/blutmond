@@ -102,6 +102,11 @@ class SceneCollection {
     Buffer combinedEntityTransforms_;
     Buffer combinedEntityMeshGroups_;
     Buffer combinedMeshGroupLodCounts_;
+    uint32_t meshesSlot_ = 0xFFFFFFFFU;
+    uint32_t materialsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityMeshGroupsSlot_ = 0xFFFFFFFFU;
+    uint32_t meshGroupLodCountsSlot_ = 0xFFFFFFFFU;
     std::vector<GPUMesh> combinedMeshes_;  // groups * MAX_LODS, material indices remapped
     std::vector<GPUMaterial> combinedMaterials_;
     std::vector<uint32_t> combinedEntityGroups_;

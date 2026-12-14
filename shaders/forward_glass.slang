@@ -79,9 +79,9 @@ void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertic
         return;
     }
     GlobalData g = bmLoadGlobals(pc.globals);
-    const GPUMesh mesh = g.scene.meshes[draw.mesh_index];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, draw.mesh_index);
     const Meshlet ml = mesh.meshlets[groupId.x];
-    const GPUMaterial material = g.scene.materials[bmMaterialRow(g.scene, draw.material_index)];
+    const GPUMaterial material = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, draw.material_index));
     const bool hasUvs = mesh.uvs != nullptr;
     const bool hasNormals = mesh.normals != nullptr;
     const uint skinBase = skinPaletteBase(g, mesh, draw.entity_index);
@@ -176,7 +176,7 @@ GlassShadeResult glassShade(GlassIn input)
 {
     GlobalData g = bmLoadGlobals(pc.globals);
     const TransparentDraw draw = pc.draws[pc.draw_index];
-    const GPUMaterial material = g.scene.materials[bmMaterialRow(g.scene, draw.material_index)];
+    const GPUMaterial material = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, draw.material_index));
     const uint2 px = uint2(input.position.xy);
     const float3 P = input.worldPos;
     const float3 V = normalize(g.camera.position - P);

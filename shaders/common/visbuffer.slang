@@ -23,24 +23,24 @@ float transformHandedness(Transform3x4 xf)
 
 uint skinPaletteBase(GlobalData g, GPUMesh mesh, uint entity)
 {
-    if (mesh.joints == nullptr || mesh.weights == nullptr || g.scene.joint_matrices == nullptr ||
-        g.scene.entity_skins == nullptr)
+    if (mesh.joints == nullptr || mesh.weights == nullptr || bmIsNull(g.scene.joint_matrices) ||
+        bmIsNull(g.scene.entity_skins))
     {
         return INVALID_SKIN;
     }
-    return g.scene.entity_skins[entity];
+    return bmLoadUint(g.scene.entity_skins, entity);
 }
 
 float3 morphedPositionAt(GlobalData g, GPUMesh mesh, uint entity, uint vi, uint weightOffset)
 {
     if (mesh.joints != nullptr) { vi = min(vi, mesh.vertex_count - 1u); }
     float3 p = mesh.positions[vi];
-    if (mesh.morph_positions != nullptr && g.scene.morph_weights != nullptr && g.scene.morph_stride != 0u)
+    if (mesh.morph_positions != nullptr && !bmIsNull(g.scene.morph_weights) && g.scene.morph_stride != 0u)
     {
         const uint targets = min(mesh.morph_count, g.scene.morph_stride);
         for (uint t = 0; t < targets; ++t)
         {
-            const float w = g.scene.morph_weights[entity * g.scene.morph_stride * 2u + weightOffset + t];
+            const float w = bmLoadFloat(g.scene.morph_weights, entity * g.scene.morph_stride * 2u + weightOffset + t);
             if (w != 0.0)
             {
                 p += w * mesh.morph_positions[t * mesh.vertex_count + vi];
@@ -54,12 +54,12 @@ float3 morphedNormalAt(GlobalData g, GPUMesh mesh, uint entity, uint vi, uint we
 {
     if (mesh.joints != nullptr) { vi = min(vi, mesh.vertex_count - 1u); }
     float3 n = mesh.normals[vi];
-    if (mesh.morph_normals != nullptr && g.scene.morph_weights != nullptr && g.scene.morph_stride != 0u)
+    if (mesh.morph_normals != nullptr && !bmIsNull(g.scene.morph_weights) && g.scene.morph_stride != 0u)
     {
         const uint targets = min(mesh.morph_count, g.scene.morph_stride);
         for (uint t = 0; t < targets; ++t)
         {
-            const float w = g.scene.morph_weights[entity * g.scene.morph_stride * 2u + weightOffset + t];
+            const float w = bmLoadFloat(g.scene.morph_weights, entity * g.scene.morph_stride * 2u + weightOffset + t);
             if (w != 0.0)
             {
                 n += w * mesh.morph_normals[t * mesh.vertex_count + vi];
@@ -98,19 +98,20 @@ float3 skinPoint(GlobalData g, GPUMesh mesh, uint entity, uint paletteBase, uint
         const float w = weights[k & 3u];
         if (w > 0.0)
         {
-            result += w * transformPoint(g.scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g.scene.joint_stride - 1u)], localPos);
+            result += w * transformPoint(bmLoadTransform(g.scene.joint_matrices, min(paletteBase + joints[k & 3u], 2u * g.scene.joint_stride - 1u)), localPos);
         }
     }
     return result;
 }
 
-float3* dynSkinVerts(GlobalData g, uint entity)
+BMRef dynSkinVerts(GlobalData g, uint entity)
 {
-    if (g.scene.entity_skin_verts == nullptr)
+    if (bmIsNull(g.scene.entity_skin_offsets))
     {
-        return nullptr;
+        return BMRef(0xFFFFFFFFu, 0u);
     }
-    return g.scene.entity_skin_verts[entity];
+    const uint slot = bmLoadUint(g.scene.entity_skin_offsets, entity);
+    return BMRef(slot, 0u);
 }
 
 float3 transformNormal(Transform3x4 xf, float3 n)
@@ -134,7 +135,7 @@ float3 skinNormal(GlobalData g, GPUMesh mesh, uint paletteBase, uint vi, float3 
         const float w = weights[k & 3u];
         if (w > 0.0)
         {
-            result += w * transformNormal(g.scene.joint_matrices[min(paletteBase + joints[k & 3u], 2u * g.scene.joint_stride - 1u)], localNormal);
+            result += w * transformNormal(bmLoadTransform(g.scene.joint_matrices, min(paletteBase + joints[k & 3u], 2u * g.scene.joint_stride - 1u)), localNormal);
         }
     }
     const float len = length(result);
@@ -173,14 +174,14 @@ VisTriangle loadVisTriangle(GlobalData g, MeshletInstancesHead* head, uint trian
     const uint instanceIndex = triangleId >> TRIANGLE_ID_BITS;
     const uint tri = triangleId & TRIANGLE_ID_MASK;
     const MeshletInstance mi = head->instances[instanceIndex];
-    const GPUMesh mesh = g.scene.meshes[mi.mesh_index];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, mi.mesh_index);
     const Meshlet ml = mesh.meshlets[mi.meshlet_index];
-    const Transform3x4 xf = g.scene.entity_transforms[mi.entity_index];
-    const uint instanceFlags = g.scene.instance_flags != nullptr ? g.scene.instance_flags[mi.entity_index] : 0u;
+    const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, mi.entity_index);
+    const uint instanceFlags = !bmIsNull(g.scene.instance_flags) ? bmLoadUint(g.scene.instance_flags, mi.entity_index) : 0u;
     const bool moved = (instanceFlags & MESH_INSTANCE_FLAG_MOVED) != 0u;
     const bool teleport = (instanceFlags & MESH_INSTANCE_FLAG_TELEPORT) != 0u;
-    const Transform3x4 prevXf = (moved || teleport) && g.scene.entity_prev_transforms != nullptr
-                                    ? g.scene.entity_prev_transforms[mi.entity_index]
+    const Transform3x4 prevXf = (moved || teleport) && !bmIsNull(g.scene.entity_prev_transforms)
+                                    ? bmLoadTransform(g.scene.entity_prev_transforms, mi.entity_index)
                                     : xf;
     const uint3 local = loadTriangleIndices(mesh, ml, tri);
     r.material = mi.material_index;
