@@ -2,7 +2,12 @@
 #include "common/bindless.slang"
 #include "../src/shared/transmission.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<TransmissionPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] TransmissionPush pc;
+#endif
 
 [[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outTex[];
 

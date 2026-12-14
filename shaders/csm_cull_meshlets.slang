@@ -1,7 +1,12 @@
 #include "common/cull_util.slang"
 #include "../src/shared/csm.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<CsmCullMeshletsPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] CsmCullMeshletsPush pc;
+#endif
 
 bool sphereInCsmFrustum(CsmCascade cascade, WorldSphere s)
 {

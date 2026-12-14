@@ -4,7 +4,12 @@
 #include "../src/shared/taa.inl"
 #include "../src/shared/taa_transparent.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<TaaPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] TaaPush pc;
+#endif
 
 [[vk::binding(0, 0)]] Texture2D<float> depthTex[];
 [[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[];

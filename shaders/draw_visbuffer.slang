@@ -2,7 +2,12 @@
 #include "common/bindless.slang"
 #include "common/hiz.slang"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<VisbufferPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] VisbufferPush pc;
+#endif
 
 #if defined(BLUTMOND_RASTER)
 struct MeshVertex {

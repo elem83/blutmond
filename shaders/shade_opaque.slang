@@ -13,7 +13,12 @@
 #include "common/lights.slang"
 #include "../src/shared/shading.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<ShadePush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] ShadePush pc;
+#endif
 
 [[vk::binding(0, 0)]] Texture2D<uint> visTex[];
 [[vk::binding(2, 0)]] [[vk::image_format("r11f_g11f_b10f")]] RWTexture2D<float4> hdrImg[];

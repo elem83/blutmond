@@ -17,7 +17,12 @@
 #include "common/visbuffer.slang"
 #include "../src/shared/shading.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<PgiPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] PgiPush pc;
+#endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

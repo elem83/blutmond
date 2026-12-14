@@ -20,7 +20,12 @@
 #include "common/taa_math.slang"
 #include "../src/shared/gtao.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<GtaoPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] GtaoPush pc;
+#endif
 
 [[vk::binding(0, 0)]] Texture2D<float> depthTex[];  // D32 depth, the R32F depth mip chain, the R8 visibility and edges images
 [[vk::binding(0, 0)]] Texture2D<uint> normalTex[];

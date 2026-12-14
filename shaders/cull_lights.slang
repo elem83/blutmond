@@ -1,7 +1,12 @@
 #include "common/lights.slang"
 #include "../src/shared/shading.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<CullLightsPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] CullLightsPush pc;
+#endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

@@ -1,6 +1,11 @@
 #include "../src/shared/hiz.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<GenHizPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] GenHizPush pc;
+#endif
 
 [[vk::binding(0, 0)]] Texture2D<float> depthTex[];
 [[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> hizImg[];

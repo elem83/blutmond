@@ -9,7 +9,12 @@
 #include "common/trace.slang"
 #include "common/sky_analytic.slang"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<TransparentPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] TransparentPush pc;
+#endif
 
 
 struct GlassVertex {

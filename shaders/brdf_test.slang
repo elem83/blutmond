@@ -1,7 +1,12 @@
 #include "common/brdf.slang"
 #include "../src/shared/shading.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<BrdfTestPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] BrdfTestPush pc;
+#endif
 
 static const uint kPhi = 256;
 static const uint kTheta = 128;

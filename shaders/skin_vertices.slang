@@ -6,7 +6,12 @@ struct SkinPush {
     BM_PTR(SkinJob) jobs;
 };
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<SkinPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] SkinPush pc;
+#endif
 
 float3 inverseAffinePoint(Transform3x4 xf, float3 p)
 {

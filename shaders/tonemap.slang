@@ -15,7 +15,12 @@
 #include "common/frame_exposure.slang"
 #include "../src/shared/shading.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<TonemapPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] TonemapPush pc;
+#endif
 
 [[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[];
 

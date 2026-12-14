@@ -14,7 +14,12 @@
 #include "../src/shared/exposure.inl"
 #include "../src/shared/visbuffer.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<ExposurePush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] ExposurePush pc;
+#endif
 
 [[vk::binding(0, 0)]] Texture2D<uint> visTex[];
 

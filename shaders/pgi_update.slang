@@ -14,7 +14,12 @@
 #include "common/pgi.slang"
 #include "../src/shared/shading.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<PgiPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] PgiPush pc;
+#endif
 
 [[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> irrImg[];
 [[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> visImg[];

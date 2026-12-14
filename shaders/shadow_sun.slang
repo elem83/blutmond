@@ -6,7 +6,12 @@
 #include "common/taa_math.slang"
 #include "../src/shared/shadow.inl"
 
+#ifdef BLUTMOND_METAL
+[[vk::binding(0, 1)]] StructuredBuffer<ShadowPush> pc_buf;
+#define pc pc_buf[0]
+#else
 [[vk::push_constant]] ShadowPush pc;
+#endif
 
 [[vk::binding(0, 0)]] Texture2D<float> depthTex[];
 [[vk::binding(0, 0)]] Texture2D<uint> normalTex[];  // R32_UINT geometric normals; also the R8_UINT group flags of the spatial mode
