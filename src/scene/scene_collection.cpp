@@ -306,11 +306,11 @@ void SceneCollection::rebuildCombinedBuffers() {
     }
 
     combinedMeshManifest_ = createBuffer(*ctx_, combinedMeshes_.size() * sizeof(GPUMesh),
-                                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+                                         gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(combinedMeshManifest_, 0, std::as_bytes(std::span{combinedMeshes_}));
 
     combinedMaterialManifest_ = createBuffer(*ctx_, combinedMaterials_.size() * sizeof(GPUMaterial),
-                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+                                             gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(combinedMaterialManifest_, 0, std::as_bytes(std::span{combinedMaterials_}));
 
     std::vector<Transform3x4> transforms(combinedEntityWorld_.size());
@@ -318,24 +318,24 @@ void SceneCollection::rebuildCombinedBuffers() {
         transforms[i] = toTransform3x4(combinedEntityWorld_[i]);
     }
     combinedEntityTransforms_ = createBuffer(*ctx_, transforms.size() * sizeof(Transform3x4),
-                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+                                             gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(combinedEntityTransforms_, 0, std::as_bytes(std::span{transforms}));
 
     combinedEntityMeshGroups_ = createBuffer(*ctx_, combinedEntityGroups_.size() * sizeof(uint32_t),
-                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+                                             gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(combinedEntityMeshGroups_, 0, std::as_bytes(std::span{combinedEntityGroups_}));
 
     std::vector<uint32_t> lodCountsGpu(combinedLodCounts_.size(), 0U);
     std::ranges::copy(combinedLodCounts_, lodCountsGpu.begin());
     combinedMeshGroupLodCounts_ = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t),
-                                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+                                               gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(combinedMeshGroupLodCounts_, 0, std::as_bytes(std::span{lodCountsGpu}));
 
     // One mesh instance per entity at most, per frame in flight.
     const size_t instanceCapacity = std::max<size_t>(1, combinedEntityWorld_.size());
     for (Buffer& b : instanceRing_) {
         b = createBuffer(*ctx_, kInstanceHeadBytes + (instanceCapacity * sizeof(MeshInstance)),
-                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+                         gfx::BufferUsage::Storage, MemKind::HostSequential);
     }
 
     upload_->flush();

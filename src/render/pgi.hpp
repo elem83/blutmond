@@ -35,8 +35,8 @@
 #include <utility>
 #include <volk.h>
 
-inline constexpr VkFormat kPgiIrradianceFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-inline constexpr VkFormat kPgiVisibilityFormat = VK_FORMAT_R16G16_SFLOAT;
+inline constexpr gfx::Format kPgiIrradianceFormat = gfx::Format::R16G16B16A16Sfloat;
+inline constexpr gfx::Format kPgiVisibilityFormat = gfx::Format::R16G16Sfloat;
 
 // The persistent working resources: names of the scene registry entries handed to record(rg).
 struct PgiRgTargets {
@@ -57,13 +57,13 @@ struct PgiRgInputs {
 
 class Pgi final : public ScreenResources {
    public:
-    Pgi(const Context& ctx, Bindless& bindless, UploadContext& upload, VkExtent2D extent,
+    Pgi(const Context& ctx, Bindless& bindless, UploadContext& upload, gfx::Extent2D extent,
         const pgi::Settings& settings = {}, const std::optional<pgi::SceneBounds>& bounds = std::nullopt);
-    Pgi(frame::CreateMode mode, VkExtent2D extent, const pgi::Settings& settings = {},
+    Pgi(frame::CreateMode mode, gfx::Extent2D extent, const pgi::Settings& settings = {},
         const std::optional<pgi::SceneBounds>& bounds = std::nullopt);
     ~Pgi() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
     Pgi(const Pgi&) = delete;
     auto operator=(const Pgi&) -> Pgi& = delete;
     Pgi(Pgi&&) = delete;
@@ -86,11 +86,11 @@ class Pgi final : public ScreenResources {
         frozen_ = frozen;
     }
 
-    auto prepare(uint32_t ringSlot, const glm::vec3& camera) -> VkDeviceAddress;
+    auto prepare(uint32_t ringSlot, const glm::vec3& camera) -> gfx::DeviceAddress;
 
-    void record(rg::RenderGraph& graph, const PgiRgInputs& in, VkDeviceAddress globals);
+    void record(rg::RenderGraph& graph, const PgiRgInputs& in, gfx::DeviceAddress globals);
 
-    void recordDebugProbes(rg::RenderGraph& graph, VkDeviceAddress globals, rg::TextureHandle ldr, uint32_t ldrSlot,
+    void recordDebugProbes(rg::RenderGraph& graph, gfx::DeviceAddress globals, rg::TextureHandle ldr, uint32_t ldrSlot,
                            rg::TextureHandle depth, rg::TextureHandle irradianceHandle,
                            rg::BufferHandle probes, uint32_t cascade);
 
@@ -144,19 +144,19 @@ class Pgi final : public ScreenResources {
     uint32_t probesPerCascade_ = 0;
     uint32_t tilesX_ = 0;
     uint32_t tilesY_ = 0;
-    vkw::Sampler sampler_;
+    Sampler sampler_;
     uint32_t samplerSlot_ = 0;
     uint32_t irrSampled_ = 0;
     uint32_t visSampled_ = 0;
     uint32_t irrStorage_ = 0;
     uint32_t visStorage_ = 0;
-    vkw::Pipeline tracePipeline_;
-    vkw::Pipeline updatePipeline_;
-    vkw::Pipeline debugPipeline_;
-    vkw::Pipeline evalPipeline_;
+    Pipeline tracePipeline_;
+    Pipeline updatePipeline_;
+    Pipeline debugPipeline_;
+    Pipeline evalPipeline_;
     uint32_t giSampled_ = 0;
     uint32_t giStorage_ = 0;
-    void createScreenImage(VkExtent2D extent);
+    void createScreenImage(gfx::Extent2D extent);
     void releaseScreenImage();
     Buffer probes_;  // PgiProbeState[probeSlots]
     Buffer trace_;   // float4[probeSlots * rays]

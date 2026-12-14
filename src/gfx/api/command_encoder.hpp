@@ -164,9 +164,9 @@ struct AccelerationStructureBuildDesc {
 
 struct AccelerationStructureSizeQuery {
     AccelerationStructureType type = AccelerationStructureType::BottomLevel;
-    bool instances = false;
-    uint32_t primitiveCount = 0;
     bool update = false;
+    AccelerationStructureGeometry geometry;
+    uint32_t primitiveCount = 0;
 };
 
 struct AccelerationStructureBuildSizes {
@@ -178,6 +178,9 @@ auto createAccelerationStructure(const Context& ctx, const Buffer& buffer, Devic
                                  AccelerationStructureType type) -> AccelerationStructure;
 auto accelerationStructureBuildSizes(const Context& ctx, const AccelerationStructureSizeQuery& query)
     -> AccelerationStructureBuildSizes;
+auto accelerationStructureScratchAlignment(const Context& ctx) -> uint64_t;
+auto createAccelerationStructureSizePool(const Context& ctx, uint32_t count) -> TimestampPool;
+auto readAccelerationStructureSizes(const TimestampPool& pool, std::span<uint64_t> values) -> bool;
 auto createTimestampPool(const Context& ctx, uint32_t count) -> TimestampPool;
 auto destroyTimestampPool(const TimestampPool& pool) -> void;
 auto readTimestamps(const TimestampPool& pool, uint32_t first, std::span<uint64_t> values) -> bool;
@@ -206,7 +209,7 @@ class CommandEncoder {
     virtual void drawMeshTasks(uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) = 0;
     virtual void drawMeshTasksIndirect(const Buffer& buffer, DeviceSize offset, uint32_t drawCount, uint32_t stride) = 0;
 
-    virtual void setViewport(float x, float y, float width, float height, float minDepth, float maxDepth) = 0;
+    virtual void setViewport(const Viewport& viewport) = 0;
     virtual void setScissor(const Rect2D& rect) = 0;
     virtual void beginRendering(const RenderingDesc& desc) = 0;
     virtual void endRendering() = 0;

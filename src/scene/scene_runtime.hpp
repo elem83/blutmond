@@ -135,7 +135,7 @@ class SceneRuntime {
     auto resources() const -> const frame::FrameResources& {
         return resources_;
     }
-    void configureFrame(const RenderSettings& settings, VkExtent2D extent,
+    void configureFrame(const RenderSettings& settings, gfx::Extent2D extent,
                         const std::function<void(ScreenResources*)>& registerScreen);
     auto hasTlas() const -> bool {
         return declareMode_ ? caps_.hasTlas : (rt_ && rt_->hasTlas());
@@ -244,7 +244,7 @@ class SceneRuntime {
     auto buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold = 1.0F,
                         float viewportHeight = 1080.0F) -> InstanceUpload;
     auto gpuScenePointers() const -> GPUScenePointers;
-    auto instanceMaterialAddress() const -> VkDeviceAddress {
+    auto instanceMaterialAddress() const -> gfx::DeviceAddress {
         return instanceMaterials_.addr;
     }
 

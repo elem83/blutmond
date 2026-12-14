@@ -15,8 +15,8 @@ namespace frame {
 class HistoryTarget {
    public:
     struct Slot {
-        VkImage image = VK_NULL_HANDLE;
-        VkImageView view = VK_NULL_HANDLE;
+        gfx::Image image;
+        gfx::ImageView view;
         uint32_t sampledSlot = rg::kInvalidHandle;
         uint32_t storageSlot = rg::kInvalidHandle;
     };
@@ -29,7 +29,7 @@ class HistoryTarget {
         auto operator==(const Frame&) const -> bool = default;
     };
 
-    HistoryTarget(std::string name, const rg::TextureDesc& desc, VkExtent2D extent)
+    HistoryTarget(std::string name, const rg::TextureDesc& desc, gfx::Extent2D extent)
         : name_(std::move(name)), desc_(desc), extent_(extent) {
         desc_.size = rg::SizeSpec::absolute(extent.width, extent.height);
     }
@@ -40,7 +40,7 @@ class HistoryTarget {
     [[nodiscard]] auto desc() const -> const rg::TextureDesc& {
         return desc_;
     }
-    [[nodiscard]] auto extent() const -> VkExtent2D {
+    [[nodiscard]] auto extent() const -> gfx::Extent2D {
         return extent_;
     }
     // True while a completed frame left usable history in this frame's read slot.
@@ -110,7 +110,7 @@ class HistoryTarget {
         valid_ = valid;
     }
 
-    void resize(VkExtent2D extent) {
+    void resize(gfx::Extent2D extent) {
         extent_ = extent;
         desc_.size = rg::SizeSpec::absolute(extent.width, extent.height);
         slots_ = {};
@@ -138,7 +138,7 @@ class HistoryTarget {
    private:
     std::string name_;
     rg::TextureDesc desc_;
-    VkExtent2D extent_{};
+    gfx::Extent2D extent_{};
     std::array<Slot, 2> slots_{};
     std::array<ResourceState, 2> state_{};
     uint32_t writeSlot_ = 0;

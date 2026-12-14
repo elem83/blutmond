@@ -7,7 +7,7 @@
 
 GlobalsRing::GlobalsRing(const Context& ctx) : ctx_(&ctx) {
     for (Buffer& b : buffers_) {
-        b = createBuffer(ctx, sizeof(GlobalData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+        b = createBuffer(ctx, sizeof(GlobalData), gfx::BufferUsage::Storage, MemKind::HostSequential);
     }
 }
 
@@ -15,9 +15,9 @@ GlobalsRing::GlobalsRing(frame::CreateMode mode) : ctx_(nullptr) {
     assert(mode == frame::CreateMode::Declare);
 }
 
-auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> VkDeviceAddress {
+auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> gfx::DeviceAddress {
     if (ctx_ == nullptr) {
-        return 0x1000U + static_cast<VkDeviceAddress>(frameIndex % kFramesInFlight) * sizeof(GlobalData);
+        return 0x1000U + static_cast<gfx::DeviceAddress>(frameIndex % kFramesInFlight) * sizeof(GlobalData);
     }
     const Buffer& b = buffers_[frameIndex % kFramesInFlight];
     std::memcpy(b.mapped, &data, sizeof(data));
@@ -26,7 +26,7 @@ auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> VkDevic
 }
 
 auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,
-                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView, VkDeviceAddress readback,
+                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView, gfx::DeviceAddress readback,
                     const HizInfo& hiz, const SunSettings& sun, const TaaFrame* taa) -> GlobalData {
     GlobalData g{};
     g.scene = scene;

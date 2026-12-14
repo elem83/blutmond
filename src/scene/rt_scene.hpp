@@ -44,11 +44,11 @@ struct RtRgTlasTargets {
 };
 
 struct TlasRuntime {
-    VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
-    VkDeviceAddress scratch = 0;
-    VkDeviceAddress instances = 0;
+    gfx::AccelerationStructure tlas;
+    gfx::DeviceAddress scratch = 0;
+    gfx::DeviceAddress instances = 0;
     uint32_t primitiveCount = 0;
-    VkDeviceAddress rtInstances = 0;
+    gfx::DeviceAddress rtInstances = 0;
     uint32_t rtInstanceCount = 0;
     bool build = false;
     bool update = false;
@@ -102,8 +102,8 @@ class RtScene {
     auto recordBlasRefit(rg::RenderGraph& graph) -> std::vector<rg::BufferHandle>;
     void recordSkinCompute(rg::RenderGraph& graph);
     void setSkinJobs(std::span<const SkinJob> jobs);
-    auto skinVertsAddressFor(uint32_t slot) const -> VkDeviceAddress;
-    auto skinVertsAddress() const -> VkDeviceAddress {
+    auto skinVertsAddressFor(uint32_t slot) const -> gfx::DeviceAddress;
+    auto skinVertsAddress() const -> gfx::DeviceAddress {
         return skinVertAddrs_.addr;
     }
     auto hasDynamicBlas() const -> bool {
@@ -121,8 +121,8 @@ class RtScene {
     auto hasTlas() const -> bool {
         return static_cast<bool>(tlas_[0]);
     }
-    auto tlas(uint32_t frameSlot) const -> VkAccelerationStructureKHR {
-        return tlas_[frameSlot % kFramesInFlight].get();
+    auto tlas(uint32_t frameSlot) const -> const gfx::AccelerationStructure& {
+        return tlas_[frameSlot % kFramesInFlight];
     }
     auto tlasStorageBuffer(uint32_t frameSlot) const -> const Buffer& {
         return tlasBuffers_[frameSlot % kFramesInFlight];
@@ -131,7 +131,7 @@ class RtScene {
     auto tlasScratchBuffer(uint32_t frameSlot) const -> const Buffer& {
         return tlasScratch_[frameSlot % kFramesInFlight];
     }
-    auto rtInstances(uint32_t frameIndex) const -> VkDeviceAddress {
+    auto rtInstances(uint32_t frameIndex) const -> gfx::DeviceAddress {
         return rtInstanceBuffers_[frameIndex % kFramesInFlight].addr;
     }
     auto rtInstanceCount() const -> uint32_t {
@@ -167,7 +167,7 @@ class RtScene {
     struct RetiredTlas {
         uint64_t frame = 0;
         Buffer buffer;
-        std::optional<vkw::AccelerationStructure> as;
+        std::optional<gfx::AccelerationStructure> as;
     };
 
     const Context* ctx_;
@@ -178,14 +178,14 @@ class RtScene {
     Stats stats_;
 
     std::vector<Buffer> blasStorage_;
-    std::vector<vkw::AccelerationStructure> blas_;
-    std::vector<VkDeviceAddress> blasAddress_;
+    std::vector<gfx::AccelerationStructure> blas_;
+    std::vector<gfx::DeviceAddress> blasAddress_;
     struct DynBlas {
         Buffer verts;
         Buffer storage;
-        vkw::AccelerationStructure blas;
-        VkDeviceAddress address = 0;
-        VkDeviceAddress indexAddress = 0;
+        gfx::AccelerationStructure blas;
+        gfx::DeviceAddress address = 0;
+        gfx::DeviceAddress indexAddress = 0;
         uint32_t vertexCount = 0;
         uint32_t primitiveCount = 0;
         uint64_t scratchSize = 0;
@@ -198,14 +198,14 @@ class RtScene {
     Buffer skinVertAddrs_;
     std::vector<uint64_t> skinVertAddrCpu_;
     uint32_t skinVertCapacity_ = 0;
-    vkw::Pipeline skinPipeline_;
+    Pipeline skinPipeline_;
     Buffer skinJobsBuffer_;
     std::vector<SkinJob> skinJobsCpu_;
     uint32_t skinJobMaxVerts_ = 0;
     std::array<Buffer, kFramesInFlight> tlasBuffers_;
-    std::array<vkw::AccelerationStructure, kFramesInFlight> tlas_;
+    std::array<gfx::AccelerationStructure, kFramesInFlight> tlas_;
     std::array<Buffer, kFramesInFlight> tlasScratch_;
-    std::array<VkDeviceAddress, kFramesInFlight> tlasScratchAddresses_{};
+    std::array<gfx::DeviceAddress, kFramesInFlight> tlasScratchAddresses_{};
     std::array<Buffer, kFramesInFlight> instanceBuffers_;
     std::array<Buffer, kFramesInFlight> rtInstanceBuffers_;
     uint32_t tlasInstanceCount_ = 0;

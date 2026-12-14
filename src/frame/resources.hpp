@@ -19,10 +19,10 @@ enum class ResourceScope : uint8_t { View, Scene };
 
 // One physical instance of a named resource: what the owner created and what this frame binds.
 struct ResourceSlot {
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceAddress address = 0;
+    const gfx::Image* image = nullptr;
+    gfx::ImageView view;
+    const gfx::Buffer* buffer = nullptr;
+    gfx::DeviceAddress address = 0;
     uint32_t sampledSlot = rg::kInvalidHandle;
     uint32_t storageSlot = rg::kInvalidHandle;
 };
@@ -98,17 +98,17 @@ class FrameResources {
     }
     template <typename Key>
         requires requires { Key::name; }
-    [[nodiscard]] auto temporalAddress(Key, TemporalRole role) const -> VkDeviceAddress {
+    [[nodiscard]] auto temporalAddress(Key, TemporalRole role) const -> gfx::DeviceAddress {
         return temporalAddress(Key::name, role);
     }
     template <typename Key>
         requires requires { Key::name; }
-    [[nodiscard]] auto temporalBuffer(Key, TemporalRole role) const -> VkBuffer {
+    [[nodiscard]] auto temporalBuffer(Key, TemporalRole role) const -> const gfx::Buffer* {
         return temporalBuffer(Key::name, role);
     }
     template <typename Key>
         requires requires { Key::name; }
-    [[nodiscard]] auto layout(Key, TemporalRole role) const -> VkImageLayout {
+    [[nodiscard]] auto layout(Key, TemporalRole role) const -> gfx::ImageState {
         return layout(Key::name, role);
     }
     template <typename Key>
@@ -190,10 +190,10 @@ class FrameResources {
     void invalidate(std::string_view key);
     void invalidateAll();
 
-    [[nodiscard]] auto temporalAddress(std::string_view key, TemporalRole role) const -> VkDeviceAddress;
+    [[nodiscard]] auto temporalAddress(std::string_view key, TemporalRole role) const -> gfx::DeviceAddress;
     [[nodiscard]] auto state(std::string_view key) const -> ResourceState;
-    [[nodiscard]] auto layout(std::string_view key, TemporalRole role) const -> VkImageLayout;
-    [[nodiscard]] auto temporalBuffer(std::string_view key, TemporalRole role) const -> VkBuffer;
+    [[nodiscard]] auto layout(std::string_view key, TemporalRole role) const -> gfx::ImageState;
+    [[nodiscard]] auto temporalBuffer(std::string_view key, TemporalRole role) const -> const gfx::Buffer*;
 
     // Test hooks: flip roles / set validity without a device or an execute().
     void flipForTest(std::string_view key);

@@ -12,7 +12,7 @@
 #include <optional>
 #include <volk.h>
 
-inline constexpr VkFormat kReflectionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+inline constexpr gfx::Format kReflectionFormat = gfx::Format::R16G16B16A16Sfloat;
 
 struct ReflectionSettings {
     uint32_t scale = 2;
@@ -39,19 +39,19 @@ struct ReflectionRgInputs {
 };
 
 // ceil(render / scale), at least 1.
-constexpr auto reflectionExtent(VkExtent2D full, uint32_t scale) -> VkExtent2D {
+constexpr auto reflectionExtent(gfx::Extent2D full, uint32_t scale) -> gfx::Extent2D {
     const uint32_t s = scale == 0 ? 1 : scale;
     return {.width = (full.width + s - 1U) / s, .height = (full.height + s - 1U) / s};
 }
 
 class Reflection final : public ScreenResources {
    public:
-    Reflection(const Context& ctx, Bindless& bindless, VkExtent2D extent, uint32_t scale);
+    Reflection(const Context& ctx, Bindless& bindless, gfx::Extent2D extent, uint32_t scale);
     // Declare mode: descriptions only, no device objects.
-    Reflection(frame::CreateMode mode, VkExtent2D extent, uint32_t scale);
+    Reflection(frame::CreateMode mode, gfx::Extent2D extent, uint32_t scale);
     ~Reflection() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
     auto historyDesc() const -> rg::TextureDesc;
     auto resourceSlot(uint32_t index) const -> frame::ResourceSlot;
@@ -62,28 +62,28 @@ class Reflection final : public ScreenResources {
     auto scale() const -> uint32_t {
         return scale_;
     }
-    auto workingExtent() const -> VkExtent2D {
+    auto workingExtent() const -> gfx::Extent2D {
         return reflectionExtent(renderExtent_, scale_);
     }
 
     // Declares the reflection passes and returns the full-resolution output (sampled by shading).
     auto record(rg::RenderGraph& graph, const ReflectionRgInputs& in, const ReflectionSettings& settings,
-                frame::HistoryFrame history, VkDeviceAddress globals) -> rg::TextureHandle;
+                frame::HistoryFrame history, gfx::DeviceAddress globals) -> rg::TextureHandle;
 
    private:
-    void createImages(VkExtent2D extent);
+    void createImages(gfx::Extent2D extent);
     void releaseSlots();
 
     const Context* ctx_;
     Bindless* bindless_;
-    vkw::Pipeline trace_;
-    vkw::Pipeline temporal_;
-    vkw::Pipeline spatial_;
-    vkw::Pipeline upsample_;
-    vkw::Sampler sampler_;
+    Pipeline trace_;
+    Pipeline temporal_;
+    Pipeline spatial_;
+    Pipeline upsample_;
+    Sampler sampler_;
     uint32_t samplerSlot_ = 0;
     uint32_t scale_ = 1;
-    VkExtent2D renderExtent_{};
+    gfx::Extent2D renderExtent_{};
     std::array<Image, 2> history_;
     std::array<uint32_t, 2> historySampled_{};
     std::array<uint32_t, 2> historyStorage_{};

@@ -153,12 +153,12 @@ void Scene::clear(bool shutdown) {
         return;
     }
     // Nothing may still read what is about to be destroyed. The destructor must not abort.
-    const VkResult idle = vkDeviceWaitIdle(ctx_->device.get());
-    if (idle != VK_SUCCESS) {
+    const bool idle = gfx::tryWaitIdle(*ctx_);
+    if (!idle) {
         if (!shutdown) {
-            chk(idle);
+            std::abort();
         }
-        std::println(stderr, "scene: vkDeviceWaitIdle failed ({}) while destroying the scene", static_cast<int>(idle));
+        std::println(stderr, "scene: device idle wait failed while destroying the scene");
     }
     for (const uint32_t slot : textureSlots_) {
         bindless_->remove(slot);
@@ -200,24 +200,23 @@ void Scene::createSamplers() {
     if (samplers_[0]) {
         return;
     }
-    constexpr std::array<VkSamplerAddressMode, 3> modes{
-        VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT};
-    const float maxAniso = std::min(16.0F, ctx_->props.properties.limits.maxSamplerAnisotropy);
+    constexpr std::array<gfx::AddressMode, 3> modes{
+        gfx::AddressMode::Repeat, gfx::AddressMode::ClampToEdge, gfx::AddressMode::MirroredRepeat};
+    const float maxAniso = std::min(16.0F, gfx::maxSamplerAnisotropy(*ctx_));
     for (size_t i = 0; i < modes.size(); ++i) {
-        const VkSamplerCreateInfo ci{
-            .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-            .magFilter = VK_FILTER_LINEAR,
-            .minFilter = VK_FILTER_LINEAR,
-            .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-            .addressModeU = modes[i],
-            .addressModeV = modes[i],
-            .addressModeW = modes[i],
-            .anisotropyEnable = VK_TRUE,
+        const SamplerDesc ci{
+            .magFilter = gfx::Filter::Linear,
+            .minFilter = gfx::Filter::Linear,
+            .mipmapMode = gfx::MipmapMode::Linear,
+            .addressU = modes[i],
+            .addressV = modes[i],
+            .addressW = modes[i],
+            .anisotropy = true,
             .maxAnisotropy = maxAniso,
-            .maxLod = VK_LOD_CLAMP_NONE,
+            .maxLod = 1000.0F,
         };
-        samplers_[i] = vkw::create<vkw::Sampler>(ctx_->device.get(), ci, vkCreateSampler);
-        samplerSlots_[i] = bindless_->addSampler(samplers_[i].get());
+        samplers_[i] = createSampler(*ctx_, ci);
+        samplerSlots_[i] = bindless_->addSampler(samplers_[i]);
     }
 }
 
@@ -315,7 +314,7 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     }
     cpuMaterials_ = gpuMaterials;
     materialManifest = createBuffer(*ctx_, gpuMaterials.size() * sizeof(GPUMaterial),
-                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+                                    gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(materialManifest, 0, std::as_bytes(std::span{gpuMaterials}));
 
     std::vector<uint8_t> inputLodCounts;
@@ -343,12 +342,12 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     }
     cpuMeshes_ = gpuMeshes;
     meshManifest =
-        createBuffer(*ctx_, gpuMeshes.size() * sizeof(GPUMesh), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+        createBuffer(*ctx_, gpuMeshes.size() * sizeof(GPUMesh), gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(meshManifest, 0, std::as_bytes(std::span{gpuMeshes}));
 
     std::vector<uint32_t> lodCountsGpu(std::max<size_t>(1, lodCounts_.size()), 0U);
     std::ranges::copy(lodCounts_, lodCountsGpu.begin());
-    meshGroupLodCounts = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    meshGroupLodCounts = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t), gfx::BufferUsage::Storage,
                                       MemKind::Device);
     upload_->uploadBuffer(meshGroupLodCounts, 0, std::as_bytes(std::span{lodCountsGpu}));
 
@@ -399,16 +398,16 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     std::vector<uint32_t> groups = filter.groups;
     transforms.resize(std::max<size_t>(1, transforms.size()));
     groups.resize(transforms.size());
-    entityTransforms = createBuffer(*ctx_, transforms.size() * sizeof(Transform3x4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    entityTransforms = createBuffer(*ctx_, transforms.size() * sizeof(Transform3x4), gfx::BufferUsage::Storage,
                                     MemKind::Device);
     entityMeshGroups =
-        createBuffer(*ctx_, groups.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+        createBuffer(*ctx_, groups.size() * sizeof(uint32_t), gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(entityTransforms, 0, std::as_bytes(std::span{transforms}));
     upload_->uploadBuffer(entityMeshGroups, 0, std::as_bytes(std::span{groups}));
 
     for (Buffer& b : instanceRing_) {
         b = createBuffer(*ctx_, kInstanceHeadBytes + (std::max<size_t>(1, transforms.size()) * sizeof(MeshInstance)),
-                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+                         gfx::BufferUsage::Storage, MemKind::HostSequential);
     }
 
     upload_->flush();
@@ -517,24 +516,24 @@ void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, bool co
         Image image;
         if (prepared.bc) {
             const BcImage& bc = *prepared.bc;
-            const VkExtent3D bcExtent{.width = bc.width, .height = bc.height, .depth = 1};
+            const gfx::Extent3D bcExtent{.width = bc.width, .height = bc.height, .depth = 1};
             image = createImage(*ctx_, {.format = bc.format,
                                         .extent = bcExtent,
                                         .mips = bc.mips,
-                                        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+                                        .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst});
             upload_->uploadImage2DCompressed(image, std::as_bytes(std::span{bc.data}));
             counts_.textureBytes += blockChainBytes(bc.format, bc.width, bc.height, bc.mips);
         } else {
-            const VkExtent3D extent{.width = prepared.rgba->width, .height = prepared.rgba->height, .depth = 1};
-            image = createImage(*ctx_, {.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
+            const gfx::Extent3D extent{.width = prepared.rgba->width, .height = prepared.rgba->height, .depth = 1};
+            image = createImage(*ctx_, {.format = srgb ? gfx::Format::R8G8B8A8Srgb : gfx::Format::R8G8B8A8Unorm,
                                         .extent = extent,
                                         .mips = mipCount(extent),
-                                        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+                                        .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst});
             upload_->uploadImage2D(image, std::as_bytes(std::span{prepared.rgba->rgba}));
             counts_.textureBytes += mipChainBytes(extent.width, extent.height);
         }
         prepared = {};
-        const auto bindlessSlot = bindless_->addSampled(image.view.get());
+        const auto bindlessSlot = bindless_->addSampled(image.view);
         if (!bindlessSlot) {
             std::println(stderr, "bindless sampled-image array full; using fallback");
             upload_->flush();  // the pending copy still references the image we are about to destroy
@@ -596,7 +595,7 @@ void Scene::loadMeshes(const CpuScene& scene, const std::vector<std::vector<Buil
                 break;
             }
             arena_->upload(*range, lod.blob);
-            const VkDeviceAddress base = arena_->address(*range);
+            const gfx::DeviceAddress base = arena_->address(*range);
             const BlasGeometry blas = blasGeometryDesc(lod);  // the positions / primitive sections the BLAS build reads
             GPUMesh& out = entries[(static_cast<size_t>(g) * MAX_LODS) + l];
             out = {.material_index = material,

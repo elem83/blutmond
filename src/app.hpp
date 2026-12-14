@@ -34,7 +34,7 @@ class App {
     auto renderFrame() -> bool;
     auto renderOffscreenFrame(const RenderTarget& target) -> bool;
     auto renderAdoptedFrame() -> bool;
-    void resizePanel(VkExtent2D extent);
+    void resizePanel(gfx::Extent2D extent);
     // Flicker measurement (--flicker <dir>).
     auto runFlicker() -> int;
     // False only when an explicitly requested scene cannot be loaded.

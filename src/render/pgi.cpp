@@ -22,13 +22,13 @@ using vkw::chk;
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-constexpr VkAccessFlags2 kRead = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-constexpr VkAccessFlags2 kWrite = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
+constexpr gfx::Access kRead = gfx::Access::ShaderStorageRead;
+constexpr gfx::Access kWrite = gfx::Access::ShaderStorageWrite;
 
 }  // namespace
 
-Pgi::Pgi(const Context& ctx, Bindless& bindless, UploadContext& /*upload*/, VkExtent2D extent,
+Pgi::Pgi(const Context& ctx, Bindless& bindless, UploadContext& /*upload*/, gfx::Extent2D extent,
          const pgi::Settings& settings, const std::optional<pgi::SceneBounds>& bounds)
     : ctx_(&ctx), bindless_(&bindless), settings_(settings) {
     if (const auto err = pgi::validate(settings_)) {
@@ -43,46 +43,46 @@ Pgi::Pgi(const Context& ctx, Bindless& bindless, UploadContext& /*upload*/, VkEx
 
     const uint32_t irrTile = PGI_IRR_RES + 2U;
     const uint32_t visTile = PGI_VIS_RES + 2U;
-    constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    constexpr gfx::ImageUsage kUsage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled |
+                                         gfx::ImageUsage::TransferDst | gfx::ImageUsage::TransferSrc;
     irradiance = createImage(ctx, {.format = kPgiIrradianceFormat,
                                    .extent = {.width = tilesX_ * irrTile, .height = tilesY_ * irrTile, .depth = 1},
                                    .usage = kUsage});
     visibility = createImage(ctx, {.format = kPgiVisibilityFormat,
                                    .extent = {.width = tilesX_ * visTile, .height = tilesY_ * visTile, .depth = 1},
                                    .usage = kUsage});
-    irrSampled_ = bindless.addSampled(irradiance.view.get()).value_or(0);
-    visSampled_ = bindless.addSampled(visibility.view.get()).value_or(0);
-    irrStorage_ = bindless.addStorage(irradiance.view.get()).value_or(0);
-    visStorage_ = bindless.addStorage(visibility.view.get()).value_or(0);
+    irrSampled_ = bindless.addSampled(irradiance.view).value_or(0);
+    visSampled_ = bindless.addSampled(visibility.view).value_or(0);
+    irrStorage_ = bindless.addStorage(irradiance.view).value_or(0);
+    visStorage_ = bindless.addStorage(visibility.view).value_or(0);
 
-    const VkSamplerCreateInfo sci{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                  .magFilter = VK_FILTER_LINEAR,
-                                  .minFilter = VK_FILTER_LINEAR,
-                                  .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-                                  .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                  .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                  .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+    const SamplerDesc sci{
+                                  .magFilter = gfx::Filter::Linear,
+                                  .minFilter = gfx::Filter::Linear,
+                                  .mipmapMode = gfx::MipmapMode::Nearest,
+                                  .addressU = gfx::AddressMode::ClampToEdge,
+                                  .addressV = gfx::AddressMode::ClampToEdge,
+                                  .addressW = gfx::AddressMode::ClampToEdge,
                                   .maxLod = 0.0F};
-    sampler_ = vkw::create<vkw::Sampler>(ctx.device.get(), sci, vkCreateSampler);
-    samplerSlot_ = bindless.addSampler(sampler_.get());
+    sampler_ = createSampler(ctx, sci);
+    samplerSlot_ = bindless.addSampler(sampler_);
 
-    probes_ = createBuffer(ctx, VkDeviceSize{probeSlots_} * sizeof(PgiProbeState), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    probes_ = createBuffer(ctx, gfx::DeviceSize{probeSlots_} * sizeof(PgiProbeState), gfx::BufferUsage::Storage,
                            MemKind::Device);
-    trace_ = createBuffer(ctx, VkDeviceSize{probeSlots_} * raysPerProbe() * sizeof(float4),
-                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    trace_ = createBuffer(ctx, gfx::DeviceSize{probeSlots_} * raysPerProbe() * sizeof(float4),
+                          gfx::BufferUsage::Storage, MemKind::Device);
     for (Buffer& b : data_) {
-        b = createBuffer(ctx, sizeof(PgiData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+        b = createBuffer(ctx, sizeof(PgiData), gfx::BufferUsage::Storage, MemKind::HostSequential);
     }
 
-    const vkw::ShaderModule traceModule = loadShader(ctx, "pgi_trace");
-    tracePipeline_ = createComputePipeline(ctx, bindless, traceModule.get(), "pgiTrace", false);
-    const vkw::ShaderModule updateModule = loadShader(ctx, "pgi_update");
-    updatePipeline_ = createComputePipeline(ctx, bindless, updateModule.get(), "pgiUpdate", false);
-    const vkw::ShaderModule debugModule = loadShader(ctx, "pgi_debug");
-    debugPipeline_ = createComputePipeline(ctx, bindless, debugModule.get(), "pgiDebugProbes", false);
-    const vkw::ShaderModule evalModule = loadShader(ctx, "pgi_eval_screen");
-    evalPipeline_ = createComputePipeline(ctx, bindless, evalModule.get(), "pgiEvalScreen", false);
+    const ShaderModule traceModule = loadShader(ctx, "pgi_trace");
+    tracePipeline_ = createComputePipeline(ctx, bindless, traceModule, "pgiTrace", false);
+    const ShaderModule updateModule = loadShader(ctx, "pgi_update");
+    updatePipeline_ = createComputePipeline(ctx, bindless, updateModule, "pgiUpdate", false);
+    const ShaderModule debugModule = loadShader(ctx, "pgi_debug");
+    debugPipeline_ = createComputePipeline(ctx, bindless, debugModule, "pgiDebugProbes", false);
+    const ShaderModule evalModule = loadShader(ctx, "pgi_eval_screen");
+    evalPipeline_ = createComputePipeline(ctx, bindless, evalModule, "pgiEvalScreen", false);
     createScreenImage(extent);
 
     const double atlasMb = (static_cast<double>(irradiance.desc.extent.width) * irradiance.desc.extent.height * 8.0 +
@@ -101,7 +101,7 @@ Pgi::Pgi(const Context& ctx, Bindless& bindless, UploadContext& /*upload*/, VkEx
         static_cast<double>(trace_.size) / (1024.0 * 1024.0));
 }
 
-Pgi::Pgi(frame::CreateMode mode, VkExtent2D extent, const pgi::Settings& settings,
+Pgi::Pgi(frame::CreateMode mode, gfx::Extent2D extent, const pgi::Settings& settings,
          const std::optional<pgi::SceneBounds>& bounds)
     : ctx_(nullptr), bindless_(nullptr), settings_(settings) {
     assert(mode == frame::CreateMode::Declare);
@@ -115,31 +115,31 @@ Pgi::Pgi(frame::CreateMode mode, VkExtent2D extent, const pgi::Settings& setting
     tilesY_ = (probeSlots_ + tilesX_ - 1U) / tilesX_;
     const uint32_t irrTile = PGI_IRR_RES + 2U;
     const uint32_t visTile = PGI_VIS_RES + 2U;
-    constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    constexpr gfx::ImageUsage kUsage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled |
+                                         gfx::ImageUsage::TransferDst | gfx::ImageUsage::TransferSrc;
     irradiance.desc = {.format = kPgiIrradianceFormat,
                        .extent = {.width = tilesX_ * irrTile, .height = tilesY_ * irrTile, .depth = 1},
                        .usage = kUsage};
     visibility.desc = {.format = kPgiVisibilityFormat,
                        .extent = {.width = tilesX_ * visTile, .height = tilesY_ * visTile, .depth = 1},
                        .usage = kUsage};
-    const VkExtent2D half{.width = std::max(1U, (extent.width + 1U) / 2U),
+    const gfx::Extent2D half{.width = std::max(1U, (extent.width + 1U) / 2U),
                           .height = std::max(1U, (extent.height + 1U) / 2U)};
-    giHalf.desc = {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+    giHalf.desc = {.format = gfx::Format::R16G16B16A16Sfloat,
                    .extent = {.width = half.width, .height = half.height, .depth = 1},
-                   .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+                   .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled |
+                            gfx::ImageUsage::TransferSrc};
 }
 
-void Pgi::createScreenImage(VkExtent2D extent) {
-    const VkExtent2D half{.width = std::max(1U, (extent.width + 1U) / 2U),
+void Pgi::createScreenImage(gfx::Extent2D extent) {
+    const gfx::Extent2D half{.width = std::max(1U, (extent.width + 1U) / 2U),
                           .height = std::max(1U, (extent.height + 1U) / 2U)};
     giHalf = createImage(
-        *ctx_, {.format = VK_FORMAT_R16G16B16A16_SFLOAT,
+        *ctx_, {.format = gfx::Format::R16G16B16A16Sfloat,
                 .extent = {.width = half.width, .height = half.height, .depth = 1},
-                .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
-    giSampled_ = bindless_->addSampled(giHalf.view.get()).value_or(0);
-    giStorage_ = bindless_->addStorage(giHalf.view.get()).value_or(0);
+                .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc});
+    giSampled_ = bindless_->addSampled(giHalf.view).value_or(0);
+    giStorage_ = bindless_->addStorage(giHalf.view).value_or(0);
 }
 
 void Pgi::releaseScreenImage() {
@@ -149,7 +149,7 @@ void Pgi::releaseScreenImage() {
     giSampled_ = 0;
 }
 
-void Pgi::resize(VkExtent2D extent) {
+void Pgi::resize(gfx::Extent2D extent) {
     releaseScreenImage();
     createScreenImage(extent);
 }
@@ -165,7 +165,7 @@ Pgi::~Pgi() {
     bindless_->remove(visSampled_);
 }
 
-auto Pgi::prepare(uint32_t ringSlot, const glm::vec3& camera) -> VkDeviceAddress {
+auto Pgi::prepare(uint32_t ringSlot, const glm::vec3& camera) -> gfx::DeviceAddress {
     PgiData d{};
     d.probes = {probes_.addr};
     d.trace = {trace_.addr};
@@ -219,53 +219,50 @@ auto Pgi::prepare(uint32_t ringSlot, const glm::vec3& camera) -> VkDeviceAddress
     return b.addr;
 }
 
-void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, VkDeviceAddress globals) {
-    constexpr VkPipelineStageFlags2 kTransfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, gfx::DeviceAddress globals) {
+    constexpr gfx::Stage kTransfer = gfx::Stage::AllTransfer;
     if (!cleared_) {
         cleared_ = true;
         rg::PassUsageVisitor usages;
-        usages.texture(in.targets.irradiance, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kColorAll);
-        usages.texture(in.targets.visibility, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kColorAll);
-        usages.buffer(in.targets.probes, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        graph.addPass("pgi_clear", std::move(usages), [this](VkCommandBuffer cmd, const rg::PassContext&) {
-            const VkClearColorValue zero{};
-            const VkImageSubresourceRange range{
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .levelCount = 1, .layerCount = 1};
-            vkCmdClearColorImage(cmd, irradiance.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
-            vkCmdClearColorImage(cmd, visibility.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
-            vkCmdFillBuffer(cmd, probes_.handle(), 0, VK_WHOLE_SIZE, 0);
+        usages.texture(in.targets.irradiance, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite,
+                       gfx::ImageState::TransferDst, kColorAll);
+        usages.texture(in.targets.visibility, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite,
+                       gfx::ImageState::TransferDst, kColorAll);
+        usages.buffer(in.targets.probes, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
+        graph.addPass("pgi_clear", std::move(usages), [this](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+            const gfx::SubresourceRange range{
+                .aspect = gfx::Aspect::Color, .mipLevelCount = 1, .layerCount = 1};
+            cmd.clearColorImage(irradiance, gfx::ImageState::TransferDst, {0.0F, 0.0F, 0.0F, 0.0F}, {range});
+            cmd.clearColorImage(visibility, gfx::ImageState::TransferDst, {0.0F, 0.0F, 0.0F, 0.0F}, {range});
+            cmd.fillBuffer(probes_, 0, gfx::kWholeSize, 0);
         });
     }
 
     const PgiPush basePush{.globals = {globals}};
-    const auto dispatch = [this, basePush](VkCommandBuffer cmd, const rg::PassContext& ctx, VkPipeline pipeline) {
+    const auto dispatch = [this, basePush](gfx::CommandEncoder& cmd, const rg::PassContext& ctx, const Pipeline& pipeline) {
         PgiPush push = basePush;
         const frame::FrameRuntime* rt0 = ctx.frame<frame::FrameRuntime>();
             const frame::FrameRuntime* rt = rt0;
             if (rt != nullptr) {
             push.globals = {rt->pgi.globals};
         }
-        const VkDescriptorSet set = bindless_->set();
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
-                                nullptr);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-        vkCmdDispatch(cmd, probeSlots_, 1, 1);
+        cmd.bindBindless(gfx::BindPoint::Compute);
+        cmd.bindPipeline(pipeline);
+        cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+        cmd.dispatch(probeSlots_, 1, 1);
     };
 
     {
         rg::PassUsageVisitor usages;
-        usages.buffer(in.tlas, rg::UsageMode::Read, kCompute, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        usages.buffer(in.tlas, rg::UsageMode::Read, kCompute, gfx::Access::AccelerationStructureRead);
         usages.buffer(in.targets.probes, rg::UsageMode::Read, kCompute, kRead);
         usages.buffer(in.targets.trace, rg::UsageMode::Write, kCompute, kWrite);
-        usages.texture(in.targets.irradiance, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(in.targets.visibility, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
+        usages.texture(in.targets.irradiance, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(in.targets.visibility, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
         graph.addPass("pgi_trace", std::move(usages),
-                      [dispatch, pipe = tracePipeline_.get()](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      [dispatch, pipe = tracePipeline_](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           dispatch(cmd, ctx, pipe);
                       });
     }
@@ -274,11 +271,11 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, VkDeviceAddress 
         usages.buffer(in.targets.trace, rg::UsageMode::Read, kCompute, kRead);
         usages.buffer(in.targets.probes, rg::UsageMode::ReadWrite, kCompute, kRead | kWrite);
         usages.texture(in.targets.irradiance, rg::UsageMode::ReadWrite, kCompute, kRead | kWrite,
-                       VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+                       gfx::ImageState::General, kColorAll);
         usages.texture(in.targets.visibility, rg::UsageMode::ReadWrite, kCompute, kRead | kWrite,
-                       VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+                       gfx::ImageState::General, kColorAll);
         graph.addPass("pgi_update", std::move(usages),
-                      [dispatch, pipe = updatePipeline_.get()](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      [dispatch, pipe = updatePipeline_](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           dispatch(cmd, ctx, pipe);
                       });
     }
@@ -287,18 +284,18 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, VkDeviceAddress 
         const uint32_t groupsY = (giHalf.desc.extent.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
         rg::PassUsageVisitor usages;
         usages.buffer(in.targets.probes, rg::UsageMode::Read, kCompute, kRead);
-        usages.texture(in.targets.irradiance, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(in.targets.visibility, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(in.gbufDepth, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(in.gbufNormal, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(in.targets.giHalf, rg::UsageMode::Write, kCompute, kWrite, VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+        usages.texture(in.targets.irradiance, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(in.targets.visibility, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(in.gbufDepth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(in.gbufNormal, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(in.targets.giHalf, rg::UsageMode::Write, kCompute, kWrite, gfx::ImageState::General, kColorAll);
         graph.addPass("pgi_eval_screen", std::move(usages),
                       [this, basePush, groupsX, groupsY, depth = in.gbufDepth,
-                       normal = in.gbufNormal](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                       normal = in.gbufNormal](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           PgiPush pc = basePush;
                           const frame::FrameRuntime* rt0 = ctx.frame<frame::FrameRuntime>();
             const frame::FrameRuntime* rt = rt0;
@@ -307,48 +304,43 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, VkDeviceAddress 
                           }
                           pc.gbuf_depth_slot = ctx.sampledSlot(depth);
                           pc.gbuf_normal_slot = ctx.sampledSlot(normal);
-                          const VkDescriptorSet set = bindless_->set();
-                          vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1,
-                                                  &set, 0, nullptr);
-                          vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, evalPipeline_.get());
-                          vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(pc),
-                                             &pc);
-                          vkCmdDispatch(cmd, groupsX, groupsY, 1);
+                          cmd.bindBindless(gfx::BindPoint::Compute);
+                          cmd.bindPipeline(evalPipeline_);
+                          cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
+                          cmd.dispatch(groupsX, groupsY, 1);
                       });
     }
 }
 
-void Pgi::recordDebugProbes(rg::RenderGraph& graph, VkDeviceAddress globals, rg::TextureHandle ldr, uint32_t ldrSlot,
+void Pgi::recordDebugProbes(rg::RenderGraph& graph, gfx::DeviceAddress globals, rg::TextureHandle ldr, uint32_t ldrSlot,
                             rg::TextureHandle depth, rg::TextureHandle irradianceHandle, rg::BufferHandle probes,
                             uint32_t cascade) {
     const PgiDebugPush push{.globals = {globals}, .depth_slot = 0, .ldr_slot = ldrSlot, .cascade = cascade};
     const uint32_t groups = (probesPerCascade_ + PGI_GROUP_SIZE - 1U) / PGI_GROUP_SIZE;
     rg::PassUsageVisitor usages;
     usages.buffer(probes, rg::UsageMode::Read, kCompute, kRead);
-    usages.texture(irradianceHandle, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-    usages.texture(depth, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kDepthAll);
-    usages.texture(ldr, rg::UsageMode::ReadWrite, kCompute, kRead | kWrite, VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+    usages.texture(irradianceHandle, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                   gfx::ImageState::ShaderReadOnly, kColorAll);
+    usages.texture(depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                   gfx::ImageState::ShaderReadOnly, kDepthAll);
+    usages.texture(ldr, rg::UsageMode::ReadWrite, kCompute, kRead | kWrite, gfx::ImageState::General, kColorAll);
     graph.addPass("pgi_debug_probes", std::move(usages),
-                  [this, push, groups, depth](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                  [this, push, groups, depth](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                       PgiDebugPush pc = push;
                       pc.depth_slot = ctx.sampledSlot(depth);
-                      const VkDescriptorSet set = bindless_->set();
-                      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1,
-                                              &set, 0, nullptr);
-                      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, debugPipeline_.get());
-                      vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
-                      vkCmdDispatch(cmd, groups, 1, 1);
+                      cmd.bindBindless(gfx::BindPoint::Compute);
+                      cmd.bindPipeline(debugPipeline_);
+                      cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
+                      cmd.dispatch(groups, 1, 1);
                   });
 }
 
 void Pgi::dumpStats(UploadContext& upload, const glm::vec3& focus, float radius, bool dumpRays,
                     const frame::FrameResources& resources) {
-    const VkDeviceSize irrBytes = VkDeviceSize{irradiance.desc.extent.width} * irradiance.desc.extent.height * 8U;
-    const Buffer irrBuf = createBuffer(*ctx_, irrBytes, 0, MemKind::Readback);
-    const Buffer stateBuf = createBuffer(*ctx_, probes_.size, 0, MemKind::Readback);
-    const Buffer traceBuf = createBuffer(*ctx_, trace_.size, 0, MemKind::Readback);
+    const gfx::DeviceSize irrBytes = gfx::DeviceSize{irradiance.desc.extent.width} * irradiance.desc.extent.height * 8U;
+    const Buffer irrBuf = createBuffer(*ctx_, irrBytes, gfx::BufferUsage::None, MemKind::Readback);
+    const Buffer stateBuf = createBuffer(*ctx_, probes_.size, gfx::BufferUsage::None, MemKind::Readback);
+    const Buffer traceBuf = createBuffer(*ctx_, trace_.size, gfx::BufferUsage::None, MemKind::Readback);
     rg::RenderGraph graph;
     graph.setReferenceExtent({irradiance.desc.extent.width, irradiance.desc.extent.height});
     rg::TextureDesc irrDesc;
@@ -359,44 +351,36 @@ void Pgi::dumpStats(UploadContext& upload, const glm::vec3& focus, float radius,
     irrDesc.samples = irradiance.desc.samples;
     irrDesc.usage = irradiance.desc.usage;
     irrDesc.aspect = aspectOf(irradiance.desc.format);
-    irrDesc.flags = irradiance.desc.flags;
-    irrDesc.tiling = irradiance.desc.tiling;
-    const rg::TextureHandle irrHandle = graph.importTexture(irradiance.handle(), irrDesc,
-                                                            {.view = irradiance.view.get()},
+    const rg::TextureHandle irrHandle = graph.importTexture(irradiance, irrDesc,
+                                                            {.view = irradiance.view},
                                                             resources.state(frame::scene_keys::kPgiIrradiance),
                                                             "pgi_dump.irradiance");
     const rg::BufferHandle probesHandle = graph.importBuffer(
-        probes_.handle(), {.size = probes_.size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+        probes_, {.size = probes_.size, .usage = gfx::BufferUsage::Storage},
         resources.state(frame::scene_keys::kPgiProbes), "pgi_dump.probes");
     const rg::BufferHandle traceHandle = graph.importBuffer(
-        trace_.handle(), {.size = trace_.size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+        trace_, {.size = trace_.size, .usage = gfx::BufferUsage::Storage},
         resources.state(frame::scene_keys::kPgiTrace), "pgi_dump.trace");
-    constexpr VkPipelineStageFlags2 kCopy = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    constexpr gfx::Stage kCopy = gfx::Stage::AllTransfer;
     rg::PassUsageVisitor usages;
-    usages.texture(irrHandle, rg::UsageMode::Read, kCopy, VK_ACCESS_2_TRANSFER_READ_BIT,
-                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kColorAll);
-    usages.buffer(probesHandle, rg::UsageMode::Read, kCopy, VK_ACCESS_2_TRANSFER_READ_BIT);
-    usages.buffer(traceHandle, rg::UsageMode::Read, kCopy, VK_ACCESS_2_TRANSFER_READ_BIT);
+    usages.texture(irrHandle, rg::UsageMode::Read, kCopy, gfx::Access::TransferRead,
+                   gfx::ImageState::TransferSrc, kColorAll);
+    usages.buffer(probesHandle, rg::UsageMode::Read, kCopy, gfx::Access::TransferRead);
+    usages.buffer(traceHandle, rg::UsageMode::Read, kCopy, gfx::Access::TransferRead);
     graph.addPass(
         "pgi_dump", std::move(usages),
-        [&](VkCommandBuffer cmd, const rg::PassContext&) {
-            const VkBufferImageCopy region{
-                .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .layerCount = 1},
-                .imageExtent = irradiance.desc.extent};
-            vkCmdCopyImageToBuffer(cmd, irradiance.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, irrBuf.handle(), 1,
-                                   &region);
-            const VkBufferCopy copy{.size = probes_.size};
-            vkCmdCopyBuffer(cmd, probes_.handle(), stateBuf.handle(), 1, &copy);
-            const VkBufferCopy copyTrace{.size = trace_.size};
-            vkCmdCopyBuffer(cmd, trace_.handle(), traceBuf.handle(), 1, &copyTrace);
-            const VkMemoryBarrier2 b{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                                     .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                                     .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                     .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
-                                     .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT};
-            const VkDependencyInfo dep{
-                .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &b};
-            vkCmdPipelineBarrier2(cmd, &dep);
+        [&](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+            cmd.copyImageToBuffer(irradiance, gfx::ImageState::TransferSrc, irrBuf,
+                                  {gfx::BufferImageCopy{.aspect = gfx::Aspect::Color,
+                                                        .layerCount = 1,
+                                                        .extent = irradiance.desc.extent}});
+            cmd.copyBuffer(stateBuf, probes_, {gfx::BufferCopy{.size = probes_.size}});
+            cmd.copyBuffer(traceBuf, trace_, {gfx::BufferCopy{.size = trace_.size}});
+            cmd.pipelineBarriers({}, {},
+                                 {gfx::MemoryBarrier{.srcStage = gfx::Stage::AllTransfer,
+                                                     .srcAccess = gfx::Access::TransferWrite,
+                                                     .dstStage = gfx::Stage::Host,
+                                                     .dstAccess = gfx::Access::HostRead}});
         },
         {.sideEffect = true});
     auto compiled = graph.compile();
@@ -405,7 +389,7 @@ void Pgi::dumpStats(UploadContext& upload, const glm::vec3& focus, float radius,
         std::exit(1);
     }
     rg::GraphExecutor executor(*ctx_, *bindless_);
-    upload.immediateSubmit([&](VkCommandBuffer cmd) { executor.execute(*compiled, cmd, 0, 0); });
+    upload.immediateSubmit([&](gfx::CommandEncoder& cmd) { executor.execute(*compiled, cmd, 0, 0); });
     invalidateBuffer(*ctx_, irrBuf);
     invalidateBuffer(*ctx_, stateBuf);
     invalidateBuffer(*ctx_, traceBuf);

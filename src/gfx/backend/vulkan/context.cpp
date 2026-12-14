@@ -807,6 +807,18 @@ void waitIdle(const Context& ctx) {
     vkw::chk(vkDeviceWaitIdle(vkDevice(ctx)));
 }
 
+auto tryWaitIdle(const Context& ctx) -> bool {
+    return vkDeviceWaitIdle(vkDevice(ctx)) == VK_SUCCESS;
+}
+
+auto maxSamplerAnisotropy(const Context& ctx) -> float {
+    return vulkanImpl(ctx).props.properties.limits.maxSamplerAnisotropy;
+}
+
+auto timestampPeriod(const Context& ctx) -> float {
+    return vulkanImpl(ctx).props.properties.limits.timestampPeriod;
+}
+
 auto formatSupportsStorageSampled(const Context& ctx, Format format) -> bool {
     VkFormatProperties2 props{.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
     vkGetPhysicalDeviceFormatProperties2(vulkanImpl(ctx).phys, backend::vulkan::toVkFormat(format), &props);

@@ -58,3 +58,11 @@ using BlendDesc = gfx::BlendDesc;
 using ColorAttachmentDesc = gfx::ColorAttachmentDesc;
 using MeshPipelineDesc = gfx::MeshPipelineDesc;
 inline constexpr uint32_t kMaxMeshColorAttachments = gfx::kMaxMeshColorAttachments;
+
+using gfx::createComputePipeline;
+using gfx::createFullscreenPipeline;
+using gfx::createMeshPipeline;
+using gfx::createRasterPipeline;
+using gfx::loadShader;
+using gfx::setShaderDir;
+using gfx::shaderDir;

@@ -23,16 +23,16 @@ class Tonemap final : public ScreenResources {
    public:
     Tonemap(const Context& ctx, Bindless& bindless, const ScreenImage& ldr);
     // Declare mode: pure descriptions only (the LDR extent); no device objects.
-    Tonemap(frame::CreateMode mode, VkExtent2D ldrExtent);
+    Tonemap(frame::CreateMode mode, gfx::Extent2D ldrExtent);
     ~Tonemap() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
     auto ldrStorageSlot() const -> uint32_t {
         return ldrSlot_;
     }
 
-    void record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, VkDeviceAddress globals,
+    void record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, gfx::DeviceAddress globals,
                 std::optional<rg::BufferHandle> exposureState = std::nullopt, const TonemapRgAux& aux = {});
 
    private:
@@ -41,7 +41,7 @@ class Tonemap final : public ScreenResources {
 
     Bindless* bindless_;
     const ScreenImage* ldr_;
-    VkExtent2D declareExtent_{};
-    vkw::Pipeline pipeline_;
+    gfx::Extent2D declareExtent_{};
+    Pipeline pipeline_;
     uint32_t ldrSlot_ = 0;
 };

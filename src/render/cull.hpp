@@ -44,8 +44,8 @@ struct CullRgBuffers {
 
 // The rg inputs of the culling passes.
 struct CullRgInputs {
-    VkDeviceAddress globals = 0;        // GlobalData (render/globals.hpp)
-    VkDeviceAddress meshInstances = 0;  // MeshInstancesHead; its `count` may be lower than meshInstanceCount
+    gfx::DeviceAddress globals = 0;        // GlobalData (render/globals.hpp)
+    gfx::DeviceAddress meshInstances = 0;  // MeshInstancesHead; its `count` may be lower than meshInstanceCount
     uint32_t meshInstanceCount = 0;     // sizes the cull_meshes dispatch; clamped to CullPasses::maxMeshInstances()
     uint32_t maxMeshletsPerMesh = 0;    // sizes the first-pass bit key; 0 is treated as 1
     uint32_t settings = 0;              // CULL_SETTING_*; CULL_SETTING_HIZ needs `hiz` below
@@ -105,7 +105,7 @@ class CullPasses {
     auto commandBuffer() const -> const Buffer& {
         return commands_;
     }
-    auto meshletInstancesHead() const -> VkDeviceAddress {
+    auto meshletInstancesHead() const -> gfx::DeviceAddress {
         return meshlets_.addr;
     }
     auto statsBuffer() const -> const Buffer& {
@@ -144,9 +144,9 @@ class CullPasses {
     Buffer bits_;
     Buffer commands_;
     Buffer stats_;
-    vkw::Pipeline cullMeshes_;
-    vkw::Pipeline cullMeshlets_;
-    vkw::Pipeline writeCommands_;
+    Pipeline cullMeshes_;
+    Pipeline cullMeshlets_;
+    Pipeline writeCommands_;
 
     uint32_t settings_ = 0;
     Outputs ids_;

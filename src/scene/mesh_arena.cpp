@@ -26,9 +26,9 @@ void MeshArena::ensureChunk(const uint32_t chunk) {
         const uint32_t index = static_cast<uint32_t>(chunks_.size());
         const uint64_t capacity = core_.chunkCapacity(index);
         const uint64_t bytes = capacity + core_.alignment();
-        VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        gfx::BufferUsage usage = gfx::BufferUsage::Storage;
         if (ctx_->features.accelerationStructure) {
-            usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+            usage |= gfx::BufferUsage::AccelerationStructureBuildInput;
         }
         Buffer buffer = createBuffer(*ctx_, bytes, usage, MemKind::Device);
         const uint64_t pad = alignUp(buffer.addr, core_.alignment()) - buffer.addr;
@@ -47,7 +47,7 @@ auto MeshArena::alloc(const uint64_t bytes) -> std::optional<Range> {
     return range;
 }
 
-auto MeshArena::address(const Range& range) const -> VkDeviceAddress {
+auto MeshArena::address(const Range& range) const -> gfx::DeviceAddress {
     if (range.chunk >= bases_.size()) {
         return 0;
     }

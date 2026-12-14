@@ -94,6 +94,27 @@ auto createImage(const Context& ctx, const ImageDesc& requested) -> Image {
     return out;
 }
 
+auto createImageViewRange(const Context& ctx, const Image& image, const ImageDesc& desc, uint32_t baseMip,
+                          uint32_t mipCount) -> ImageView {
+    Aspect viewAspect = aspectOf(desc.format);
+    if ((viewAspect & Aspect::Depth) != Aspect::None) {
+        viewAspect = Aspect::Depth;
+    }
+    const VkImageViewCreateInfo viewCI{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = backend::vulkan::vkImage(image),
+        .viewType = backend::vulkan::toVkViewType(desc.viewType),
+        .format = backend::vulkan::toVkFormat(desc.format),
+        .subresourceRange = {.aspectMask = backend::vulkan::toVkAspect(viewAspect),
+                             .baseMipLevel = baseMip,
+                             .levelCount = mipCount,
+                             .baseArrayLayer = 0,
+                             .layerCount = desc.layers},
+    };
+    return backend::vulkan::makeImageViewHandle(
+        vkw::create<vkw::ImageView>(vulkanImpl(ctx).device.get(), viewCI, vkCreateImageView));
+}
+
 auto createImageView(const Context& ctx, const Image& image, const ImageDesc& desc) -> ImageView {
     Aspect viewAspect = aspectOf(desc.format);
     if ((viewAspect & Aspect::Depth) != Aspect::None) {

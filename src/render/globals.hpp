@@ -18,7 +18,7 @@ class GlobalsRing {
     // Declare mode: no device objects; upload() must not be called.
     explicit GlobalsRing(frame::CreateMode mode);
 
-    auto upload(uint32_t frameIndex, const GlobalData& data) -> VkDeviceAddress;
+    auto upload(uint32_t frameIndex, const GlobalData& data) -> gfx::DeviceAddress;
 
     auto buffer(uint32_t frameIndex) const -> const Buffer& {
         return buffers_[frameIndex % kFramesInFlight];
@@ -55,12 +55,12 @@ struct SunSettings {
     uint32_t shadowFilterIterations = 3;
     uint32_t shadowFlags = 0;
     float shadowBias = 1.0e-3F;         // world units, see GlobalData::shadow_bias
-    VkDeviceAddress exposureState = 0;  // previous frame's AutoExposureState (render/exposure.hpp), 0 = none
-    VkDeviceAddress pgi = 0;            // this frame's PgiData (render/pgi.hpp, Pgi::prepare), 0 = no probe GI
-    VkDeviceAddress lights = 0;
-    VkDeviceAddress lightsMask = 0;
+    gfx::DeviceAddress exposureState = 0;  // previous frame's AutoExposureState (render/exposure.hpp), 0 = none
+    gfx::DeviceAddress pgi = 0;            // this frame's PgiData (render/pgi.hpp, Pgi::prepare), 0 = no probe GI
+    gfx::DeviceAddress lights = 0;
+    gfx::DeviceAddress lightsMask = 0;
     uint32_t lightCount = 0;
-    VkDeviceAddress rtInstances = 0;
+    gfx::DeviceAddress rtInstances = 0;
     uint32_t rtInstanceCount = 0;
 };
 
@@ -75,5 +75,5 @@ struct TaaFrame {
 };
 
 auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,
-                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView = 0, VkDeviceAddress readback = 0,
+                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView = 0, gfx::DeviceAddress readback = 0,
                     const HizInfo& hiz = {}, const SunSettings& sun = {}, const TaaFrame* taa = nullptr) -> GlobalData;

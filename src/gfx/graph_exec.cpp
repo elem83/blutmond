@@ -297,7 +297,7 @@ auto makeExecuted(const CompiledResource& resource, const CachedResource& cached
     out.imported = false;
     switch (resource.kind) {
         case ResourceKind::Texture:
-            out.image = &cached.image;
+            out.image = cached.image;
             out.view = cached.image.view;
             out.aspect = aspectOf(cached.image.desc.format);
             out.extent = {.width = cached.image.desc.extent.width, .height = cached.image.desc.extent.height};
@@ -306,12 +306,12 @@ auto makeExecuted(const CompiledResource& resource, const CachedResource& cached
             out.mipStorageSlots = cached.mipStorageSlots;
             break;
         case ResourceKind::Buffer:
-            out.buffer = &cached.buffer;
+            out.buffer = cached.buffer;
             out.address = cached.buffer.addr;
             break;
         case ResourceKind::AccelerationStructure:
             out.accelerationStructure = cached.accelerationStructure;
-            out.buffer = &cached.asStorage;
+            out.buffer = cached.asStorage;
             out.address = cached.asStorage.addr;
             break;
     }
@@ -339,8 +339,8 @@ auto makeImported(const CompiledResource& resource, const ImportBinding* binding
         case ResourceKind::Buffer:
             out.buffer = binding != nullptr ? binding->buffer : resource.bufferObject;
             out.address = binding != nullptr ? binding->address : 0;
-            if (out.address == 0 && out.buffer != nullptr) {
-                out.address = out.buffer->addr;
+            if (out.address == 0 && out.buffer) {
+                out.address = out.buffer.addr;
             }
             break;
         case ResourceKind::AccelerationStructure:
@@ -384,10 +384,10 @@ void emitBarriers(gfx::CommandEncoder& encoder, const PassBarriers& barriers,
 
     for (const BufferBarrierDesc& barrier : barriers.buffers) {
         const auto it = resources.find(barrier.res);
-        if (it == resources.end() || it->second.buffer == nullptr) {
+        if (it == resources.end() || !it->second.buffer) {
             continue;
         }
-        buffers.push_back(gfx::BufferBarrier{.buffer = it->second.buffer,
+        buffers.push_back(gfx::BufferBarrier{.buffer = &it->second.buffer,
                                              .offset = 0,
                                              .size = gfx::kWholeSize,
                                              .srcStage = barrier.srcStage,
@@ -398,12 +398,12 @@ void emitBarriers(gfx::CommandEncoder& encoder, const PassBarriers& barriers,
 
     for (const ImageBarrierDesc& barrier : barriers.images) {
         const auto it = resources.find(barrier.res);
-        if (it == resources.end() || it->second.image == nullptr) {
+        if (it == resources.end() || !it->second.image) {
             continue;
         }
         gfx::SubresourceRange range = barrier.range;
         range.aspect = it->second.aspect;
-        images.push_back(gfx::ImageBarrier{.image = it->second.image,
+        images.push_back(gfx::ImageBarrier{.image = &it->second.image,
                                            .range = range,
                                            .srcStage = barrier.srcStage,
                                            .srcAccess = barrier.srcAccess,

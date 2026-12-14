@@ -16,7 +16,7 @@
 #include <optional>
 #include <volk.h>
 
-inline constexpr VkFormat kCsmDepthFormat = VK_FORMAT_D32_SFLOAT;
+inline constexpr gfx::Format kCsmDepthFormat = gfx::Format::D32Sfloat;
 
 struct CsmOptions {
     uint32_t size = 2048;
@@ -34,12 +34,12 @@ struct CsmRgTargets {
 };
 
 struct CsmRgInputs {
-    VkDeviceAddress globals = 0;
-    VkDeviceAddress meshInstances = 0;
+    gfx::DeviceAddress globals = 0;
+    gfx::DeviceAddress meshInstances = 0;
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;
     uint32_t settings = 0;
-    VkDeviceAddress instanceMaterials = 0;
+    gfx::DeviceAddress instanceMaterials = 0;
     uint32_t frameSlot = 0;
     glm::mat4 cameraViewProj{1.0F};
     glm::vec3 sunDirection{0.0F, 1.0F, 0.0F};
@@ -56,10 +56,10 @@ class CsmShadow final : public ScreenResources {
     CsmShadow(frame::CreateMode mode, const CsmOptions& options);
     ~CsmShadow() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
     void record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in);
-    auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> VkDeviceAddress;
+    auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> gfx::DeviceAddress;
 
     auto dataBuffer() const -> const Buffer& {
         return data_[0];
@@ -91,13 +91,13 @@ class CsmShadow final : public ScreenResources {
     auto samplerSlot() const -> uint32_t {
         return samplerSlot_;
     }
-    auto dataAddressForSlot(uint32_t slot) const -> VkDeviceAddress {
+    auto dataAddressForSlot(uint32_t slot) const -> gfx::DeviceAddress {
         if (ctx_ == nullptr) {
-            return 0x2000U + static_cast<VkDeviceAddress>(slot % kFramesInFlight) * sizeof(CsmData);
+            return 0x2000U + static_cast<gfx::DeviceAddress>(slot % kFramesInFlight) * sizeof(CsmData);
         }
         return data_[slot % kFramesInFlight].addr;
     }
-    auto ringAddress(uint32_t frameSlot) const -> VkDeviceAddress {
+    auto ringAddress(uint32_t frameSlot) const -> gfx::DeviceAddress {
         return dataAddressForSlot(frameSlot);
     }
 
@@ -115,7 +115,7 @@ class CsmShadow final : public ScreenResources {
 
     std::array<Image, CSM_MAX_CASCADES> depth_{};
     std::array<uint32_t, CSM_MAX_CASCADES> depthSlots_{};
-    vkw::Sampler sampler_;
+    Sampler sampler_;
     uint32_t samplerSlot_ = 0;
 
     Buffer work_;
@@ -123,15 +123,15 @@ class CsmShadow final : public ScreenResources {
     Buffer commands_;
     std::array<Buffer, kFramesInFlight> data_{};
 
-    vkw::Pipeline cullMeshes_;
-    vkw::Pipeline cullMeshlets_;
-    vkw::Pipeline writeCommands_;
-    vkw::Pipeline opaque_;
-    vkw::Pipeline masked_;
-    vkw::Pipeline rasterOpaque_;
-    vkw::Pipeline rasterMasked_;
+    Pipeline cullMeshes_;
+    Pipeline cullMeshlets_;
+    Pipeline writeCommands_;
+    Pipeline opaque_;
+    Pipeline masked_;
+    Pipeline rasterOpaque_;
+    Pipeline rasterMasked_;
 
-    VkDeviceAddress workAddr_ = 0;
-    VkDeviceAddress meshletsAddr_ = 0;
-    VkDeviceAddress commandsAddr_ = 0;
+    gfx::DeviceAddress workAddr_ = 0;
+    gfx::DeviceAddress meshletsAddr_ = 0;
+    gfx::DeviceAddress commandsAddr_ = 0;
 };

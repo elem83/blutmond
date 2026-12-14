@@ -36,12 +36,12 @@ class Exposure {
     }
 
     void record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle visbuffer, rg::BufferHandle histogram,
-                rg::BufferHandle previousState, rg::BufferHandle currentState, float dt, VkDeviceAddress globals);
+                rg::BufferHandle previousState, rg::BufferHandle currentState, float dt, gfx::DeviceAddress globals);
 
    private:
     Bindless* bindless_;
-    vkw::Pipeline histogramPipeline_;
-    vkw::Pipeline averagePipeline_;
+    Pipeline histogramPipeline_;
+    Pipeline averagePipeline_;
     Buffer histogram_;
     std::array<Buffer, 2> state_;
 };

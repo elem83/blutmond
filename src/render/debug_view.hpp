@@ -25,16 +25,16 @@ constexpr auto isImplementedDebugView(uint32_t view) -> bool {
 
 class DebugView {
    public:
-    DebugView(const Context& ctx, Bindless& bindless, VkFormat colorFormat);
+    DebugView(const Context& ctx, Bindless& bindless, gfx::Format colorFormat);
     // Declare mode: no device objects.
     explicit DebugView(frame::CreateMode mode);
 
     void record(rg::RenderGraph& graph, rg::TextureHandle color, rg::TextureHandle visbuffer, rg::TextureHandle depth,
-                rg::BufferHandle meshlets, VkExtent2D extent, VkDeviceAddress globals,
+                rg::BufferHandle meshlets, gfx::Extent2D extent, gfx::DeviceAddress globals,
                 const DebugViewSettings& settings, std::optional<rg::TextureHandle> hiz = std::nullopt,
                 uint32_t hizMips = 0);
 
    private:
     Bindless* bindless_;
-    vkw::Pipeline pipeline_;
+    Pipeline pipeline_;
 };

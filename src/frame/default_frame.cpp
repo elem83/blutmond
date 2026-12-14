@@ -17,11 +17,11 @@ namespace {
 void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings,
                 const bool transparency) {
     rg::RenderGraph& graph = builder.graph();
-    const VkExtent2D extent = builder.extent();
+    const gfx::Extent2D extent = builder.extent();
     const uint64_t frameIndex = builder.runtime().frameIndex;
     const uint32_t slot = builder.runtime().frameSlot;
-    const VkCommandBuffer cmd = builder.runtime().tooling.cmd;
-    const VkQueryPool timestampPool = builder.runtime().tooling.timestampPool;
+    gfx::CommandEncoder& cmd = *builder.runtime().tooling.cmd;
+    const gfx::TimestampPool timestampPool = builder.runtime().tooling.timestampPool;
     const uint32_t timerBase = builder.runtime().tooling.timestampBase;
 
     const DebugViewSettings& debugViewSettings = view.debugView();
@@ -78,7 +78,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         sun.rtInstances = 0;
         sun.rtInstanceCount = 0;
     }
-    const VkDeviceAddress globals = view.globals().upload(
+    const gfx::DeviceAddress globals = view.globals().upload(
         slot,
         makeGlobalData(pointers, cameraInfo, view.havePrevCamera ? view.prevCameraInfo : cameraInfo,
                        {extent.width, extent.height}, static_cast<uint32_t>(frameIndex), debugView,
@@ -90,8 +90,8 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
 
     const bool showHiz = debugView == DEBUG_VIEW_HIZ_MIP;
     const auto writeTimestamp = [&](const uint32_t index) {
-        if (timestampPool != VK_NULL_HANDLE) {
-            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestampPool, timerBase + index);
+        if (timestampPool) {
+            cmd.writeTimestamp(timestampPool, timerBase + index);
         }
     };
     if (debugView == DEBUG_VIEW_FINAL) {
@@ -102,10 +102,10 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         writeTimestamp(7);
     } else {
         view.resources().invalidate(frame::view_keys::kTaaHistory);
-        if (timestampPool != VK_NULL_HANDLE) {
+        if (timestampPool) {
             for (const uint32_t i :
                  {1U, 2U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U, 16U, 17U, 20U, 21U, 22U, 26U, 27U}) {
-                vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestampPool, timerBase + i);
+                cmd.writeTimestamp(timestampPool, timerBase + i);
             }
         }
     }
@@ -137,19 +137,19 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     }
     state.useLightCull = useLightCull;
     state.ldr = builder.importTexture(
-        ldr.handle(), passes::rgTextureDesc(ldr.image().desc),
+        ldr.image(), passes::rgTextureDesc(ldr.image().desc),
         {.view = ldr.view(), .storageSlot = view.tonemap().ldrStorageSlot()}, view.ldrState(), "tail.ldr");
-    state.ldrImage = ldr.handle();
+    state.ldrImage = &ldr.image();
     state.target = builder.importTexture(
-        builder.runtime().tooling.targetImage,
+        *builder.runtime().tooling.targetImage,
         {.size = rg::SizeSpec::absolute(builder.runtime().tooling.targetExtent.width,
                                         builder.runtime().tooling.targetExtent.height),
          .format = builder.runtime().tooling.targetFormat,
-         .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT},
-        {.view = VK_NULL_HANDLE},
-        {.stage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-         .access = 0,
-         .layout = VK_IMAGE_LAYOUT_UNDEFINED,
+         .usage = gfx::ImageUsage::TransferDst},
+        {},
+        {.stage = gfx::Stage::AllTransfer,
+         .access = gfx::Access::None,
+         .layout = gfx::ImageState::Undefined,
          .written = true},
         "tail.target");
 
@@ -186,7 +186,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     runtime.shading.aoScale = std::max(settings.aoScale, 1U);
     runtime.shading.shadowScale = std::max(settings.shadowScale, 1U);
     runtime.gtao.globals = globals;
-    runtime.gtao.extent = view.gtao() != nullptr ? view.gtao()->workingExtent() : VkExtent2D{};
+    runtime.gtao.extent = view.gtao() != nullptr ? view.gtao()->workingExtent() : gfx::Extent2D{};
     runtime.gtao.scale = std::max(settings.aoScale, 1U);
     runtime.gtao.radius = settings.aoRadius;
     runtime.gtao.falloff = settings.aoFalloff;

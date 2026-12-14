@@ -9,9 +9,9 @@
 
 #include <volk.h>
 
-inline constexpr VkFormat kTransmittanceFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+inline constexpr gfx::Format kTransmittanceFormat = gfx::Format::R16G16B16A16Sfloat;
 
-constexpr auto transmittanceExtent(VkExtent2D full, uint32_t scale) -> VkExtent2D {
+constexpr auto transmittanceExtent(gfx::Extent2D full, uint32_t scale) -> gfx::Extent2D {
     const uint32_t s = scale == 0 ? 1 : scale;
     return {.width = (full.width + s - 1U) / s, .height = (full.height + s - 1U) / s};
 }
@@ -40,14 +40,14 @@ class Transmittance final {
     Transmittance(const Transmittance&) = delete;
     auto operator=(const Transmittance&) -> Transmittance& = delete;
 
-    auto record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, VkDeviceAddress globals, VkExtent2D extent,
+    auto record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, gfx::DeviceAddress globals, gfx::Extent2D extent,
                 uint32_t scale, uint32_t rays, uint32_t maxGlassLayers) -> rg::TextureHandle;
 
     auto use() const -> TransmittanceUse { return use_; }
 
    private:
     Bindless* bindless_ = nullptr;
-    vkw::Pipeline tracePipeline_;
-    vkw::Pipeline filterPipeline_;
+    Pipeline tracePipeline_;
+    Pipeline filterPipeline_;
     TransmittanceUse use_{};
 };

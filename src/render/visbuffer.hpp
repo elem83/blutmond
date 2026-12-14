@@ -13,8 +13,8 @@
 #include <array>
 #include <volk.h>
 
-inline constexpr VkFormat kVisbufferFormat = VK_FORMAT_R32_UINT;
-inline constexpr VkFormat kVisDepthFormat = VK_FORMAT_D32_SFLOAT;
+inline constexpr gfx::Format kVisbufferFormat = gfx::Format::R32Uint;
+inline constexpr gfx::Format kVisDepthFormat = gfx::Format::D32Sfloat;
 
 // The part of VkPhysicalDeviceMeshShaderPropertiesEXT the draw depends on.
 struct MeshDrawLimits {
@@ -36,17 +36,17 @@ struct VisRgResources {
 
 class Visbuffer final : public ScreenResources {
    public:
-    Visbuffer(const Context& ctx, Bindless& bindless, VkExtent2D extent);
+    Visbuffer(const Context& ctx, Bindless& bindless, gfx::Extent2D extent);
     // Declare mode: pure descriptions only (depth image descs); no images/pipelines.
-    Visbuffer(frame::CreateMode mode, VkExtent2D extent);
+    Visbuffer(frame::CreateMode mode, gfx::Extent2D extent);
     ~Visbuffer() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
     std::array<Image, 2> depth;  // D32_SFLOAT: depth attachment + sampled; persistent, cross-frame (Parity)
 
     // The render extent; the transient visbuffer has the same size.
-    auto extent() const -> VkExtent2D {
+    auto extent() const -> gfx::Extent2D {
         return {.width = depth[0].desc.extent.width, .height = depth[0].desc.extent.height};
     }
     auto visbufferDesc() const -> rg::TextureDesc;
@@ -55,23 +55,23 @@ class Visbuffer final : public ScreenResources {
     }
 
     // rg path: adds the draw of cull `pass` (1 or 2) to the tail graph.
-    void record(rg::RenderGraph& graph, const VisRgResources& res, const CullPasses& cull, VkDeviceAddress globals,
+    void record(rg::RenderGraph& graph, const VisRgResources& res, const CullPasses& cull, gfx::DeviceAddress globals,
                 int pass, std::optional<rg::TextureHandle> hiz, uint32_t hizMips);
 
     void recordFrame(rg::RenderGraph& graph, CullPasses& cull, Hiz& hiz, const VisRgResources& res,
-                     const CullRgInputs& inputs, VkDeviceAddress globals, bool clearPreviousDepth,
+                     const CullRgInputs& inputs, gfx::DeviceAddress globals, bool clearPreviousDepth,
                      bool finalHiz = false);
 
    private:
-    void createImages(VkExtent2D extent);
+    void createImages(gfx::Extent2D extent);
     void releaseSlots();
 
     const Context* ctx_;
     Bindless* bindless_;
-    vkw::Pipeline opaque_;
-    vkw::Pipeline masked_;
-    vkw::Pipeline rasterOpaque_;
-    vkw::Pipeline rasterMasked_;
+    Pipeline opaque_;
+    Pipeline masked_;
+    Pipeline rasterOpaque_;
+    Pipeline rasterMasked_;
     bool raster_ = false;
     std::array<uint32_t, 2> depthSlots_{};
 };

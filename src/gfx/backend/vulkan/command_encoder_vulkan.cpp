@@ -161,9 +161,14 @@ void VulkanCommandEncoder::drawMeshTasksIndirect(const Buffer& buffer, DeviceSiz
     vkCmdDrawMeshTasksIndirectEXT(cmd_, vkBuffer(buffer), offset, drawCount, stride);
 }
 
-void VulkanCommandEncoder::setViewport(float x, float y, float width, float height, float minDepth, float maxDepth) {
-    const VkViewport viewport{.x = x, .y = y, .width = width, .height = height, .minDepth = minDepth, .maxDepth = maxDepth};
-    vkCmdSetViewport(cmd_, 0, 1, &viewport);
+void VulkanCommandEncoder::setViewport(const Viewport& viewport) {
+    const VkViewport vkViewport{.x = viewport.x,
+                                .y = viewport.y,
+                                .width = viewport.width,
+                                .height = viewport.height,
+                                .minDepth = viewport.minDepth,
+                                .maxDepth = viewport.maxDepth};
+    vkCmdSetViewport(cmd_, 0, 1, &vkViewport);
 }
 
 void VulkanCommandEncoder::setScissor(const Rect2D& rect) {
@@ -473,9 +478,7 @@ auto createAccelerationStructure(const Context& ctx, const Buffer& buffer, Devic
 
 auto accelerationStructureBuildSizes(const Context& ctx, const AccelerationStructureSizeQuery& query)
     -> AccelerationStructureBuildSizes {
-    const AccelerationStructureGeometry geometry{
-        .kind = query.instances ? AccelerationStructureGeometry::Kind::Instances : AccelerationStructureGeometry::Kind::Triangles,
-    };
+    const AccelerationStructureGeometry geometry = query.geometry;
     const VkAccelerationStructureGeometryKHR vkGeometryInstance = backend::vulkan::vkGeometry(geometry);
     const AccelerationStructureBuildDesc desc{
         .update = query.update,
@@ -529,7 +532,37 @@ auto readTimestamps(const TimestampPool& pool, uint32_t first, std::span<uint64_
     const auto& impl = std::static_pointer_cast<backend::vulkan::TimestampPoolImpl>(pool.impl);
     const VkResult result = vkGetQueryPoolResults(impl->device, impl->pool, first, static_cast<uint32_t>(values.size()),
                                                   values.size() * sizeof(uint64_t), values.data(), sizeof(uint64_t),
-                                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                                                  VK_QUERY_RESULT_64_BIT);
+    return result == VK_SUCCESS;
+}
+
+auto accelerationStructureScratchAlignment(const Context& ctx) -> uint64_t {
+    return std::max<uint64_t>(1, vulkanImpl(ctx).asProps.minAccelerationStructureScratchOffsetAlignment);
+}
+
+auto createAccelerationStructureSizePool(const Context& ctx, uint32_t count) -> TimestampPool {
+    const VkQueryPoolCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+        .queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
+        .queryCount = count,
+    };
+    const VkDevice device = vkDevice(ctx);
+    VkQueryPool pool = VK_NULL_HANDLE;
+    vkw::chk(vkCreateQueryPool(device, &ci, nullptr, &pool));
+    auto impl = std::make_shared<backend::vulkan::TimestampPoolImpl>();
+    impl->device = device;
+    impl->pool = pool;
+    return TimestampPool{.impl = impl};
+}
+
+auto readAccelerationStructureSizes(const TimestampPool& pool, std::span<uint64_t> values) -> bool {
+    if (!pool.impl) {
+        return false;
+    }
+    const auto& impl = std::static_pointer_cast<backend::vulkan::TimestampPoolImpl>(pool.impl);
+    const VkResult result = vkGetQueryPoolResults(impl->device, impl->pool, 0, static_cast<uint32_t>(values.size()),
+                                                  values.size() * sizeof(uint64_t), values.data(), sizeof(uint64_t),
+                                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
     return result == VK_SUCCESS;
 }
 

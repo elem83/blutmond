@@ -13,16 +13,16 @@
 #include <array>
 #include <volk.h>
 
-inline constexpr VkFormat kTaaHistoryFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+inline constexpr gfx::Format kTaaHistoryFormat = gfx::Format::R16G16B16A16Sfloat;
 
 class Taa final : public ScreenResources {
    public:
-    Taa(const Context& ctx, Bindless& bindless, VkExtent2D extent);
+    Taa(const Context& ctx, Bindless& bindless, gfx::Extent2D extent);
     // Declare mode: pure descriptions only (the ping-pong image extents); no device objects.
-    Taa(frame::CreateMode mode, VkExtent2D extent);
+    Taa(frame::CreateMode mode, gfx::Extent2D extent);
     ~Taa() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
     // Descriptions the owner registers the History entry with.
     auto historyDesc() const -> rg::TextureDesc;
@@ -30,17 +30,17 @@ class Taa final : public ScreenResources {
     auto resourceSlot(uint32_t index) const -> frame::ResourceSlot;
 
     void record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle velocity, rg::TextureHandle depth,
-                frame::HistoryFrame history, VkDeviceAddress globals, rg::TextureHandle glassVelocity = {},
+                frame::HistoryFrame history, gfx::DeviceAddress globals, rg::TextureHandle glassVelocity = {},
                 rg::TextureHandle glassReactive = {});
 
    private:
-    void createImages(VkExtent2D extent);
+    void createImages(gfx::Extent2D extent);
     void releaseSlots();
 
     const Context* ctx_;
     Bindless* bindless_;
-    vkw::Pipeline pipeline_;
-    vkw::Sampler sampler_;
+    Pipeline pipeline_;
+    Sampler sampler_;
     uint32_t samplerSlot_ = 0;
     std::array<Image, 2> images_;
     std::array<uint32_t, 2> storage_{};

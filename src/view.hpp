@@ -35,13 +35,13 @@
 struct GLFWwindow;
 struct RenderSettings;
 
-inline constexpr VkFormat kLdrFormat = VK_FORMAT_R8G8B8A8_UNORM;
+inline constexpr gfx::Format kLdrFormat = gfx::Format::R8G8B8A8Unorm;
 
 class View {
    public:
     View(const Context& ctx, Bindless& bindless, UploadContext& upload, const RenderSettings& settings,
-         VkExtent2D extent);
-    View(frame::CreateMode mode, const RenderSettings& settings, VkExtent2D extent);
+         gfx::Extent2D extent);
+    View(frame::CreateMode mode, const RenderSettings& settings, gfx::Extent2D extent);
     ~View();
     View(const View&) = delete;
     auto operator=(const View&) -> View& = delete;
@@ -94,7 +94,7 @@ class View {
     auto ldrState() -> ResourceState& {
         return ldrState_;
     }
-    auto extent() const -> VkExtent2D {
+    auto extent() const -> gfx::Extent2D {
         return ldr_ ? ldr_->extent() : extent_;
     }
     auto pgiCenter() const -> const std::optional<glm::vec3>& {
@@ -215,7 +215,7 @@ class View {
    private:
     uint32_t id_ = 0;
     std::optional<ScreenImage> ldr_;
-    VkExtent2D extent_{};
+    gfx::Extent2D extent_{};
     ResourceState ldrState_;
     DebugViewSettings debugView_;
     SunSettings sun_;

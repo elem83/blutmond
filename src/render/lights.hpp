@@ -22,8 +22,8 @@ struct LightsUse {
 };
 
 struct LightsFrame {
-    VkDeviceAddress lights = 0;
-    VkDeviceAddress lightsMask = 0;
+    gfx::DeviceAddress lights = 0;
+    gfx::DeviceAddress lightsMask = 0;
     uint32_t count = 0;
     bool valid = false;
 };
@@ -46,7 +46,7 @@ class LightsPool {
         return count_;
     }
 
-    void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, VkDeviceAddress globals);
+    void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, gfx::DeviceAddress globals);
     // Byte size of one ring slot, for the registry entry (the same in declare and device mode).
     static constexpr auto bufferSize() -> VkDeviceSize {
         return sizeof(LightsRegion);
@@ -58,7 +58,7 @@ class LightsPool {
 
    private:
     Bindless* bindless_ = nullptr;
-    vkw::Pipeline cullPipeline_;
+    Pipeline cullPipeline_;
     uint32_t count_ = 0;
     std::array<Buffer, kFramesInFlight> buffers_;
 };

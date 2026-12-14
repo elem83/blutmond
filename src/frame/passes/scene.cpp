@@ -26,7 +26,7 @@ void cullPasses(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     state.depth = depth.write;
     state.previousDepth = depth.read;
     const bool clearPreviousDepth =
-        resources.layout(frame::view_keys::kDepthParity, frame::TemporalRole::Read) == VK_IMAGE_LAYOUT_UNDEFINED;
+        resources.layout(frame::view_keys::kDepthParity, frame::TemporalRole::Read) == gfx::ImageState::Undefined;
 
     state.meshlets = state.cullBuffers.meshlets = resources.buffer(builder, frame::view_keys::kCullMeshlets);
     state.cullBuffers.work = resources.buffer(builder, frame::view_keys::kCullWork);

@@ -18,6 +18,8 @@ void invalidateBuffer(const Context& ctx, const Buffer& buffer, DeviceSize offse
 
 auto createImage(const Context& ctx, const ImageDesc& desc) -> Image;
 auto createImageView(const Context& ctx, const Image& image, const ImageDesc& desc) -> ImageView;
+auto createImageViewRange(const Context& ctx, const Image& image, const ImageDesc& desc, uint32_t baseMip,
+                          uint32_t mipCount) -> ImageView;
 auto createSampler(const Context& ctx, const SamplerDesc& desc) -> Sampler;
 
 class ScreenImage final : public ScreenResources {
@@ -82,3 +84,11 @@ using ImageDesc = gfx::ImageDesc;
 using MemKind = gfx::MemKind;
 using ScreenImage = gfx::ScreenImage;
 using UploadContext = gfx::UploadContext;
+
+using gfx::createBuffer;
+using gfx::createImage;
+using gfx::createImageView;
+using gfx::createImageViewRange;
+using gfx::createSampler;
+using gfx::flushBuffer;
+using gfx::invalidateBuffer;

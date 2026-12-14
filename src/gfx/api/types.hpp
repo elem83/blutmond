@@ -32,6 +32,16 @@ struct Offset2D {
     auto operator==(const Offset2D&) const -> bool = default;
 };
 
+struct Viewport {
+    float x = 0.0F;
+    float y = 0.0F;
+    float width = 0.0F;
+    float height = 0.0F;
+    float minDepth = 0.0F;
+    float maxDepth = 1.0F;
+    auto operator==(const Viewport&) const -> bool = default;
+};
+
 struct Rect2D {
     Offset2D offset{};
     Extent2D extent{};
@@ -435,6 +445,7 @@ using Extent2D = gfx::Extent2D;
 using Extent3D = gfx::Extent3D;
 using Offset2D = gfx::Offset2D;
 using Rect2D = gfx::Rect2D;
+using Viewport = gfx::Viewport;
 using Filter = gfx::Filter;
 using MipmapMode = gfx::MipmapMode;
 using AddressMode = gfx::AddressMode;
@@ -448,3 +459,11 @@ inline constexpr gfx::SubresourceRange kColorAll = gfx::kColorAll;
 inline constexpr gfx::SubresourceRange kDepthAll = gfx::kDepthAll;
 inline constexpr gfx::DeviceSize kWholeSize = gfx::kWholeSize;
 inline constexpr uint32_t kRemaining = gfx::kRemaining;
+
+using gfx::mipCount;
+using gfx::aspectOf;
+using gfx::formatPixelBytes;
+using gfx::blockBytesOf;
+using gfx::isBlockCompressed;
+using gfx::blockMipBytes;
+using gfx::blockChainBytes;

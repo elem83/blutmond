@@ -134,11 +134,11 @@ enum class ResourceKind : uint8_t { Texture, Buffer, AccelerationStructure };
 
 struct ImportBinding {
     ResourceKind kind = ResourceKind::Texture;
-    const gfx::Image* image = nullptr;
+    gfx::Image image;
     gfx::ImageView view;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
-    const gfx::Buffer* buffer = nullptr;
+    gfx::Buffer buffer;
     gfx::DeviceAddress address = 0;
     gfx::AccelerationStructure accelerationStructure;
     gfx::Extent2D extent{};
@@ -459,11 +459,11 @@ struct ExecutedResource {
     uint32_t version = 0;
     ResourceKind kind = ResourceKind::Texture;
     bool imported = false;
-    const gfx::Image* image = nullptr;
+    gfx::Image image;
     gfx::ImageView view;
     gfx::Aspect aspect = gfx::Aspect::None;
     gfx::Extent2D extent{};
-    const gfx::Buffer* buffer = nullptr;
+    gfx::Buffer buffer;
     gfx::DeviceAddress address = 0;
     gfx::AccelerationStructure accelerationStructure;
     uint32_t sampledSlot = kInvalidHandle;
@@ -518,9 +518,10 @@ class PassContext {
         return find(handle.id, handle.version);
     }
 
-    [[nodiscard]] auto image(TextureHandle handle) const -> const gfx::Image* {
+    [[nodiscard]] auto image(TextureHandle handle) const -> const gfx::Image& {
         const ExecutedResource* resource = texture(handle);
-        return resource != nullptr ? resource->image : nullptr;
+        static const gfx::Image empty;
+        return resource != nullptr ? resource->image : empty;
     }
     [[nodiscard]] auto view(TextureHandle handle) const -> gfx::ImageView {
         const ExecutedResource* resource = texture(handle);
@@ -545,9 +546,10 @@ class PassContext {
         }
         return mip < resource->mipStorageSlots.size() ? resource->mipStorageSlots[mip] : resource->storageSlot;
     }
-    [[nodiscard]] auto bufferObject(BufferHandle handle) const -> const gfx::Buffer* {
+    [[nodiscard]] auto bufferObject(BufferHandle handle) const -> const gfx::Buffer& {
         const ExecutedResource* resource = buffer(handle);
-        return resource != nullptr ? resource->buffer : nullptr;
+        static const gfx::Buffer empty;
+        return resource != nullptr ? resource->buffer : empty;
     }
     [[nodiscard]] auto bufferAddress(BufferHandle handle) const -> gfx::DeviceAddress {
         const ExecutedResource* resource = buffer(handle);
@@ -656,9 +658,9 @@ struct CompiledResource {
     TextureDesc texture;
     BufferDesc buffer;
     AccelerationStructureDesc accelerationStructure;
-    const gfx::Image* image = nullptr;
+    gfx::Image image;
     gfx::ImageView view;
-    const gfx::Buffer* bufferObject = nullptr;
+    gfx::Buffer bufferObject;
     gfx::AccelerationStructure accelerationStructureObject;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;

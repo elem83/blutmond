@@ -1,5 +1,8 @@
 #include "app.hpp"
 
+#include "gfx/api/presenter.hpp"
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+
 #include <chrono>
 #include <cmath>
 
@@ -19,8 +22,8 @@ using vkw::chk;
 
 namespace {
 
-constexpr VkExtent2D kPanelInitial{640, 360};
-constexpr VkExtent2D kPanelResized{800, 450};
+constexpr gfx::Extent2D kPanelInitial{640, 360};
+constexpr gfx::Extent2D kPanelResized{800, 450};
 constexpr uint64_t kPanelResizeFrame = 31;
 
 auto panelEnv(Device& device, blutmond::ViewResources& resources) -> blutmond::RendererEnv {
@@ -42,11 +45,7 @@ auto adoptContextConfig(const RenderSettings& settings, const HostDevice& host) 
         .validationStrict = settings.validationStrict,
         .headless = true,
         .needSwapchain = false,
-        .instance = host.instance.get(),
-        .phys = host.phys,
-        .device = host.device.get(),
-        .queue = host.queue,
-        .queueFamily = host.queueFamily,
+        .adopted = gfx::makeAdopted(host.instance.get(), host.phys, host.device.get(), host.queue, host.queueFamily),
         .disableRayTracing = settings.noRt,
     };
 }
@@ -67,12 +66,12 @@ App::App(RenderSettings settings)
     applyViewSettings(settings_, view_);
     if (settings_.panelTest) {
         renderer_.registerScreenResources(view_);
-        const VkExtent2D extent = view_.extent();
+        const gfx::Extent2D extent = view_.extent();
         panelTarget_ = createImage(device_.context(),
                                    ImageDesc{.format = kLdrFormat,
                                              .extent = {.width = extent.width, .height = extent.height, .depth = 1},
-                                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+                                             .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst |
+                                                      gfx::ImageUsage::TransferSrc});
         std::println("panel-test: device {}x{}, view {}x{}, target {}x{} (1:1, no scaling)", device_.extent().width,
                      device_.extent().height, extent.width, extent.height, panelTarget_.desc.extent.width,
                      panelTarget_.desc.extent.height);
@@ -84,12 +83,12 @@ App::App(RenderSettings settings)
     } else {
         blutmond::registerView(device_, renderer_, view_);
         if (!device_.hasSwapchain()) {
-            const VkExtent2D extent = device_.extent();
+            const gfx::Extent2D extent = device_.extent();
             adoptedTarget_ = createImage(
                 device_.context(), ImageDesc{.format = kLdrFormat,
                                              .extent = {.width = extent.width, .height = extent.height, .depth = 1},
-                                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+                                             .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst |
+                                                      gfx::ImageUsage::TransferSrc});
         }
     }
 }
@@ -298,8 +297,8 @@ void App::applyScheduledChanges() {
     }
     if (!settings_.panelTest && settings_.resizeAt && *settings_.resizeAt == framesRendered_ && !resized_) {
         resized_ = true;
-        const VkExtent2D current = device_.extent();
-        const VkExtent2D next{.width = std::max(64U, current.width / 2U), .height = std::max(64U, current.height / 2U)};
+        const gfx::Extent2D current = device_.extent();
+        const gfx::Extent2D next{.width = std::max(64U, current.width / 2U), .height = std::max(64U, current.height / 2U)};
         std::println("resize: frame {} {}x{} -> {}x{}", framesRendered_, current.width, current.height, next.width,
                      next.height);
         device_.requestResize(next);
@@ -471,7 +470,7 @@ auto App::run() -> int {
         }
     }
     if (settings_.panelTest) {
-        const VkExtent2D extent = view_.extent();
+        const gfx::Extent2D extent = view_.extent();
         const bool resized = extent.width == kPanelResized.width && extent.height == kPanelResized.height;
         const bool settled = panelCompilesSettled_ != 0 && renderer_.compileCount() == panelCompilesSettled_;
         if (!settled) {
@@ -491,7 +490,7 @@ auto App::run() -> int {
 
 auto App::renderFrame() -> bool {
     if (settings_.panelTest) {
-        const VkExtent2D viewExtent = view_.extent();
+        const gfx::Extent2D viewExtent = view_.extent();
         if (panelTarget_.desc.extent.width != viewExtent.width ||
             panelTarget_.desc.extent.height != viewExtent.height) {
             std::println(stderr, "panel-test: target {}x{} does not match view {}x{} (the blit would scale)",
@@ -500,7 +499,7 @@ auto App::renderFrame() -> bool {
             panelTestFailed_ = true;
         }
         const bool rendered =
-            renderOffscreenFrame(blutmond::imageTarget(panelTarget_.handle(), kLdrFormat, viewExtent));
+            renderOffscreenFrame(blutmond::imageTarget(panelTarget_, kLdrFormat, viewExtent));
         if (panelCompileCheckPending_) {
             panelCompileCheckPending_ = false;
             const uint32_t compiles = renderer_.compileCount();
@@ -530,38 +529,27 @@ auto App::renderFrame() -> bool {
 
 auto App::renderOffscreenFrame(const RenderTarget& target) -> bool {
     const ::Frame frame = device_.frames().current();
-    const VkDevice vkDevice = device_.context().device.get();
 
-    chk(vkWaitForFences(vkDevice, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+    gfx::waitFence(frame.fence);
     device_.bindless().advanceFrame(framesRendered_);
     renderer_.collectGpuTimers(device_.frames().index(), framesRendered_);
 
-    chk(vkResetFences(vkDevice, 1, &frame.fence));
-    chk(vkResetCommandBuffer(frame.cmd, 0));
-    const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    chk(vkBeginCommandBuffer(frame.cmd, &begin));
+    gfx::resetFence(frame.fence);
+    frame.encoder->reset();
+    frame.encoder->begin();
 
     const FrameContext frameContext{
         .slot = device_.frames().index(),
         .frameIndex = framesRendered_,
         .dt = view_.frameDt(),
-        .cmd = frame.cmd,
+        .encoder = frame.encoder,
         .target = target,
         .smoothedFrameMs = smoothedFrameMs_,
     };
     renderer_.renderView(view_, frameContext);
 
-    chk(vkEndCommandBuffer(frame.cmd));
-
-    const VkCommandBufferSubmitInfo cmdInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-                                            .commandBuffer = frame.cmd};
-    const VkSubmitInfo2 submit{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-        .commandBufferInfoCount = 1,
-        .pCommandBufferInfos = &cmdInfo,
-    };
-    chk(vkQueueSubmit2(device_.context().queue, 1, &submit, frame.fence));
+    frame.encoder->end();
+    gfx::submitFrame(device_.context(), nullptr, frame, 0);
 
     device_.frames().advance();
     ++framesRendered_;
@@ -569,23 +557,23 @@ auto App::renderOffscreenFrame(const RenderTarget& target) -> bool {
 }
 
 auto App::renderAdoptedFrame() -> bool {
-    const VkExtent2D extent = device_.extent();
-    return renderOffscreenFrame(blutmond::imageTarget(adoptedTarget_.handle(), adoptedTarget_.desc.format, extent));
+    const gfx::Extent2D extent = device_.extent();
+    return renderOffscreenFrame(blutmond::imageTarget(adoptedTarget_, adoptedTarget_.desc.format, extent));
 }
 
-void App::resizePanel(const VkExtent2D extent) {
-    const VkExtent2D before = view_.extent();
+void App::resizePanel(const gfx::Extent2D extent) {
+    const gfx::Extent2D before = view_.extent();
     device_.waitIdle();
     panelTarget_ =
         createImage(device_.context(), ImageDesc{.format = kLdrFormat,
                                                  .extent = {.width = extent.width, .height = extent.height, .depth = 1},
-                                                 .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
+                                                 .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst |
+                                                          gfx::ImageUsage::TransferSrc});
     panelCompilesBefore_ = renderer_.compileCount();
     device_.bindless().flushRetired();  // device is idle (waited above)
     viewResources_->resize(extent);
     scene_.afterResize();
-    const VkExtent2D after = view_.extent();
+    const gfx::Extent2D after = view_.extent();
     std::println("panel-test: resize at frame {}: view {}x{} -> {}x{}, target {}x{}", framesRendered_, before.width,
                  before.height, after.width, after.height, panelTarget_.desc.extent.width,
                  panelTarget_.desc.extent.height);
@@ -601,7 +589,7 @@ auto App::readLdr(const ScreenImage& ldr, std::vector<uint8_t>& rgba) -> bool {
     if (!ldrReadback_) {
         ldrReadback_.emplace(device_.context());
     }
-    return ldrReadback_->read(device_.upload(), ldr.handle(), view_.ldrState().layout, ldr.extent(),
+    return ldrReadback_->read(device_.upload(), ldr.image(), view_.ldrState().layout, ldr.extent(),
                               ldr.image().desc.format, rgba);
 }
 
@@ -613,7 +601,7 @@ auto App::saveScreenshot(const ScreenImage& ldr, const std::filesystem::path& pa
     if (!blutmond::writePng(path, ldr.extent(), rgba)) {
         return false;
     }
-    const VkExtent2D extent = ldr.extent();
+    const gfx::Extent2D extent = ldr.extent();
     std::println("screenshot: wrote {} ({}x{})", path.string(), extent.width, extent.height);
     return true;
 }

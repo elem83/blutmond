@@ -109,27 +109,26 @@ auto buildMeshInstances(const InstanceSource& source, const CameraInfo& camera, 
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-constexpr VkPipelineStageFlags2 kTransfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-constexpr VkAccessFlags2 kStorageRead = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-constexpr VkAccessFlags2 kStorageReadWrite = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-constexpr VkBufferUsageFlags kStorageIndirect =
-    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
+constexpr gfx::Stage kTransfer = gfx::Stage::AllTransfer;
+constexpr gfx::Access kStorageRead = gfx::Access::ShaderStorageRead;
+constexpr gfx::Access kStorageReadWrite = gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite;
+constexpr gfx::BufferUsage kStorageIndirect =
+    gfx::BufferUsage::Storage | gfx::BufferUsage::Indirect;
 
 constexpr uint64_t kBitsAvailable = static_cast<uint64_t>(FIRST_PASS_BITFIELD_WORDS) * 32U;
 
-void bindBindless(VkCommandBuffer cmd, const Bindless& bindless) {
-    const VkDescriptorSet set = bindless.set();
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless.pipelineLayout(), 0, 1, &set, 0, nullptr);
+void bindBindless(gfx::CommandEncoder& cmd, const Bindless& bindless) {
+    cmd.bindBindless(gfx::BindPoint::Compute);
 }
 
 template <typename T>
-void pushAndDispatch(VkCommandBuffer cmd, const Bindless& bindless, VkPipeline pipeline, const T& push,
+void pushAndDispatch(gfx::CommandEncoder& cmd, const Bindless& bindless, const Pipeline& pipeline, const T& push,
                      uint32_t groupsX) {
     bindBindless(cmd, bindless);  // the HiZ is read through the bindless set
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    vkCmdPushConstants(cmd, bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(T), &push);
-    vkCmdDispatch(cmd, groupsX, 1, 1);
+    cmd.bindPipeline(pipeline);
+    cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(T)});
+    cmd.dispatch(groupsX, 1, 1);
 }
 
 }  // namespace
@@ -142,19 +141,19 @@ CullPasses::CullPasses(frame::CreateMode mode, uint32_t maxMeshInstances)
 CullPasses::CullPasses(const Context& ctx, Bindless& bindless, uint32_t maxMeshInstances)
     : bindless_(&bindless),
       maxMeshInstances_(std::max(1U, maxMeshInstances)),
-      work_(createBuffer(ctx, kWorkHeadBytes + (VkDeviceSize{maxMeshInstances_} * sizeof(uint2)), kStorageIndirect,
+      work_(createBuffer(ctx, kWorkHeadBytes + (gfx::DeviceSize{maxMeshInstances_} * sizeof(uint2)), kStorageIndirect,
                          MemKind::Device)),
-      meshlets_(createBuffer(ctx, listOffset(2), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device)),
-      bits_(createBuffer(ctx, VkDeviceSize{FIRST_PASS_BITFIELD_WORDS} * sizeof(uint32_t),
-                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device)),
+      meshlets_(createBuffer(ctx, listOffset(2), gfx::BufferUsage::Storage, MemKind::Device)),
+      bits_(createBuffer(ctx, gfx::DeviceSize{FIRST_PASS_BITFIELD_WORDS} * sizeof(uint32_t),
+                         gfx::BufferUsage::Storage, MemKind::Device)),
       commands_(createBuffer(ctx, kCommandBytes, kStorageIndirect, MemKind::Device)),
-      stats_(createBuffer(ctx, sizeof(Readback), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device)) {
-    const vkw::ShaderModule meshesModule = loadShader(ctx, "cull_meshes");
-    const vkw::ShaderModule meshletsModule = loadShader(ctx, "cull_meshlets");
-    const vkw::ShaderModule commandsModule = loadShader(ctx, "write_commands");
-    cullMeshes_ = createComputePipeline(ctx, bindless, meshesModule.get(), "cullMeshes", false);
-    cullMeshlets_ = createComputePipeline(ctx, bindless, meshletsModule.get(), "cullMeshlets", true);
-    writeCommands_ = createComputePipeline(ctx, bindless, commandsModule.get(), "writeCommands", false);
+      stats_(createBuffer(ctx, sizeof(Readback), gfx::BufferUsage::Storage, MemKind::Device)) {
+    const ShaderModule meshesModule = loadShader(ctx, "cull_meshes");
+    const ShaderModule meshletsModule = loadShader(ctx, "cull_meshlets");
+    const ShaderModule commandsModule = loadShader(ctx, "write_commands");
+    cullMeshes_ = createComputePipeline(ctx, bindless, meshesModule, "cullMeshes", false);
+    cullMeshlets_ = createComputePipeline(ctx, bindless, meshletsModule, "cullMeshlets", true);
+    writeCommands_ = createComputePipeline(ctx, bindless, commandsModule, "writeCommands", false);
 }
 
 void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, const CullRgInputs& in, int pass) {
@@ -191,28 +190,28 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
     }
     const uint32_t clearBytes = tracked ? static_cast<uint32_t>(((bitsNeeded + 31U) / 32U) * 4U) : 0U;
 
-    const VkDeviceAddress workAddr = work_.addr;
-    const VkDeviceAddress meshletsAddr = meshlets_.addr;
-    const VkDeviceAddress bitsAddr = bits_.addr;
-    const VkDeviceAddress commandsAddr = commands_.addr;
+    const gfx::DeviceAddress workAddr = work_.addr;
+    const gfx::DeviceAddress meshletsAddr = meshlets_.addr;
+    const gfx::DeviceAddress bitsAddr = bits_.addr;
+    const gfx::DeviceAddress commandsAddr = commands_.addr;
 
     {
         rg::PassUsageVisitor usages;
-        usages.buffer(buffers.work, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        usages.buffer(buffers.work, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
         if (pass == 1) {
-            usages.buffer(buffers.stats, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            usages.buffer(buffers.meshlets, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            usages.buffer(buffers.stats, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
+            usages.buffer(buffers.meshlets, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
             if (clearBytes != 0) {
-                usages.buffer(buffers.bits, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+                usages.buffer(buffers.bits, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
             }
         }
         graph.addPass(pass == 1 ? "cull_init" : "cull_init_pass2", std::move(usages),
-                      [this, pass, workAddr, meshletsAddr, clearBytes](VkCommandBuffer cmd, const rg::PassContext&) {
+                      [this, pass, workAddr, meshletsAddr, clearBytes](gfx::CommandEncoder& cmd, const rg::PassContext&) {
                           const WorkExpansionHead work{
                               .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .lock = 0, .args = {workAddr + kWorkHeadBytes}};
-                          vkCmdUpdateBuffer(cmd, work_.handle(), 0, sizeof(work), &work);
+                          cmd.updateBuffer(work_, 0, {reinterpret_cast<const std::byte*>(&work), sizeof(work)});
                           if (pass == 1) {
-                              vkCmdFillBuffer(cmd, stats_.handle(), 0, sizeof(Readback), 0);
+                              cmd.fillBuffer(stats_, 0, sizeof(Readback), 0);
                               const MeshletInstancesHead head{
                                   .count = 0,
                                   .overflow = 0,
@@ -221,9 +220,9 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
                                   .lists = {DevicePtr<uint>{meshletsAddr + listOffset(0)},
                                             DevicePtr<uint>{meshletsAddr + listOffset(1)}},
                                   .pass_begin = {0, 0}};
-                              vkCmdUpdateBuffer(cmd, meshlets_.handle(), 0, sizeof(head), &head);
+                              cmd.updateBuffer(meshlets_, 0, {reinterpret_cast<const std::byte*>(&head), sizeof(head)});
                               if (clearBytes != 0) {
-                                  vkCmdFillBuffer(cmd, bits_.handle(), 0, clearBytes, 0);
+                                  cmd.fillBuffer(bits_, 0, clearBytes, 0);
                               }
                           }
                       });
@@ -244,19 +243,19 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
         usages.buffer(buffers.meshlets, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);  // overflow flags
         usages.buffer(buffers.stats, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);
         if (useHiz) {
-            usages.texture(*in.hiz, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            usages.texture(*in.hiz, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                           gfx::ImageState::ShaderReadOnly,
+                           {.aspect = gfx::Aspect::Color,
                             .baseMipLevel = 0,
-                            .levelCount = in.hizMips,
+                            .mipLevelCount = in.hizMips,
                             .baseArrayLayer = 0,
                             .layerCount = 1});
         }
         for (const rg::BufferHandle handle : in.readBuffers) {
-            usages.buffer(handle, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            usages.buffer(handle, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         }
         graph.addPass(pass == 1 ? "cull_meshes" : "cull_meshes_pass2", std::move(usages),
-                      [this, meshesPush, meshGroups](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      [this, meshesPush, meshGroups](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           CullMeshesPush pc = meshesPush;
                           uint32_t groups = meshGroups;
                           if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
@@ -265,7 +264,7 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
                               pc.settings = rt->scene.cullSettings;
                               groups = (rt->scene.meshInstanceCount + CULL_MESHES_GROUP_SIZE - 1) / CULL_MESHES_GROUP_SIZE;
                           }
-                          pushAndDispatch(cmd, *bindless_, cullMeshes_.get(), pc, groups);
+                          pushAndDispatch(cmd, *bindless_, cullMeshes_, pc, groups);
                       });
     }
 
@@ -283,25 +282,25 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
         .key_bits = tracked ? static_cast<uint>(bitsNeeded) : 0U};  // only the cleared part
     {
         rg::PassUsageVisitor usages;
-        usages.buffer(buffers.work, rg::UsageMode::Read, kCompute | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-                      kStorageRead | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        usages.buffer(buffers.work, rg::UsageMode::Read, kCompute | gfx::Stage::DrawIndirect,
+                      kStorageRead | gfx::Access::IndirectCommandRead);
         usages.buffer(buffers.meshlets, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);
         usages.buffer(buffers.bits, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);
         usages.buffer(buffers.stats, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);
         if (useHiz) {
-            usages.texture(*in.hiz, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                           {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            usages.texture(*in.hiz, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                           gfx::ImageState::ShaderReadOnly,
+                           {.aspect = gfx::Aspect::Color,
                             .baseMipLevel = 0,
-                            .levelCount = in.hizMips,
+                            .mipLevelCount = in.hizMips,
                             .baseArrayLayer = 0,
                             .layerCount = 1});
         }
         for (const rg::BufferHandle handle : in.readBuffers) {
-            usages.buffer(handle, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            usages.buffer(handle, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         }
         graph.addPass(pass == 1 ? "cull_meshlets" : "cull_meshlets_pass2", std::move(usages),
-                      [this, meshletsPush, pass](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      [this, meshletsPush, pass](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           CullMeshletsPush pc = meshletsPush;
                           if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                               pc.globals = {rt->scene.globals};
@@ -321,10 +320,9 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
                               }
                           }
                           bindBindless(cmd, *bindless_);
-                          vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullMeshlets_.get());
-                          vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0,
-                                             sizeof(pc), &pc);
-                          vkCmdDispatchIndirect(cmd, work_.handle(), offsetof(WorkExpansionHead, dispatchX));
+                          cmd.bindPipeline(cullMeshlets_);
+                          cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
+                          cmd.dispatchIndirect(work_, offsetof(WorkExpansionHead, dispatchX));
                       });
     }
 
@@ -336,15 +334,15 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
     {
         rg::PassUsageVisitor usages;
         usages.buffer(buffers.meshlets, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);
-        usages.buffer(buffers.commands, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        usages.buffer(buffers.commands, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite);
         graph.addPass(pass == 1 ? "write_commands" : "write_commands_pass2", std::move(usages),
-                      [this, commandsPush](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      [this, commandsPush](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           WriteCommandsPush pc = commandsPush;
                           if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr &&
                               rt->scene.drawCapacity != 0) {
                               pc.capacity = std::min(rt->scene.drawCapacity, MESHLET_INSTANCE_CAPACITY);
                           }
-                          pushAndDispatch(cmd, *bindless_, writeCommands_.get(), pc, 1);
+                          pushAndDispatch(cmd, *bindless_, writeCommands_, pc, 1);
                       });
     }
 }

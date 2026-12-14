@@ -338,9 +338,9 @@ struct ResourceRecord {
     TextureDesc texture;
     BufferDesc buffer;
     AccelerationStructureDesc accelerationStructure;
-    const gfx::Image* image = nullptr;
+    gfx::Image image;
     gfx::ImageView view;
-    const gfx::Buffer* vkBuffer = nullptr;
+    gfx::Buffer vkBuffer;
     gfx::AccelerationStructure vkAccelerationStructure;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
@@ -999,7 +999,7 @@ auto RenderGraph::importTexture(const gfx::Image& image, const TextureDesc& desc
     ResourceRecord& resource = allocateResource(impl_->resources, ResourceKind::Texture);
     resource.name = std::move(name);
     resource.imported = true;
-    resource.image = &image;
+    resource.image = image;
     resource.view = import.view;
     resource.sampledSlot = import.sampledSlot;
     resource.storageSlot = import.storageSlot;
@@ -1016,7 +1016,7 @@ auto RenderGraph::importBuffer(const gfx::Buffer& buffer, const BufferDesc& desc
     ResourceRecord& resource = allocateResource(impl_->resources, ResourceKind::Buffer);
     resource.name = std::move(name);
     resource.imported = true;
-    resource.vkBuffer = &buffer;
+    resource.vkBuffer = buffer;
     resource.buffer = desc;
     resource.initialState = std::move(init);
     return {.id = resource.id, .version = resource.version};
@@ -1029,7 +1029,7 @@ auto RenderGraph::importAccelerationStructure(const gfx::AccelerationStructure& 
     resource.name = std::move(name);
     resource.imported = true;
     resource.vkAccelerationStructure = accelerationStructure;
-    resource.vkBuffer = desc.storageBuffer;
+    resource.vkBuffer = desc.storageBuffer != nullptr ? *desc.storageBuffer : gfx::Buffer{};
     resource.accelerationStructure = desc;
     return {.id = resource.id, .version = resource.version};
 }

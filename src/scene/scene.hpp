@@ -32,7 +32,7 @@ auto mipChainBytes(uint32_t width, uint32_t height) -> uint64_t;
 
 // Result of Scene::buildInstances: the per-frame mesh instance list in a host-visible ring buffer.
 struct InstanceUpload {
-    VkDeviceAddress head = 0;         // MeshInstancesHead (count + pointer to the MeshInstance array right behind it)
+    gfx::DeviceAddress head = 0;         // MeshInstancesHead (count + pointer to the MeshInstance array right behind it)
     uint32_t count = 0;               // MeshInstance entries
     uint32_t maxMeshletsPerMesh = 0;  // CullRgInputs::maxMeshletsPerMesh (0 when empty)
 };
@@ -133,6 +133,6 @@ class Scene {
     std::vector<float> cpuEntityRadius_;  // worldRadiusScale of every entity
     std::array<Buffer, kFramesInFlight>
         instanceRing_;  // MeshInstancesHead + MeshInstance[entities], per frame in flight
-    std::array<vkw::Sampler, 3> samplers_;
+    std::array<Sampler, 3> samplers_;
     std::array<uint32_t, 3> samplerSlots_{};
 };

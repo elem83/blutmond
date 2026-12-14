@@ -34,7 +34,7 @@ class VulkanCommandEncoder final : public CommandEncoder {
     void drawMeshTasks(uint32_t groupsX, uint32_t groupsY, uint32_t groupsZ) override;
     void drawMeshTasksIndirect(const Buffer& buffer, DeviceSize offset, uint32_t drawCount, uint32_t stride) override;
 
-    void setViewport(float x, float y, float width, float height, float minDepth, float maxDepth) override;
+    void setViewport(const Viewport& viewport) override;
     void setScissor(const Rect2D& rect) override;
     void beginRendering(const RenderingDesc& desc) override;
     void endRendering() override;

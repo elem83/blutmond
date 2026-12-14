@@ -90,3 +90,11 @@ class Swapchain {
 };
 
 }
+
+using ScreenResources = gfx::ScreenResources;
+inline constexpr uint32_t kFramesInFlight = gfx::kFramesInFlight;
+
+using Swapchain = gfx::Swapchain;
+using FrameRing = gfx::FrameRing;
+
+using Frame = gfx::Frame;

@@ -57,7 +57,7 @@ SceneRuntime::SceneRuntime(frame::CreateMode mode, frame::SceneFrameCaps caps)
 
 SceneRuntime::~SceneRuntime() = default;
 
-void SceneRuntime::configureFrame(const RenderSettings& settings, const VkExtent2D extent,
+void SceneRuntime::configureFrame(const RenderSettings& settings, const gfx::Extent2D extent,
                                   const std::function<void(ScreenResources*)>& registerScreen) {
     pgi_.reset();
     removeShadowResources();
@@ -120,25 +120,25 @@ void SceneRuntime::registerSceneResources() {
     if (rt_ != nullptr && rt_->hasTlas()) {
         const Buffer& tlas = rt_->tlasStorageBuffer(0);
         resources_.addBuffer(frame::scene_keys::kTlas,
-                             {.size = tlas.size, .usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR},
-                             {.buffer = tlas.handle()}, {}, kFramesInFlight);
+                             {.size = tlas.size, .usage = gfx::BufferUsage::AccelerationStructureStorage},
+                             {.buffer = &tlas}, {}, kFramesInFlight);
         const Buffer& scratch = rt_->tlasScratchBuffer(0);
         resources_.addBuffer(frame::scene_keys::kTlasScratch,
-                             {.size = scratch.size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                             {.buffer = scratch.handle()}, {}, kFramesInFlight);
+                             {.size = scratch.size, .usage = gfx::BufferUsage::Storage},
+                             {.buffer = &scratch}, {}, kFramesInFlight);
         for (uint32_t i = 0; i < kFramesInFlight; ++i) {
             resources_.setSlot(frame::scene_keys::kTlas.name, i,
-                               {.buffer = rt_->tlasStorageBuffer(i).handle()});
+                               {.buffer = &rt_->tlasStorageBuffer(i)});
             resources_.setSlot(frame::scene_keys::kTlasScratch.name, i,
-                               {.buffer = rt_->tlasScratchBuffer(i).handle()});
+                               {.buffer = &rt_->tlasScratchBuffer(i)});
         }
     }
     if (lights_ != nullptr) {
         resources_.addBuffer(frame::scene_keys::kLights,
-                             {.size = LightsPool::bufferSize(), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                             {.buffer = lights_->buffer(0).handle()}, {}, kFramesInFlight);
+                             {.size = LightsPool::bufferSize(), .usage = gfx::BufferUsage::Storage},
+                             {.buffer = &lights_->buffer(0)}, {}, kFramesInFlight);
         for (uint32_t i = 0; i < kFramesInFlight; ++i) {
-            resources_.setSlot(frame::scene_keys::kLights.name, i, {.buffer = lights_->buffer(i).handle()});
+            resources_.setSlot(frame::scene_keys::kLights.name, i, {.buffer = &lights_->buffer(i)});
         }
     }
     if (pgi_ != nullptr) {
@@ -146,7 +146,7 @@ void SceneRuntime::registerSceneResources() {
         const auto addTexture = [this](const auto key, const Image& image, const uint32_t sampled,
                                        const uint32_t storage) {
             resources_.addTexture(key, frame::passes::rgTextureDesc(image.desc),
-                                  {.image = image.handle(), .view = image.view.get(), .sampledSlot = sampled,
+                                  {.image = &image, .view = image.view, .sampledSlot = sampled,
                                    .storageSlot = storage});
         };
         addTexture(frame::scene_keys::kPgiIrradiance, pgi.irradiance, pgi.irradianceSlot(),
@@ -155,8 +155,8 @@ void SceneRuntime::registerSceneResources() {
                    pgi.visibilityStorageSlot());
         addTexture(frame::scene_keys::kPgiGiHalf, pgi.giHalf, pgi.giHalfSlot(), pgi.giHalfStorageSlot());
         const auto addBuffer = [this](const auto key, const Buffer& buffer) {
-            resources_.addBuffer(key, {.size = buffer.size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                                 {.buffer = buffer.handle()});
+            resources_.addBuffer(key, {.size = buffer.size, .usage = gfx::BufferUsage::Storage},
+                                 {.buffer = &buffer});
         };
         addBuffer(frame::scene_keys::kPgiProbes, pgi.probeBuffer());
         addBuffer(frame::scene_keys::kPgiTrace, pgi.traceBuffer());
@@ -194,7 +194,7 @@ void SceneRuntime::registerShadowResources() {
     const auto addTexture = [this](const auto key, const Image& image, const uint32_t sampled,
                                    const uint32_t storage) {
         resources_.addTexture(key, frame::passes::rgTextureDesc(image.desc),
-                              {.image = image.handle(), .view = image.view.get(), .sampledSlot = sampled,
+                              {.image = &image, .view = image.view, .sampledSlot = sampled,
                                .storageSlot = storage});
     };
     addTexture(frame::scene_keys::kShadowRaw, shadow.rawImage(), shadow.rawSampledSlot(),
@@ -210,10 +210,10 @@ void SceneRuntime::registerShadowResources() {
     if (shadow.mode() == ShadowMode::Temporal) {
         // The accumulation pair: roles swap on commit, validity is the registry's.
         resources_.addHistory(frame::scene_keys::kShadowHistory, frame::passes::rgTextureDesc(shadow.historyImage(0).desc),
-                              {.image = shadow.historyImage(0).handle(), .view = shadow.historyImage(0).view.get(),
+                              {.image = &shadow.historyImage(0), .view = shadow.historyImage(0).view,
                                .sampledSlot = shadow.historySampledSlot(0),
                                .storageSlot = shadow.historyStorageSlot(0)},
-                              {.image = shadow.historyImage(1).handle(), .view = shadow.historyImage(1).view.get(),
+                              {.image = &shadow.historyImage(1), .view = shadow.historyImage(1).view,
                                .sampledSlot = shadow.historySampledSlot(1),
                                .storageSlot = shadow.historyStorageSlot(1)});
     }
@@ -240,22 +240,22 @@ void SceneRuntime::registerCsmResources() {
                                       frame::scene_keys::kCsmDepth2.name, frame::scene_keys::kCsmDepth3.name};
     for (uint32_t i = 0; i < 4; ++i) {
         resources_.addTexture(keys[i], frame::passes::rgTextureDesc(depths[i]->desc),
-                              {.image = depths[i]->handle(), .view = depths[i]->view.get(), .sampledSlot = csm_->depthSlot(i)});
+                              {.image = depths[i], .view = depths[i]->view, .sampledSlot = csm_->depthSlot(i)});
     }
     resources_.addBuffer(frame::scene_keys::kCsmWork,
-                         {.size = csm_->workBuffer().size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT},
-                         {.buffer = csm_->workBuffer().handle()}, {}, kFramesInFlight);
+                         {.size = csm_->workBuffer().size, .usage = gfx::BufferUsage::Storage | gfx::BufferUsage::Indirect},
+                         {.buffer = &csm_->workBuffer()}, {}, kFramesInFlight);
     resources_.addBuffer(frame::scene_keys::kCsmMeshlets,
-                         {.size = csm_->meshletBuffer().size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                         {.buffer = csm_->meshletBuffer().handle()}, {}, kFramesInFlight);
+                         {.size = csm_->meshletBuffer().size, .usage = gfx::BufferUsage::Storage},
+                         {.buffer = &csm_->meshletBuffer()}, {}, kFramesInFlight);
     resources_.addBuffer(frame::scene_keys::kCsmCommands,
-                         {.size = csm_->commandBuffer().size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT},
-                         {.buffer = csm_->commandBuffer().handle()}, {}, kFramesInFlight);
+                         {.size = csm_->commandBuffer().size, .usage = gfx::BufferUsage::Storage | gfx::BufferUsage::Indirect},
+                         {.buffer = &csm_->commandBuffer()}, {}, kFramesInFlight);
     resources_.addBuffer(frame::scene_keys::kCsmData,
-                         {.size = sizeof(CsmData), .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                         {.buffer = csm_->dataBufferAt(0).handle()}, {}, kFramesInFlight);
+                         {.size = sizeof(CsmData), .usage = gfx::BufferUsage::Storage},
+                         {.buffer = &csm_->dataBufferAt(0)}, {}, kFramesInFlight);
     for (uint32_t i = 0; i < kFramesInFlight; ++i) {
-        resources_.setSlot(frame::scene_keys::kCsmData.name, i, {.buffer = csm_->dataBufferAt(i).handle()});
+        resources_.setSlot(frame::scene_keys::kCsmData.name, i, {.buffer = &csm_->dataBufferAt(i)});
     }
 }
 
@@ -882,7 +882,7 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
             if (base >= src.meshes.size() || src.meshes[base].vertex_count == 0) {
                 return;
             }
-            const VkDeviceAddress vertsAddr = rt_->skinVertsAddressFor(slot);
+            const gfx::DeviceAddress vertsAddr = rt_->skinVertsAddressFor(slot);
             if (vertsAddr == 0) {
                 return;
             }
@@ -1111,25 +1111,25 @@ void SceneRuntime::ensureInstanceCapacity(const uint32_t needed) {
     morphWeightsCpu_.resize(static_cast<size_t>(capacity) * std::max(morphStride_, 1U) * 2, 0.0F);
     if (ctx_ != nullptr) {
         entityTransforms_ = createBuffer(*ctx_, sizeof(Transform3x4) * capacity,
-                                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
-        entityMeshGroups_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                         gfx::BufferUsage::Storage, MemKind::HostSequential);
+        entityMeshGroups_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
                                          MemKind::HostSequential);
         entityPrevTransforms_ = createBuffer(*ctx_, sizeof(Transform3x4) * capacity,
-                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
-        instanceMaterials_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                             gfx::BufferUsage::Storage, MemKind::HostSequential);
+        instanceMaterials_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
                                           MemKind::HostSequential);
-        instanceFlags_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        instanceFlags_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
                                       MemKind::HostSequential);
-        entitySkins_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        entitySkins_ = createBuffer(*ctx_, sizeof(uint32_t) * capacity, gfx::BufferUsage::Storage,
                                     MemKind::HostSequential);
-        entityBounds_ = createBuffer(*ctx_, sizeof(float4) * capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        entityBounds_ = createBuffer(*ctx_, sizeof(float4) * capacity, gfx::BufferUsage::Storage,
                                      MemKind::HostSequential);
         morphWeights_ = createBuffer(*ctx_, sizeof(float) * capacity * std::max(morphStride_, 1U) * 2,
-                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+                                     gfx::BufferUsage::Storage, MemKind::HostSequential);
         instanceRing_.resize(kFramesInFlight);
         for (Buffer& buffer : instanceRing_) {
-            buffer = createBuffer(*ctx_, kInstanceHeadBytes + (VkDeviceSize{capacity} * sizeof(MeshInstance)),
-                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+            buffer = createBuffer(*ctx_, kInstanceHeadBytes + (gfx::DeviceSize{capacity} * sizeof(MeshInstance)),
+                                  gfx::BufferUsage::Storage, MemKind::HostSequential);
         }
     }
     instanceCapacity_ = capacity;
@@ -1162,8 +1162,8 @@ void SceneRuntime::uploadInstanceArrays() {
         }
         instanceFlagsCpu_[i] = flags;
     }
-    const VkDeviceSize transformBytes = sizeof(Transform3x4) * instanceCapacity_;
-    const VkDeviceSize elementBytes = sizeof(uint32_t) * instanceCapacity_;
+    const gfx::DeviceSize transformBytes = sizeof(Transform3x4) * instanceCapacity_;
+    const gfx::DeviceSize elementBytes = sizeof(uint32_t) * instanceCapacity_;
     std::memcpy(entityTransforms_.mapped, entityTransformsCpu_.data(), static_cast<size_t>(transformBytes));
     std::memcpy(entityPrevTransforms_.mapped, entityPrevTransformsCpu_.data(), static_cast<size_t>(transformBytes));
     std::memcpy(entityMeshGroups_.mapped, entityMeshGroupsCpu_.data(), static_cast<size_t>(elementBytes));
@@ -1187,7 +1187,7 @@ void SceneRuntime::ensureJointCapacity(const uint32_t needed) {
         return;
     }
     retireBuffer(std::move(jointMatrices_));
-    jointMatrices_ = createBuffer(*ctx_, sizeof(Transform3x4) * capacity * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    jointMatrices_ = createBuffer(*ctx_, sizeof(Transform3x4) * capacity * 2, gfx::BufferUsage::Storage,
                                   MemKind::HostSequential);
     registerInstanceResources();
 }
@@ -1263,22 +1263,22 @@ void SceneRuntime::uploadSkinArrays() {
     if (ctx_ == nullptr) {
         return;
     }
-    if (jointMatrices_.handle() != VK_NULL_HANDLE && jointMatrices_.mapped != nullptr && jointCapacity_ != 0 &&
+    if (jointMatrices_ && jointMatrices_.mapped != nullptr && jointCapacity_ != 0 &&
         jointUsed_ != 0) {
-        const VkDeviceSize usedBytes = sizeof(Transform3x4) * jointUsed_;
+        const gfx::DeviceSize usedBytes = sizeof(Transform3x4) * jointUsed_;
         std::memcpy(jointMatrices_.mapped, jointMatricesCpu_.data(), static_cast<size_t>(usedBytes));
         flushBuffer(*ctx_, jointMatrices_, 0, usedBytes);
         std::memcpy(static_cast<std::byte*>(jointMatrices_.mapped) + static_cast<size_t>(sizeof(Transform3x4) * jointCapacity_),
                     jointMatricesCpu_.data() + jointCapacity_, static_cast<size_t>(usedBytes));
         flushBuffer(*ctx_, jointMatrices_, sizeof(Transform3x4) * jointCapacity_, usedBytes);
     }
-    if (entitySkins_.handle() != VK_NULL_HANDLE && entitySkins_.mapped != nullptr && instanceCapacity_ != 0) {
+    if (entitySkins_ && entitySkins_.mapped != nullptr && instanceCapacity_ != 0) {
         entitySkinsCpu_.resize(instanceCapacity_, INVALID_SKIN);
-        const VkDeviceSize bytes = sizeof(uint32_t) * instanceCapacity_;
+        const gfx::DeviceSize bytes = sizeof(uint32_t) * instanceCapacity_;
         std::memcpy(entitySkins_.mapped, entitySkinsCpu_.data(), static_cast<size_t>(bytes));
         flushBuffer(*ctx_, entitySkins_, 0, bytes);
     }
-    if (entityBounds_.handle() != VK_NULL_HANDLE && entityBounds_.mapped != nullptr && instanceCapacity_ != 0 &&
+    if (entityBounds_ && entityBounds_.mapped != nullptr && instanceCapacity_ != 0 &&
         !skinInstances_.empty()) {
         uint32_t maxSlot = 0;
         for (const SkinInstance& reg : skinInstances_) {
@@ -1286,11 +1286,11 @@ void SceneRuntime::uploadSkinArrays() {
         }
         entityBoundsCpu_.resize(instanceCapacity_, float4{0.0F, 0.0F, 0.0F, 0.0F});
         const size_t count = std::min<size_t>(static_cast<size_t>(maxSlot) + 1, instanceCapacity_);
-        const VkDeviceSize bytes = sizeof(float4) * count;
+        const gfx::DeviceSize bytes = sizeof(float4) * count;
         std::memcpy(entityBounds_.mapped, entityBoundsCpu_.data(), static_cast<size_t>(bytes));
         flushBuffer(*ctx_, entityBounds_, 0, bytes);
     }
-    if (morphWeights_.handle() != VK_NULL_HANDLE && morphWeights_.mapped != nullptr && instanceCapacity_ != 0 &&
+    if (morphWeights_ && morphWeights_.mapped != nullptr && instanceCapacity_ != 0 &&
         !morphEntities_.empty()) {
         uint32_t maxSlot = 0;
         for (const MorphEntity& entry : morphEntities_) {
@@ -1299,7 +1299,7 @@ void SceneRuntime::uploadSkinArrays() {
         const size_t stride = std::max(morphStride_, 1U);
         const size_t total = (static_cast<size_t>(std::min(maxSlot + 1, instanceCapacity_)) * stride * 2);
         morphWeightsCpu_.resize(static_cast<size_t>(instanceCapacity_) * stride * 2, 0.0F);
-        const VkDeviceSize bytes = sizeof(float) * total;
+        const gfx::DeviceSize bytes = sizeof(float) * total;
         std::memcpy(morphWeights_.mapped, morphWeightsCpu_.data(), static_cast<size_t>(bytes));
         flushBuffer(*ctx_, morphWeights_, 0, bytes);
     }
@@ -1563,11 +1563,11 @@ void SceneRuntime::registerInstanceResources() {
         if (resources_.contains(key)) {
             resources_.remove(key);
         }
-        if (buffer.handle() == VK_NULL_HANDLE) {
+        if (!buffer) {
             return;
         }
-        resources_.addBuffer(key, {.size = buffer.size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                             {.buffer = buffer.handle()});
+        resources_.addBuffer(key, {.size = buffer.size, .usage = gfx::BufferUsage::Storage},
+                             {.buffer = &buffer});
     };
     reg(frame::scene_keys::kEntityTransforms, entityTransforms_);
     reg(frame::scene_keys::kEntityMeshGroups, entityMeshGroups_);
@@ -1583,13 +1583,13 @@ void SceneRuntime::registerInstanceResources() {
         resources_.remove(frame::scene_keys::kInstances);
     }
     if (!instanceRing_.empty()) {
-        const VkDeviceSize bytes =
-            kInstanceHeadBytes + (VkDeviceSize{instanceCapacity_} * sizeof(MeshInstance));
+        const gfx::DeviceSize bytes =
+            kInstanceHeadBytes + (gfx::DeviceSize{instanceCapacity_} * sizeof(MeshInstance));
         resources_.addBuffer(frame::scene_keys::kInstances,
-                             {.size = bytes, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                             {.buffer = instanceRing_[0].handle()}, {}, kFramesInFlight);
+                             {.size = bytes, .usage = gfx::BufferUsage::Storage},
+                             {.buffer = &instanceRing_[0]}, {}, kFramesInFlight);
         for (uint32_t i = 0; i < kFramesInFlight; ++i) {
-            resources_.setSlot(frame::scene_keys::kInstances, i, {.buffer = instanceRing_[i].handle()});
+            resources_.setSlot(frame::scene_keys::kInstances, i, {.buffer = &instanceRing_[i]});
         }
     }
 }
@@ -1611,7 +1611,7 @@ void SceneRuntime::collectRetired(const uint64_t frameIndex) {
 }
 
 void SceneRuntime::retireBuffer(Buffer&& buffer) {
-    if (buffer.handle() == VK_NULL_HANDLE) {
+    if (!buffer) {
         return;
     }
     retired_.push_back({.frame = frameIndex_,
@@ -1696,24 +1696,24 @@ auto SceneRuntime::gpuScenePointers() const -> GPUScenePointers {
         return {};
     }
     GPUScenePointers pointers = collection_->gpuScenePointers();
-    if (entityTransforms_.handle() != VK_NULL_HANDLE) {
+    if (entityTransforms_) {
         pointers.entity_transforms = {entityTransforms_.addr};
     }
-    if (entityMeshGroups_.handle() != VK_NULL_HANDLE) {
+    if (entityMeshGroups_) {
         pointers.entity_mesh_groups = {entityMeshGroups_.addr};
     }
     pointers.entity_prev_transforms = {entityPrevTransforms_.addr};
     pointers.instance_flags = {instanceFlags_.addr};
-    if (jointMatrices_.handle() != VK_NULL_HANDLE) {
+    if (jointMatrices_) {
         pointers.joint_matrices = {jointMatrices_.addr};
     }
-    if (entitySkins_.handle() != VK_NULL_HANDLE) {
+    if (entitySkins_) {
         pointers.entity_skins = {entitySkins_.addr};
     }
-    if (entityBounds_.handle() != VK_NULL_HANDLE) {
+    if (entityBounds_) {
         pointers.entity_bounds = {entityBounds_.addr};
     }
-    if (morphWeights_.handle() != VK_NULL_HANDLE) {
+    if (morphWeights_) {
         pointers.morph_weights = {morphWeights_.addr};
     }
     pointers.joint_stride = jointCapacity_;
@@ -1913,7 +1913,7 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
         return LoadResult::Empty;
     }
     const SceneLoadSettings& settings = lastSettings_;
-    vkw::chk(vkDeviceWaitIdle(ctx_->device.get()));
+    gfx::waitIdle(*ctx_);
 
     rt_.reset();
     collection_ = std::make_unique<SceneCollection>(*ctx_, *bindless_, *upload_);
