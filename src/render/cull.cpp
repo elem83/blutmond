@@ -141,7 +141,7 @@ CullPasses::CullPasses(frame::CreateMode mode, uint32_t maxMeshInstances)
 CullPasses::CullPasses(const Context& ctx, Bindless& bindless, uint32_t maxMeshInstances)
     : bindless_(&bindless),
       maxMeshInstances_(std::max(1U, maxMeshInstances)),
-      work_(createBuffer(ctx, kWorkHeadBytes + (gfx::DeviceSize{maxMeshInstances_} * sizeof(uint2)), kStorageIndirect,
+      work_(createBuffer(ctx, workBufferSize(maxMeshInstances_), kStorageIndirect,
                          MemKind::Device)),
       meshlets_(createBuffer(ctx, listOffset(2), gfx::BufferUsage::Storage, MemKind::Device)),
       bits_(createBuffer(ctx, gfx::DeviceSize{FIRST_PASS_BITFIELD_WORDS} * sizeof(uint32_t),
@@ -208,7 +208,7 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
         graph.addPass(pass == 1 ? "cull_init" : "cull_init_pass2", std::move(usages),
                       [this, pass, workAddr, meshletsAddr, clearBytes](gfx::CommandEncoder& cmd, const rg::PassContext&) {
                           const WorkExpansionHead work{
-                              .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .lock = 0, .args = {workAddr + kWorkHeadBytes}};
+                              .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {workAddr + kWorkHeadBytes}, .owners = {workAddr + kWorkHeadBytes + gfx::DeviceSize{maxMeshInstances_} * sizeof(uint2)}};
                           cmd.updateBuffer(work_, 0, {reinterpret_cast<const std::byte*>(&work), sizeof(work)});
                           if (pass == 1) {
                               cmd.fillBuffer(stats_, 0, sizeof(Readback), 0);
@@ -236,7 +236,7 @@ void CullPasses::record(rg::RenderGraph& graph, const CullRgBuffers& buffers, co
                                     .settings = settings,
                                     .pass = static_cast<uint>(pass),
                                     .args_capacity = maxMeshInstances_,
-                                    .pad = 0};
+                                    .owners_capacity = kOwnersCapacity};
     {
         rg::PassUsageVisitor usages;
         usages.buffer(buffers.work, rg::UsageMode::ReadWrite, kCompute, kStorageReadWrite);

@@ -80,8 +80,10 @@ class CullPasses {
         return maxMeshInstances_;
     }
     // Byte sizes of the registry entries, for the declare-mode (device-less) description.
-    static constexpr auto workBufferSize(uint32_t maxMeshInstances) -> VkDeviceSize {
-        return kWorkHeadBytes + VkDeviceSize{maxMeshInstances} * sizeof(uint2);
+    static constexpr uint32_t kOwnersCapacity = MAX_DISPATCH_GROUPS * CULL_MESHLETS_GROUP_SIZE;
+    static constexpr auto workBufferSize(uint32_t maxMeshInstances) -> gfx::DeviceSize {
+        return kWorkHeadBytes + gfx::DeviceSize{maxMeshInstances} * sizeof(uint2) +
+               gfx::DeviceSize{kOwnersCapacity} * sizeof(uint32_t);
     }
     static constexpr auto meshletBufferSize() -> VkDeviceSize {
         return listOffset(2);
@@ -134,7 +136,7 @@ class CullPasses {
         return kInstancesOffset + (VkDeviceSize{MESHLET_INSTANCE_CAPACITY} * sizeof(MeshletInstance)) +
                (VkDeviceSize{list} * MESHLET_INSTANCE_CAPACITY * sizeof(uint32_t));
     }
-    static constexpr VkDeviceSize kWorkHeadBytes = 32;  // WorkExpansionHead, args follow
+    static constexpr gfx::DeviceSize kWorkHeadBytes = 40;
 
    private:
     Bindless* bindless_;

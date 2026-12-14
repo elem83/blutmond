@@ -39,7 +39,7 @@ struct CsmCullMeshesPush {
     uint cascade;
     uint settings;
     uint args_capacity;
-    uint pad;
+    uint owners_capacity;
 };
 
 struct CsmCullMeshletsPush {

@@ -209,7 +209,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                           [this, workAddr, meshletsAddr](gfx::CommandEncoder& cmd, const rg::PassContext&) {
                               transferResetBarrier(cmd);
                               const WorkExpansionHead work{
-                                  .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .lock = 0, .args = {workAddr + CullPasses::kWorkHeadBytes}};
+                                  .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {workAddr + CullPasses::kWorkHeadBytes}, .owners = {workAddr + CullPasses::kWorkHeadBytes + gfx::DeviceSize{MAX_ENTITIES} * sizeof(uint2)}};
                               cmd.updateBuffer(work_, 0, {reinterpret_cast<const std::byte*>(&work), sizeof(work)});
                               const MeshletInstancesHead head{
                                   .count = 0,
@@ -231,7 +231,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                                          .cascade = cascade,
                                          .settings = in.settings & ~CULL_SETTING_HIZ,
                                          .args_capacity = MAX_ENTITIES,
-                                         .pad = 0};
+                                         .owners_capacity = CullPasses::kOwnersCapacity};
             rg::PassUsageVisitor usages;
             usages.buffer(targets.work, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);

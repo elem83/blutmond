@@ -87,8 +87,9 @@ struct WorkExpansionHead {
     uint dispatchX;
     uint dispatchY;
     uint dispatchZ;
-    uint lock;
+    uint pad;
     BM_PTR(uint2) args;  // (mesh_instance_index, first_thread)
+    BM_PTR(uint) owners;  // args slot per thread
 };
 
 struct MeshletInstancesHead {
@@ -115,7 +116,7 @@ struct CullMeshesPush {
     uint settings;       // CULL_SETTING_*
     uint pass;           // 1 or 2
     uint args_capacity;  // entries in WorkExpansionHead::args
-    uint pad;
+    uint owners_capacity;
 };
 
 struct CullMeshletsPush {
@@ -160,9 +161,10 @@ static_assert(offsetof(WorkExpansionHead, arg_count) == 4);
 static_assert(offsetof(WorkExpansionHead, dispatchX) == 8);
 static_assert(offsetof(WorkExpansionHead, dispatchY) == 12);
 static_assert(offsetof(WorkExpansionHead, dispatchZ) == 16);
-static_assert(offsetof(WorkExpansionHead, lock) == 20);
+static_assert(offsetof(WorkExpansionHead, pad) == 20);
 static_assert(offsetof(WorkExpansionHead, args) == 24);
-static_assert(sizeof(WorkExpansionHead) == 32 && alignof(WorkExpansionHead) == 8);
+static_assert(offsetof(WorkExpansionHead, owners) == 32);
+static_assert(sizeof(WorkExpansionHead) == 40 && alignof(WorkExpansionHead) == 8);
 
 static_assert(offsetof(MeshletInstancesHead, count) == 0);
 static_assert(offsetof(MeshletInstancesHead, overflow) == 4);

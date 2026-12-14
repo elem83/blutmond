@@ -34,17 +34,8 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     uint inGroupIndex = 0;
     uint meshInstanceIndex = 0;
     if (t < threadCount && argCount > 0) {
-        uint lo = 0;
-        uint hi = argCount - 1;
-        while (lo < hi) {
-            const uint mid = (lo + hi + 1) / 2;
-            if (work->args[mid].y <= t) {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        const uint2 arg = work->args[lo];
+        const uint slot = work->owners[t];
+        const uint2 arg = slot < argCount ? work->args[slot] : uint2(0, 0xffffffffu);
         const MeshInstance inst = pc.mesh_instances->instances[arg.x];
         meshletIndex = t - arg.y;
         meshIndex = inst.mesh_index;
