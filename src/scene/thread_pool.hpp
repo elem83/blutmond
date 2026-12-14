@@ -1,6 +1,8 @@
 #pragma once
 #include <condition_variable>
 
+#include "core/move_only_function.hpp"
+
 #include <algorithm>
 #include <deque>
 #include <functional>
@@ -54,7 +56,7 @@ class ThreadPool {
    private:
     void run(const std::stop_token& stop) {
         while (true) {
-            std::move_only_function<void()> job;
+            MoveOnlyFunction<void()> job;
             {
                 std::unique_lock lock{mutex_};
                 if (!cv_.wait(lock, stop, [this] { return !queue_.empty(); })) {
@@ -69,6 +71,6 @@ class ThreadPool {
 
     std::mutex mutex_;
     std::condition_variable_any cv_;
-    std::deque<std::move_only_function<void()>> queue_;
+    std::deque<MoveOnlyFunction<void()>> queue_;
     std::vector<std::jthread> workers_;  // last member: joined first on destruction, while the rest is alive
 };

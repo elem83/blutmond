@@ -1,5 +1,7 @@
 #include "gfx/pipelines.hpp"
 
+#include "core/platform_paths.hpp"
+
 #include <cstdint>
 
 #include <algorithm>
@@ -25,7 +27,7 @@ auto shaderDir() -> std::filesystem::path {
     if (!override.empty()) {
         return override;
     }
-    return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "shaders";
+    return executablePath().parent_path() / "shaders";
 }
 
 void setShaderDir(std::filesystem::path dir) {

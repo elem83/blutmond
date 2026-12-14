@@ -350,10 +350,8 @@ auto missingFeatures(const FeatureSet& f) -> std::vector<std::string> {
     };
     need(f.samplerAnisotropy, "samplerAnisotropy");
     need(f.shaderInt64, "shaderInt64");
-    need(f.geometryShader, "geometryShader");
     need(f.shaderDrawParameters, "shaderDrawParameters");
     need(f.bufferDeviceAddress, "bufferDeviceAddress");
-    need(f.shaderBufferInt64Atomics, "shaderBufferInt64Atomics");
     need(f.scalarBlockLayout, "scalarBlockLayout");
     need(f.runtimeDescriptorArray, "runtimeDescriptorArray");
     need(f.descriptorBindingPartiallyBound, "descriptorBindingPartiallyBound");
@@ -459,6 +457,12 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
         .pEnabledValidationFeatures = enabledValidation.data(),
     };
 
+    VkInstanceCreateFlags instanceFlags = 0;
+    if (hasInstanceExtension(availableInstanceExts, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+        instanceExtensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        instanceFlags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    }
+
     const VkApplicationInfo appInfo{
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "blutmond",
@@ -472,6 +476,7 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
         .pNext = !kValidation ? nullptr
                               : (syncValidation ? static_cast<const void*>(&validationFeatures)
                                                 : static_cast<const void*>(&debugInfo)),
+        .flags = instanceFlags,
         .pApplicationInfo = &appInfo,
         .enabledLayerCount = static_cast<uint32_t>(layers.size()),
         .ppEnabledLayerNames = layers.data(),

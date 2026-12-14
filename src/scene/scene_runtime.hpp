@@ -339,7 +339,7 @@ class SceneRuntime {
     };
     struct Retired {
         uint64_t frame = 0;
-        std::move_only_function<void()> release;
+        MoveOnlyFunction<void()> release;
     };
 
     scene::runtime::RuntimeCore core_;

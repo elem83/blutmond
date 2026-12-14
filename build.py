@@ -14,12 +14,13 @@ def sh(cmd, env=None):
 
 
 def cmake(*defines):
+    generator = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
     args = [
         "cmake",
         "-B",
         str(BUILD),
         "-G",
-        "Ninja",
+        generator,
         "-DCMAKE_BUILD_TYPE=" + ("Debug" if not ARGS.release else "RelWithDebInfo"),
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
         "-DCMAKE_CXX_COMPILER=clang++",

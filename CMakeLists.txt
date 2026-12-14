@@ -11,7 +11,9 @@ if(CCACHE_PROGRAM)
     set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
 endif()
 
-find_program(MOLD_PROGRAM mold)
+if(NOT APPLE)
+    find_program(MOLD_PROGRAM mold)
+endif()
 if(MOLD_PROGRAM)
     include(CheckLinkerFlag)
     check_linker_flag(CXX "-fuse-ld=mold" HAS_MOLD)
@@ -131,7 +133,7 @@ target_link_libraries(imgui PUBLIC glfw volk::volk)
 function(blutmond_pch target)
     target_precompile_headers(${target} PRIVATE
         <volk.h> <vk_mem_alloc.h> <glm/glm.hpp>
-        <vector> <string_view> <string> <memory>)
+        <vector> <iterator> <string_view> <string> <memory>)
 endfunction()
 
 # core: shader-shared data layouts and CPU scene data, no Vulkan.

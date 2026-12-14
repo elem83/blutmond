@@ -218,16 +218,15 @@ auto gatherScenePaths(std::string_view primary, std::span<const std::string> add
 auto loadSceneSet(std::span<const std::string> paths, const SceneLimits& limits, MergeStats* stats)
     -> std::expected<CpuScene, std::string> {
     using Result = std::expected<CpuScene, std::string>;
-    std::vector<std::future<Result>> jobs;
+    std::vector<std::future<Result>> jobs(paths.size());
     std::vector<double> seconds(paths.size(), 0.0);
-    jobs.reserve(paths.size());
     for (size_t i = 0; i < paths.size(); ++i) {
-        jobs.push_back(std::async(std::launch::async, [&paths, &seconds, i]() -> Result {
+        jobs[i] = std::async(std::launch::async, [&paths, &seconds, i]() -> Result {
             const auto t0 = std::chrono::steady_clock::now();
             auto r = loadGltf(std::filesystem::path{paths[i]});
             seconds[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             return r;
-        }));
+        });
     }
     std::vector<CpuScene> scenes;
     scenes.reserve(paths.size());

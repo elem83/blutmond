@@ -89,7 +89,7 @@ auto runBcCook(const RenderSettings& settings) -> int {
     const scene::CookStats stats =
         scene::cookTextures(paths, settings.maxTextureSize, settings.textureCacheDir, /*pruneDays=*/30);
     std::println("bc-cook: {} encoded, {} skipped, {} failed, {} pruned, {:.1f}s, cache '{}'", stats.encoded,
-                 stats.skipped, stats.failed, stats.pruned, stats.seconds, settings.textureCacheDir);
+                 stats.skipped, stats.failed, stats.pruned, stats.seconds, settings.textureCacheDir.string());
     return stats.failed == 0 ? 0 : 1;
 }
 
