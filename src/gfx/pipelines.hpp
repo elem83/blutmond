@@ -50,7 +50,8 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, const Shad
 auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                               const char* vertEntry, const char* fragEntry, Format colorFormat) -> Pipeline;
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module, const char* vertEntry,
-                          const char* fragEntry, Format colorFormat, Format depthFormat, bool depthWrite = true) -> Pipeline;
+                          const char* fragEntry, Format colorFormat, Format depthFormat, bool depthWrite = true,
+                          const BlendDesc& blend = {}) -> Pipeline;
 
 }
 

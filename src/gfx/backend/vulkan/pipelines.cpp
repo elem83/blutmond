@@ -219,7 +219,7 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, const Shad
 
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                           const char* vertEntry, const char* fragEntry, Format colorFormat, Format depthFormat,
-                          bool depthWrite) -> Pipeline {
+                          bool depthWrite, const BlendDesc& blend) -> Pipeline {
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{stage(VK_SHADER_STAGE_VERTEX_BIT, module, vertEntry),
                                                                 stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry)};
     FixedState fixed;
@@ -230,10 +230,15 @@ auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const Sh
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
     const VkPipelineDepthStencilStateCreateInfo depthStencil{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        .depthTestEnable = VK_TRUE,
+        .depthTestEnable = depthFormat == Format::Undefined ? VK_FALSE : VK_TRUE,
         .depthWriteEnable = depthWrite ? VK_TRUE : VK_FALSE,
         .depthCompareOp = VK_COMPARE_OP_GREATER,
     };
+    const VkPipelineColorBlendAttachmentState blendAttachment = blendState(blend);
+    const VkPipelineColorBlendStateCreateInfo blendCi{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &blendAttachment};
     const VkFormat vkColorFormat = backend::vulkan::toVkFormat(colorFormat);
     const VkPipelineRenderingCreateInfo rendering{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
@@ -252,7 +257,7 @@ auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const Sh
         .pRasterizationState = &fixed.raster,
         .pMultisampleState = &fixed.msaa,
         .pDepthStencilState = &depthStencil,
-        .pColorBlendState = &fixed.blend,
+        .pColorBlendState = &blendCi,
         .pDynamicState = &fixed.dynamic,
         .layout = reinterpret_cast<VkPipelineLayout>(backend::vulkan::vkBindlessLayout(bindless)),
     };

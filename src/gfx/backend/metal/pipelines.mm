@@ -270,9 +270,10 @@ auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, cons
 
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                           const char* vertEntry, const char* fragEntry, Format colorFormat, Format depthFormat,
-                          bool depthWrite) -> Pipeline {
+                          bool depthWrite, const BlendDesc& blend) -> Pipeline {
     std::array<ColorAttachmentDesc, kMaxMeshColorAttachments> colors{};
     colors[0].format = colorFormat;
+    colors[0].blend = blend;
     return createRenderPipeline(ctx, bindless, module, vertEntry, fragEntry, colors, 1, depthFormat, depthWrite);
 }
 
