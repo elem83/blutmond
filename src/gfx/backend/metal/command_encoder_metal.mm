@@ -84,6 +84,7 @@ MetalCommandEncoder::~MetalCommandEncoder() {
         [fence_ release];
     }
     if (pushPool_ != nil) {
+        enqueueResidencyRemoval(pushPool_);
         [pushPool_ release];
     }
     if (allocator_ != nil) {
@@ -337,7 +338,10 @@ void MetalCommandEncoder::dispatchIndirect(const Buffer& buffer, DeviceSize offs
                            size:12];
     commitCurrentAndWait();
     const auto* counts = static_cast<const uint32_t*>([staging contents]);
-    dispatch(counts[0], counts[1], counts[2]);
+    const std::array<uint32_t, 3> groupCounts{counts[0], counts[1], counts[2]};
+    enqueueResidencyRemoval(staging);
+    [staging release];
+    dispatch(groupCounts[0], groupCounts[1], groupCounts[2]);
 }
 
 void MetalCommandEncoder::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) {
@@ -503,6 +507,8 @@ void MetalCommandEncoder::fillBuffer(const Buffer& buffer, DeviceSize offset, De
                        toBuffer:mtl
             destinationOffset:static_cast<NSUInteger>(offset)
                            size:length];
+    enqueueResidencyRemoval(staging);
+    [staging release];
 }
 
 void MetalCommandEncoder::updateBuffer(const Buffer& buffer, DeviceSize offset, std::span<const std::byte> data) {
@@ -524,6 +530,8 @@ void MetalCommandEncoder::updateBuffer(const Buffer& buffer, DeviceSize offset, 
                        toBuffer:mtl
             destinationOffset:static_cast<NSUInteger>(offset)
                            size:data.size()];
+    enqueueResidencyRemoval(staging);
+    [staging release];
 }
 
 namespace {

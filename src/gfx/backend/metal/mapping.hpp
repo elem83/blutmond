@@ -65,6 +65,9 @@ auto mtViewTexture(const ImageView& view) -> id<MTLTexture>;
 auto mtSampler(const Sampler& sampler) -> id<MTLSamplerState>;
 
 void registerResident(const Context& ctx, id object);
+void setResidencySet(id<MTLResidencySet> set);
+void enqueueResidencyRemoval(id object);
+void drainResidencyRemovals();
 
 auto makeBufferHandle(MetalBufferImpl impl) -> Buffer;
 auto makeImageHandle(MetalImageImpl impl, const ImageDesc& desc) -> Image;
