@@ -38,15 +38,22 @@ auto signalSemaphore(dispatch_semaphore_t semaphore) -> void {
 
 auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Context {
     (void)windowOrNull;
-    (void)config;
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> adoptedQueue = nil;
+    if (config.adopted != nullptr) {
+        const auto adopted = std::static_pointer_cast<backend::metal::MetalAdopted>(config.adopted);
+        device = adopted->device;
+        adoptedQueue = adopted->queue;
+    } else {
+        device = MTLCreateSystemDefaultDevice();
+    }
     if (device == nil) {
         std::println(stderr, "metal: no Metal device available");
         std::exit(1);
     }
     auto impl = std::make_unique<backend::metal::MetalContextImpl>();
     impl->device = device;
-    impl->queue = [device newCommandQueue];
+    impl->queue = adoptedQueue != nil ? adoptedQueue : [device newCommandQueue];
     if (impl->queue == nil) {
         std::println(stderr, "metal: failed to create command queue");
         std::exit(1);

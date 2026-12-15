@@ -25,6 +25,16 @@ struct MetalPipelineImpl {
     bool hasDepth = false;
     id<MTLBuffer> argumentBuffers[2] = {nil, nil};
     uint64_t argumentGeneration[2] = {UINT64_MAX, UINT64_MAX};
+    id<MTLFunction> vertArgumentFunction = nil;
+    id<MTLArgumentEncoder> vertArgumentEncoder = nil;
+    std::string vertLayoutKey;
+    id<MTLFunction> fragArgumentFunction = nil;
+    id<MTLArgumentEncoder> fragArgumentEncoder = nil;
+    std::string fragLayoutKey;
+    id<MTLBuffer> vertArgumentBuffers[2] = {nil, nil};
+    uint64_t vertArgumentGeneration[2] = {UINT64_MAX, UINT64_MAX};
+    id<MTLBuffer> fragArgumentBuffers[2] = {nil, nil};
+    uint64_t fragArgumentGeneration[2] = {UINT64_MAX, UINT64_MAX};
 };
 
 class MetalCommandEncoder final : public CommandEncoder {
@@ -99,6 +109,8 @@ class MetalCommandEncoder final : public CommandEncoder {
     id<MTL4ComputeCommandEncoder> computeEnc_ = nil;
     id<MTL4RenderCommandEncoder> renderEnc_ = nil;
     id<MTL4ArgumentTable> table_ = nil;
+    id<MTL4ArgumentTable> tableVert_ = nil;
+    id<MTL4ArgumentTable> tableFrag_ = nil;
     id<MTLFence> fence_ = nil;
     bool fenceDirty_ = false;
     id<MTLBuffer> pushPool_ = nil;
@@ -115,5 +127,9 @@ class MetalCommandEncoder final : public CommandEncoder {
 
 auto fillArgumentBuffer(const Context& ctx, MetalPipelineImpl& pipeline, Bindless& bindless, uint32_t parity)
     -> id<MTLBuffer>;
+
+auto fillStageArgumentBuffer(const Context& ctx, const std::string& layoutKey, id<MTLFunction> function,
+                             id<MTLArgumentEncoder>& encoderSlot, id<MTLBuffer> buffers[2], uint64_t generations[2],
+                             Bindless& bindless, uint32_t parity) -> id<MTLBuffer>;
 
 }  // namespace gfx::backend::metal

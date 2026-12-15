@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 project(blutmond VERSION 0.1.0 LANGUAGES CXX)
 if(APPLE)
+    enable_language(OBJC)
     enable_language(OBJCXX)
 endif()
 

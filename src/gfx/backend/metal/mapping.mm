@@ -234,4 +234,11 @@ auto toMTLPixelFormat(const Format format) -> MTLPixelFormat {
     }
 }
 
+auto makeAdoptedMetal(void* device, void* queue) -> std::shared_ptr<void> {
+    auto adopted = std::make_shared<MetalAdopted>();
+    adopted->device = (__bridge id<MTLDevice>)device;
+    adopted->queue = queue != nullptr ? (__bridge id<MTLCommandQueue>)queue : nil;
+    return adopted;
+}
+
 }  // namespace gfx::backend::metal

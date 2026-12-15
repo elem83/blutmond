@@ -243,6 +243,12 @@ auto createRenderPipeline(const Context& ctx, const Bindless& bindless, const Sh
         impl.argumentFunction = vertFunction;
         impl.layoutKey = vertKey;
     }
+    impl.vertArgumentFunction = vertFunction;
+    impl.vertLayoutKey = vertKey;
+    if (fragEntry != nullptr) {
+        impl.fragArgumentFunction = fragFunction;
+        impl.fragLayoutKey = fragKey;
+    }
     impl.depthWrite = depthWrite;
     impl.hasDepth = depthFormat != Format::Undefined;
     return makePipelineHandle(std::move(impl));
@@ -279,27 +285,28 @@ auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const Sh
 
 namespace backend::metal {
 
-auto fillArgumentBuffer(const Context& ctx, MetalPipelineImpl& pipeline, Bindless& bindless, uint32_t parity)
-    -> id<MTLBuffer> {
+auto fillStageArgumentBuffer(const Context& ctx, const std::string& layoutKey, id<MTLFunction> function,
+                             id<MTLArgumentEncoder>& encoderSlot, id<MTLBuffer> buffers[2], uint64_t generations[2],
+                             Bindless& bindless, uint32_t parity) -> id<MTLBuffer> {
     const uint32_t slot = parity % 2;
-    if (pipeline.argumentBuffers[slot] != nil && pipeline.argumentGeneration[slot] == bindless.generation()) {
-        return pipeline.argumentBuffers[slot];
+    if (buffers[slot] != nil && generations[slot] == bindless.generation()) {
+        return buffers[slot];
     }
-    const MetalEntryLayout* layout = metalEntryLayout(pipeline.layoutKey);
-    if (layout == nullptr || pipeline.argumentFunction == nil) {
+    const MetalEntryLayout* layout = metalEntryLayout(layoutKey);
+    if (layout == nullptr || function == nil) {
         return nil;
     }
     if (layout->members.empty()) {
         return nil;
     }
-    if (pipeline.argumentEncoder == nil) {
-        pipeline.argumentEncoder = [[pipeline.argumentFunction newArgumentEncoderWithBufferIndex:0] retain];
+    if (encoderSlot == nil) {
+        encoderSlot = [[function newArgumentEncoderWithBufferIndex:0] retain];
     }
-    id<MTLArgumentEncoder> encoder = pipeline.argumentEncoder;
+    id<MTLArgumentEncoder> encoder = encoderSlot;
     if (encoder == nil) {
         return nil;
     }
-    id<MTLDevice> device = [pipeline.argumentFunction device];
+    id<MTLDevice> device = [function device];
     static id<MTLDevice> dummyDevice = nil;
     static id<MTLTexture> dummyTexture = nil;
     static id<MTLSamplerState> dummySampler = nil;
@@ -444,13 +451,19 @@ auto fillArgumentBuffer(const Context& ctx, MetalPipelineImpl& pipeline, Bindles
             [target release];
         }
     }
-    if (pipeline.argumentBuffers[slot] != nil) {
-        enqueueResidencyRemoval(pipeline.argumentBuffers[slot]);
-        [pipeline.argumentBuffers[slot] release];
+    if (buffers[slot] != nil) {
+        enqueueResidencyRemoval(buffers[slot]);
+        [buffers[slot] release];
     }
-    pipeline.argumentBuffers[slot] = [buffer retain];
-    pipeline.argumentGeneration[slot] = bindless.generation();
+    buffers[slot] = [buffer retain];
+    generations[slot] = bindless.generation();
     return buffer;
+}
+
+auto fillArgumentBuffer(const Context& ctx, MetalPipelineImpl& pipeline, Bindless& bindless, uint32_t parity)
+    -> id<MTLBuffer> {
+    return fillStageArgumentBuffer(ctx, pipeline.layoutKey, pipeline.argumentFunction, pipeline.argumentEncoder,
+                                   pipeline.argumentBuffers, pipeline.argumentGeneration, bindless, parity);
 }
 
 }  // namespace backend::metal
