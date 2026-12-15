@@ -2,7 +2,12 @@
 
 #ifdef __SLANG__
 
-#define BM_PTR(T) T*
+struct BMRef {
+    uint slot;
+    uint elem;
+};
+
+#define BM_REF(T) BMRef
 
 #else
 
@@ -23,17 +28,18 @@ using float3x3 = glm::mat3;
 using float4x4 = glm::mat4;
 
 template <typename T>
-struct DevicePtr {
-    uint64_t address = 0;
+struct DeviceRef {
+    uint32_t slot = 0xFFFFFFFFU;
+    uint32_t elem = 0;
 
-    constexpr auto operator==(const DevicePtr&) const -> bool = default;
+    constexpr auto operator==(const DeviceRef&) const -> bool = default;
     explicit constexpr operator bool() const {
-        return address != 0;
+        return slot != 0xFFFFFFFFU;
     }
 };
-static_assert(sizeof(DevicePtr<int>) == sizeof(uint64_t));
+static_assert(sizeof(DeviceRef<int>) == sizeof(uint64_t) && alignof(DeviceRef<int>) == 4);
 
-#define BM_PTR(T) DevicePtr<T>
+#define BM_REF(T) DeviceRef<T>
 
 #endif  // __SLANG__
 

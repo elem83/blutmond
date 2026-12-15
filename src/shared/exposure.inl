@@ -8,10 +8,10 @@ constexpr uint EXPOSURE_GROUP_SIZE = 16U;
 #endif
 
 struct ExposurePush {
-    BM_PTR(GlobalData) globals;
-    BM_PTR(uint) histogram;
-    BM_PTR(AutoExposureState) previous;
-    BM_PTR(AutoExposureState) current;
+    BM_REF(GlobalData) globals;
+    BM_REF(uint) histogram;
+    BM_REF(AutoExposureState) previous;
+    BM_REF(AutoExposureState) current;
     uint hdr_slot;
     float dt;
     float speed;

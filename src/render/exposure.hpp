@@ -13,7 +13,6 @@
 #include "vkwrapper.hpp"
 
 #include <array>
-#include <volk.h>
 
 class Exposure {
    public:
@@ -28,20 +27,33 @@ class Exposure {
     auto stateBuffer(uint32_t index) const -> const Buffer& {
         return state_[index];
     }
-    static constexpr auto histogramSize() -> VkDeviceSize {
+    auto histogramRef(const Buffer& buffer) const -> DeviceRef<uint> {
+        return buffer.impl == histogram_.impl ? DeviceRef<uint>{.slot = histogramSlot_, .elem = 0} : DeviceRef<uint>{};
+    }
+    auto stateRef(const Buffer& buffer) const -> DeviceRef<AutoExposureState> {
+        for (uint32_t i = 0; i < 2; ++i) {
+            if (buffer.impl == state_[i].impl) {
+                return {.slot = stateSlots_[i], .elem = 0};
+            }
+        }
+        return {};
+    }
+    static constexpr auto histogramSize() -> gfx::DeviceSize {
         return kExposureBinCount * sizeof(uint32_t);
     }
-    static constexpr auto stateSize() -> VkDeviceSize {
+    static constexpr auto stateSize() -> gfx::DeviceSize {
         return sizeof(AutoExposureState);
     }
 
     void record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle visbuffer, rg::BufferHandle histogram,
-                rg::BufferHandle previousState, rg::BufferHandle currentState, float dt, VkDeviceAddress globals);
+                rg::BufferHandle previousState, rg::BufferHandle currentState, float dt, DeviceRef<GlobalData> globals);
 
    private:
     Bindless* bindless_;
-    vkw::Pipeline histogramPipeline_;
-    vkw::Pipeline averagePipeline_;
+    Pipeline histogramPipeline_;
+    Pipeline averagePipeline_;
     Buffer histogram_;
     std::array<Buffer, 2> state_;
+    uint32_t histogramSlot_ = 0xFFFFFFFFU;
+    std::array<uint32_t, 2> stateSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
 };

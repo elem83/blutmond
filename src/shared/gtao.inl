@@ -10,7 +10,7 @@ constexpr uint GTAO_PUSH_HISTORY_VALID = 1U;
 #endif
 
 struct GtaoPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     uint depth_slot;
     uint normal_slot;
     uint src_slot;

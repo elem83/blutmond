@@ -9,18 +9,19 @@ struct Mesh
 
 struct SpikePush
 {
-    BM_PTR(Mesh) mesh;
+    BM_REF(Mesh) mesh;
     uint64_t*    counters; // device pointer to 64-bit atomics
     uint         texture_index;
     uint         sampler_index;
 };
 [[vk::push_constant]] ConstantBuffer<SpikePush> push;
 
-[[vk::binding(0, 0)]] Texture2D<float4>               tex[];
-[[vk::binding(1, 0)]] SamplerState                    smp[];
+[[vk::binding(0, 0)]] Texture2D<float4>               tex[16384];
+[[vk::binding(1, 0)]] SamplerState                    smp[64];
 [[vk::binding(3, 0)]] RaytracingAccelerationStructure tlas;
 [[vk::binding(4, 0)]] RWStructuredBuffer<uint64_t>    packed_counter;
 [[vk::binding(5, 0)]] RWStructuredBuffer<float4>      results;
+[[vk::binding(41, 0)]] StructuredBuffer<Mesh>          spikeMeshes[64];
 
 struct MeshVertex
 {
@@ -35,12 +36,12 @@ void spike_mesh(
     OutputVertices<MeshVertex, 64> verts,
     OutputIndices<uint3, 64> tris)
 {
-    Mesh m = *push.mesh;
+    Mesh m = spikeMeshes[push.mesh.slot][push.mesh.elem];
     SetMeshOutputCounts(min(m.vertex_count, 64u), min(m.triangle_count, 64u));
     for (uint i = tid; i < 64; i += 32)
     {
         float f = float(i);
-        verts[i].position = float4(f, f, 0.0, 1.0);
+        verts[i] = MeshVertex(float4(f, f, 0.0, 1.0));
         tris[i] = uint3(i, (i + 1) % 64, (i + 2) % 64);
     }
 }

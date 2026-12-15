@@ -128,11 +128,11 @@ void initEncoders() {
 
 }  // namespace
 
-auto bcFormatFor(BcUsage usage, bool srgb) -> VkFormat {
+auto bcFormatFor(BcUsage usage, bool srgb) -> gfx::Format {
     if (usage == BcUsage::Normal) {
-        return VK_FORMAT_BC5_UNORM_BLOCK;
+        return gfx::Format::Bc5UnormBlock;
     }
-    return srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+    return srgb ? gfx::Format::Bc7SrgbBlock : gfx::Format::Bc7UnormBlock;
 }
 
 auto encodeBc(std::span<const std::uint8_t> rgba, std::uint32_t width, std::uint32_t height, BcUsage usage, bool srgb)
@@ -243,7 +243,7 @@ auto loadBcCached(std::span<const std::uint8_t> rgba, std::uint32_t width, std::
         return std::nullopt;
     }
     BcImage cached;
-    cached.format = static_cast<VkFormat>(header.format);
+    cached.format = static_cast<gfx::Format>(header.format);
     cached.width = header.width;
     cached.height = header.height;
     cached.mips = header.mips;

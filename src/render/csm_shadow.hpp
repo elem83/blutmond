@@ -14,9 +14,8 @@
 #include <array>
 #include <glm/glm.hpp>
 #include <optional>
-#include <volk.h>
 
-inline constexpr VkFormat kCsmDepthFormat = VK_FORMAT_D32_SFLOAT;
+inline constexpr gfx::Format kCsmDepthFormat = gfx::Format::D32Sfloat;
 
 struct CsmOptions {
     uint32_t size = 2048;
@@ -34,12 +33,12 @@ struct CsmRgTargets {
 };
 
 struct CsmRgInputs {
-    VkDeviceAddress globals = 0;
-    VkDeviceAddress meshInstances = 0;
+    DeviceRef<GlobalData> globals{};
+    DeviceRef<MeshInstancesHead> meshInstances{};
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;
     uint32_t settings = 0;
-    VkDeviceAddress instanceMaterials = 0;
+    DeviceRef<uint> instanceMaterials{};
     uint32_t frameSlot = 0;
     glm::mat4 cameraViewProj{1.0F};
     glm::vec3 sunDirection{0.0F, 1.0F, 0.0F};
@@ -56,10 +55,10 @@ class CsmShadow final : public ScreenResources {
     CsmShadow(frame::CreateMode mode, const CsmOptions& options);
     ~CsmShadow() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
     void record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in);
-    auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> VkDeviceAddress;
+    auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> DeviceRef<CsmData>;
 
     auto dataBuffer() const -> const Buffer& {
         return data_[0];
@@ -91,14 +90,8 @@ class CsmShadow final : public ScreenResources {
     auto samplerSlot() const -> uint32_t {
         return samplerSlot_;
     }
-    auto dataAddressForSlot(uint32_t slot) const -> VkDeviceAddress {
-        if (ctx_ == nullptr) {
-            return 0x2000U + static_cast<VkDeviceAddress>(slot % kFramesInFlight) * sizeof(CsmData);
-        }
-        return data_[slot % kFramesInFlight].addr;
-    }
-    auto ringAddress(uint32_t frameSlot) const -> VkDeviceAddress {
-        return dataAddressForSlot(frameSlot);
+    auto dataRefForSlot(uint32_t slot) const -> DeviceRef<CsmData> {
+        return {.slot = dataSlots_[slot % kFramesInFlight], .elem = 0};
     }
 
    private:
@@ -115,7 +108,7 @@ class CsmShadow final : public ScreenResources {
 
     std::array<Image, CSM_MAX_CASCADES> depth_{};
     std::array<uint32_t, CSM_MAX_CASCADES> depthSlots_{};
-    vkw::Sampler sampler_;
+    Sampler sampler_;
     uint32_t samplerSlot_ = 0;
 
     Buffer work_;
@@ -123,15 +116,21 @@ class CsmShadow final : public ScreenResources {
     Buffer commands_;
     std::array<Buffer, kFramesInFlight> data_{};
 
-    vkw::Pipeline cullMeshes_;
-    vkw::Pipeline cullMeshlets_;
-    vkw::Pipeline writeCommands_;
-    vkw::Pipeline opaque_;
-    vkw::Pipeline masked_;
-    vkw::Pipeline rasterOpaque_;
-    vkw::Pipeline rasterMasked_;
+    Pipeline cullMeshes_;
+    Pipeline cullMeshlets_;
+    Pipeline writeCommands_;
+    Pipeline opaque_;
+    Pipeline masked_;
+    Pipeline rasterOpaque_;
+    Pipeline rasterMasked_;
 
-    VkDeviceAddress workAddr_ = 0;
-    VkDeviceAddress meshletsAddr_ = 0;
-    VkDeviceAddress commandsAddr_ = 0;
+    uint32_t workHeadSlot_ = 0xFFFFFFFFU;
+    uint32_t workUint2Slot_ = 0xFFFFFFFFU;
+    uint32_t workUintSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletHeadSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletInstanceSlot_ = 0xFFFFFFFFU;
+    uint32_t meshletsUintSlot_ = 0xFFFFFFFFU;
+    uint32_t commandsSlot_ = 0xFFFFFFFFU;
+    uint32_t commandsUintSlot_ = 0xFFFFFFFFU;
+    std::array<uint32_t, kFramesInFlight> dataSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
 };

@@ -14,7 +14,6 @@
 #include <array>
 #include <span>
 #include <string>
-#include <volk.h>
 
 struct LightsUse {
     ResId res = 0;
@@ -22,8 +21,8 @@ struct LightsUse {
 };
 
 struct LightsFrame {
-    VkDeviceAddress lights = 0;
-    VkDeviceAddress lightsMask = 0;
+    DeviceRef<GpuLight> lights{};
+    DeviceRef<uint> lightsMask{};
     uint32_t count = 0;
     bool valid = false;
 };
@@ -46,9 +45,9 @@ class LightsPool {
         return count_;
     }
 
-    void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, VkDeviceAddress globals);
+    void recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, DeviceRef<GlobalData> globals);
     // Byte size of one ring slot, for the registry entry (the same in declare and device mode).
-    static constexpr auto bufferSize() -> VkDeviceSize {
+    static constexpr auto bufferSize() -> gfx::DeviceSize {
         return sizeof(LightsRegion);
     }
 
@@ -58,7 +57,9 @@ class LightsPool {
 
    private:
     Bindless* bindless_ = nullptr;
-    vkw::Pipeline cullPipeline_;
+    Pipeline cullPipeline_;
     uint32_t count_ = 0;
     std::array<Buffer, kFramesInFlight> buffers_;
+    std::array<uint32_t, kFramesInFlight> lightsSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    std::array<uint32_t, kFramesInFlight> maskSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
 };

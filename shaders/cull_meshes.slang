@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/cull_util.slang"
 
 [[vk::push_constant]] CullMeshesPush pc;
@@ -6,29 +7,30 @@
 [numthreads(64, 1, 1)]
 void cullMeshes(uint3 tid : SV_DispatchThreadID)
 {
-    MeshInstancesHead* head = pc.mesh_instances;
+    BMRef head = pc.mesh_instances;
+    const MeshInstancesHead instancesHead = bmLoadMeshInstancesHead(head);
     const uint index = tid.x;
-    if (index >= head->count) {
+    if (index >= instancesHead.count) {
         return;
     }
-    const MeshInstance inst = head->instances[index];
+    const MeshInstance inst = bmLoadMeshInstance(instancesHead.instances, index);
     if ((inst.flags & MESH_INSTANCE_FLAG_TRANSPARENT) != 0u) {
         return;  // glass / forward list: drawn by the transparency pass, never in the visbuffer
     }
-    GlobalData* g = pc.globals;
-    GPUMesh* meshes = g->scene.meshes;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    BMRef meshes = g.scene.meshes;
 
-    const uint meshletCount = meshes[inst.mesh_index].meshlet_count;
+    const uint meshletCount = bmLoadMesh(meshes, inst.mesh_index).meshlet_count;
     if (meshletCount == 0) {
         return;
     }
 
     if ((pc.settings & CULL_SETTING_DISABLE_CULLING) == 0) {
-        const Transform3x4 xf = g->scene.entity_transforms[inst.entity_index];
-        const bool skinned = meshes[inst.mesh_index].joints != nullptr;
-        WorldSphere s = transformSphere(xf, meshes[inst.mesh_index].bounding_sphere, inst.radius_scale);
-        if (skinned && g->scene.entity_bounds != nullptr) {
-            const float4 bounds = g->scene.entity_bounds[inst.entity_index];
+        const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, inst.entity_index);
+        const bool skinned = !bmIsNull(bmLoadMesh(meshes, inst.mesh_index).joints);
+        WorldSphere s = transformSphere(xf, bmLoadMesh(meshes, inst.mesh_index).bounding_sphere, inst.radius_scale);
+        if (skinned && !bmIsNull(g.scene.entity_bounds)) {
+            const float4 bounds = bmLoadFloat4(g.scene.entity_bounds, inst.entity_index);
             if (bounds.w > 0.0) {
                 s.center = bounds.xyz;
                 s.radius = bounds.w;
@@ -38,34 +40,37 @@ void cullMeshes(uint3 tid : SV_DispatchThreadID)
         }
         if (!sphereInFrustum(g, s)) {
             if (statsEnabled(g, pc.pass)) {
-                InterlockedAdd(g->readback->meshes_culled_frustum, 1);
+                bmReadbackAddMeshesFrustum(g.readback, 1);
             }
             return;
         }
-        if ((pc.settings & CULL_SETTING_HIZ) != 0 && (pc.settings & CULL_SETTING_NO_HIZ_MESHES) == 0 && !skinned && hizOccludedMesh(g, xf, meshes[inst.mesh_index].aabb, pc.pass)) {
+        if ((pc.settings & CULL_SETTING_HIZ) != 0 && (pc.settings & CULL_SETTING_NO_HIZ_MESHES) == 0 && !skinned && hizOccludedMesh(g, xf, bmLoadMesh(meshes, inst.mesh_index).aabb, pc.pass)) {
             if (statsEnabled(g, pc.pass)) {
-                InterlockedAdd(g->readback->meshes_culled_occlusion, 1);
+                bmReadbackAddMeshesOcclusion(g.readback, 1);
             }
             return;
         }
     }
 
-    WorkExpansionHead* work = pc.work;
-    uint64_t old;
-    InterlockedAdd(work->counter, (uint64_t(1) << 32) | uint64_t(meshletCount), old);
-    const uint slot = uint(old >> 32);
-    const uint firstThread = uint(old);
+    BMRef work = pc.work;
+    const WorkExpansionHead workHead = bmLoadWorkHead(work);
+    const uint firstThread = bmWorkAddThreadCount(work, meshletCount);
+    const uint slot = bmWorkAddArgCount(work, 1);
 
     if (slot >= pc.args_capacity) {
-        InterlockedOr(pc.meshlet_head->overflow, CULL_OVERFLOW_ARGS);
+        bmMeshletHeadOrOverflow(pc.meshlet_head, CULL_OVERFLOW_ARGS);
         return;
     }
-    work->args[slot] = uint2(index, firstThread);
+    bmStoreUint2(workHead.args, slot, uint2(index, firstThread));
+    const uint writable = min(meshletCount, pc.owners_capacity - min(firstThread, pc.owners_capacity));
+    for (uint i = 0; i < writable; ++i) {
+        bmStoreUint(workHead.owners, firstThread + i, slot);
+    }
 
     const uint total = firstThread + meshletCount;
     const uint groups = (total + CULL_MESHLETS_GROUP_SIZE - 1) / CULL_MESHLETS_GROUP_SIZE;
     if (groups > MAX_DISPATCH_GROUPS || total < firstThread) {
-        InterlockedOr(pc.meshlet_head->overflow, CULL_OVERFLOW_WORK);
+        bmMeshletHeadOrOverflow(pc.meshlet_head, CULL_OVERFLOW_WORK);
     }
-    InterlockedMax(work->dispatchX, min(groups, MAX_DISPATCH_GROUPS));
+    bmWorkMaxDispatchX(work, min(groups, MAX_DISPATCH_GROUPS));
 }

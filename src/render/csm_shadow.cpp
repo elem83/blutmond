@@ -11,50 +11,44 @@ using vkw::chk;
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-constexpr VkPipelineStageFlags2 kTransfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-constexpr VkAccessFlags2 kRead = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-constexpr VkAccessFlags2 kWrite = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-constexpr VkAccessFlags2 kReadWrite = kRead | kWrite;
-constexpr VkBufferUsageFlags kStorageIndirect = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
+constexpr gfx::Stage kTransfer = gfx::Stage::AllTransfer;
+constexpr gfx::Access kRead = gfx::Access::ShaderStorageRead;
+constexpr gfx::Access kWrite = gfx::Access::ShaderStorageWrite;
+constexpr gfx::Access kReadWrite = kRead | kWrite;
+constexpr gfx::BufferUsage kStorageIndirect = gfx::BufferUsage::Storage | gfx::BufferUsage::Indirect;
 
-void bindCompute(VkCommandBuffer cmd, const Bindless& bindless) {
-    const VkDescriptorSet set = bindless.set();
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless.pipelineLayout(), 0, 1, &set, 0, nullptr);
+void bindCompute(gfx::CommandEncoder& cmd, const Bindless& bindless) {
+    cmd.bindBindless(gfx::BindPoint::Compute);
 }
 
 template <typename T>
-void pushCompute(VkCommandBuffer cmd, const Bindless& bindless, VkPipeline pipeline, const T& push) {
+void pushCompute(gfx::CommandEncoder& cmd, const Bindless& bindless, const Pipeline& pipeline, const T& push) {
     bindCompute(cmd, bindless);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    vkCmdPushConstants(cmd, bindless.pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(T), &push);
+    cmd.bindPipeline(pipeline);
+    cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(T)});
 }
 
-auto samplerCreate() -> VkSamplerCreateInfo {
-    return {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-            .magFilter = VK_FILTER_LINEAR,
-            .minFilter = VK_FILTER_LINEAR,
-            .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-            .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-            .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-            .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+auto samplerCreate() -> SamplerDesc {
+    return {.magFilter = gfx::Filter::Linear,
+            .minFilter = gfx::Filter::Linear,
+            .mipmapMode = gfx::MipmapMode::Nearest,
+            .addressU = gfx::AddressMode::ClampToEdge,
+            .addressV = gfx::AddressMode::ClampToEdge,
+            .addressW = gfx::AddressMode::ClampToEdge,
             .maxLod = 0.0F};
 }
 
-void transferResetBarrier(VkCommandBuffer cmd) {
-    const VkMemoryBarrier2 barrier{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-        .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
-                        VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT |
-                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
-        .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
-                         VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-        .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT};
-    const VkDependencyInfo dep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                               .memoryBarrierCount = 1,
-                               .pMemoryBarriers = &barrier};
-    vkCmdPipelineBarrier2(cmd, &dep);
+void transferResetBarrier(gfx::CommandEncoder& cmd) {
+    cmd.pipelineBarriers({}, {},
+                         {gfx::MemoryBarrier{.srcStage = gfx::Stage::AllTransfer | gfx::Stage::ComputeShader |
+                                                         gfx::Stage::DrawIndirect | gfx::Stage::MeshShader |
+                                                         gfx::Stage::FragmentShader | gfx::Stage::VertexShader,
+                                             .srcAccess = gfx::Access::TransferWrite | gfx::Access::ShaderStorageRead |
+                                                          gfx::Access::ShaderStorageWrite |
+                                                          gfx::Access::IndirectCommandRead,
+                                             .dstStage = gfx::Stage::AllTransfer,
+                                             .dstAccess = gfx::Access::TransferWrite}});
 }
 
 }
@@ -64,11 +58,11 @@ CsmShadow::CsmShadow(frame::CreateMode mode, const CsmOptions& options)
     assert(mode == frame::CreateMode::Declare);
     size_ = std::clamp(options_.size, 256U, 4096U);
     cascadeCount_ = std::clamp(options_.cascades, 1U, CSM_MAX_CASCADES);
-    const VkExtent3D extent{.width = size_, .height = size_, .depth = 1};
+    const gfx::Extent3D extent{.width = size_, .height = size_, .depth = 1};
     for (Image& image : depth_) {
         image.desc = {.format = kCsmDepthFormat,
                       .extent = extent,
-                      .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+                      .usage = gfx::ImageUsage::DepthAttachment | gfx::ImageUsage::Sampled};
     }
 }
 
@@ -78,35 +72,42 @@ CsmShadow::CsmShadow(const Context& ctx, Bindless& bindless, const CsmOptions& o
     cascadeCount_ = std::clamp(options_.cascades, 1U, CSM_MAX_CASCADES);
     raster_ = !ctx.features.meshShader;
 
-    meshlets_ = createBuffer(ctx, CullPasses::meshletBufferSize(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+    meshlets_ = createBuffer(ctx, CullPasses::meshletBufferSize(), gfx::BufferUsage::Storage, MemKind::Device);
     work_ = createBuffer(ctx, CullPasses::workBufferSize(MAX_ENTITIES), kStorageIndirect, MemKind::Device);
     commands_ = createBuffer(ctx, CullPasses::kCommandBytes, kStorageIndirect, MemKind::Device);
-    workAddr_ = work_.addr;
-    meshletsAddr_ = meshlets_.addr;
-    commandsAddr_ = commands_.addr;
-    for (Buffer& buffer : data_) {
-        buffer = createBuffer(ctx, sizeof(CsmData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+    registerHeapBuffer(bindless_, BufferHeapKind::WorkExpansionHead, work_, workHeadSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint2, work_, workUint2Slot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, work_, workUintSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::MeshletInstancesHead, meshlets_, meshletHeadSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::MeshletInstance, meshlets_, meshletInstanceSlot_,
+                       CullPasses::kInstancesOffset);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, meshlets_, meshletsUintSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::VisbufferDrawCommand, commands_, commandsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, commands_, commandsUintSlot_);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        data_[i] = createBuffer(ctx, sizeof(CsmData), gfx::BufferUsage::Storage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::CsmData, data_[i], dataSlots_[i]);
     }
 
-    sampler_ = vkw::create<vkw::Sampler>(ctx.device.get(), samplerCreate(), vkCreateSampler);
-    samplerSlot_ = bindless.addSampler(sampler_.get());
+    sampler_ = createSampler(ctx, samplerCreate());
+    samplerSlot_ = bindless.addSampler(sampler_);
 
-    const vkw::ShaderModule module = loadShader(ctx, raster_ ? "draw_shadow_depth_raster" : "draw_shadow_depth");
+    const ShaderModule module = loadShader(ctx, raster_ ? "draw_shadow_depth_raster" : "draw_shadow_depth");
     if (raster_) {
-        rasterOpaque_ = createRasterPipeline(ctx, bindless, module.get(), "vsMain", "fsOpaque", VK_FORMAT_UNDEFINED, kCsmDepthFormat);
-        rasterMasked_ = createRasterPipeline(ctx, bindless, module.get(), "vsMain", "fsMasked", VK_FORMAT_UNDEFINED, kCsmDepthFormat);
+        rasterOpaque_ = createRasterPipeline(ctx, bindless, module, "vsMain", "fsOpaque", gfx::Format::Undefined, kCsmDepthFormat);
+        rasterMasked_ = createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", gfx::Format::Undefined, kCsmDepthFormat);
     } else {
-        const MeshPipelineDesc desc{.colorFormat = VK_FORMAT_UNDEFINED, .depthFormat = kCsmDepthFormat, .colorAttachmentCount = 0};
-        opaque_ = createMeshPipeline(ctx, bindless, module.get(), "meshMain", "fsOpaque", desc);
-        masked_ = createMeshPipeline(ctx, bindless, module.get(), "meshMain", "fsMasked", desc);
+        const MeshPipelineDesc desc{.colorFormat = gfx::Format::Undefined, .depthFormat = kCsmDepthFormat, .colorAttachmentCount = 0};
+        opaque_ = createMeshPipeline(ctx, bindless, module, "meshMain", "fsOpaque", desc);
+        masked_ = createMeshPipeline(ctx, bindless, module, "meshMain", "fsMasked", desc);
     }
 
-    const vkw::ShaderModule cullMeshesModule = loadShader(ctx, "csm_cull_meshes");
-    const vkw::ShaderModule cullMeshletsModule = loadShader(ctx, "csm_cull_meshlets");
-    const vkw::ShaderModule commandsModule = loadShader(ctx, "write_commands");
-    cullMeshes_ = createComputePipeline(ctx, bindless, cullMeshesModule.get(), "cullMeshes", false);
-    cullMeshlets_ = createComputePipeline(ctx, bindless, cullMeshletsModule.get(), "cullMeshlets", true);
-    writeCommands_ = createComputePipeline(ctx, bindless, commandsModule.get(), "writeCommands", false);
+    const ShaderModule cullMeshesModule = loadShader(ctx, "csm_cull_meshes");
+    const ShaderModule cullMeshletsModule = loadShader(ctx, "csm_cull_meshlets");
+    const ShaderModule commandsModule = loadShader(ctx, "write_commands");
+    cullMeshes_ = createComputePipeline(ctx, bindless, cullMeshesModule, "cullMeshes", false);
+    cullMeshlets_ = createComputePipeline(ctx, bindless, cullMeshletsModule, "cullMeshlets", true);
+    writeCommands_ = createComputePipeline(ctx, bindless, commandsModule, "writeCommands", false);
 
     createTargets();
 }
@@ -118,14 +119,14 @@ CsmShadow::~CsmShadow() {
 }
 
 void CsmShadow::createTargets() {
-    const VkExtent3D extent{.width = size_, .height = size_, .depth = 1};
+    const gfx::Extent3D extent{.width = size_, .height = size_, .depth = 1};
     for (Image& image : depth_) {
         image = createImage(*ctx_, {.format = kCsmDepthFormat,
                                     .extent = extent,
-                                    .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
+                                    .usage = gfx::ImageUsage::DepthAttachment | gfx::ImageUsage::Sampled});
     }
     for (uint32_t i = 0; i < CSM_MAX_CASCADES; ++i) {
-        depthSlots_[i] = bindless_->addSampled(depth_[i].view.get()).value_or(0);
+        depthSlots_[i] = bindless_->addSampled(depth_[i].view).value_or(0);
     }
 }
 
@@ -136,7 +137,7 @@ void CsmShadow::releaseSlots() {
     depthSlots_ = {};
 }
 
-void CsmShadow::resize(VkExtent2D) {
+void CsmShadow::resize(gfx::Extent2D) {
 }
 
 void CsmShadow::setDepthSlots(CsmData& data) const {
@@ -147,17 +148,16 @@ void CsmShadow::setDepthSlots(CsmData& data) const {
     data.size = size_;
 }
 
-auto CsmShadow::prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> VkDeviceAddress {
+auto CsmShadow::prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> DeviceRef<CsmData> {
     (void)ignored;
-    if (ctx_ == nullptr) {
-        return dataAddressForSlot(frameSlot);
+    if (ctx_ != nullptr) {
+        Buffer& buffer = data_[frameSlot % kFramesInFlight];
+        CsmData data{};
+        setDepthSlots(data);
+        std::memcpy(buffer.mapped, &data, sizeof(data));
+        flushBuffer(*ctx_, buffer, 0, sizeof(data));
     }
-    Buffer& buffer = data_[frameSlot % kFramesInFlight];
-    CsmData data{};
-    setDepthSlots(data);
-    std::memcpy(buffer.mapped, &data, sizeof(data));
-    flushBuffer(*ctx_, buffer, 0, sizeof(data));
-    return buffer.addr;
+    return dataRefForSlot(frameSlot);
 }
 
 void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in) {
@@ -201,66 +201,66 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
     Buffer& hostBuffer = data_[in.frameSlot % kFramesInFlight];
     std::memcpy(hostBuffer.mapped, &fitted.data, sizeof(CsmData));
     flushBuffer(*ctx_, hostBuffer, 0, sizeof(CsmData));
-    const VkDeviceAddress csmAddr = hostBuffer.addr;
-    const VkDeviceAddress workAddr = workAddr_;
-    const VkDeviceAddress meshletsAddr = meshletsAddr_;
-    const VkDeviceAddress commandsAddr = commandsAddr_;
+    const DeviceRef<CsmData> csmAddr = dataRefForSlot(in.frameSlot);
+    const DeviceRef<WorkExpansionHead> workAddr = {.slot = workHeadSlot_, .elem = 0};
+    const DeviceRef<MeshletInstancesHead> meshletsAddr = {.slot = meshletHeadSlot_, .elem = 0};
+    const DeviceRef<VisbufferDrawCommand> commandsAddr = {.slot = commandsSlot_, .elem = 0};
 
     for (uint32_t cascade = 0; cascade < cascadeCount; ++cascade) {
         {
             rg::PassUsageVisitor usages;
-            usages.buffer(targets.work, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            usages.buffer(targets.meshlets, rg::UsageMode::Write, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            usages.buffer(targets.work, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
+            usages.buffer(targets.meshlets, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
             graph.addPass("csm_init_" + std::to_string(cascade), std::move(usages),
-                          [this, workAddr, meshletsAddr](VkCommandBuffer cmd, const rg::PassContext&) {
+                          [this, workAddr, meshletsAddr](gfx::CommandEncoder& cmd, const rg::PassContext&) {
                               transferResetBarrier(cmd);
                               const WorkExpansionHead work{
-                                  .counter = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .args = {workAddr + CullPasses::kWorkHeadBytes}};
-                              vkCmdUpdateBuffer(cmd, work_.handle(), 0, sizeof(work), &work);
+                                  .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {.slot = workUint2Slot_, .elem = static_cast<uint32_t>(CullPasses::kWorkHeadBytes / sizeof(uint2))}, .owners = {.slot = workUintSlot_, .elem = static_cast<uint32_t>((CullPasses::kWorkHeadBytes + gfx::DeviceSize{MAX_ENTITIES} * sizeof(uint2)) / sizeof(uint32_t))}};
+                              cmd.updateBuffer(work_, 0, {reinterpret_cast<const std::byte*>(&work), sizeof(work)});
                               const MeshletInstancesHead head{
                                   .count = 0,
                                   .overflow = 0,
                                   .list_count = {0, 0},
-                                  .instances = {DevicePtr<MeshletInstance>{meshletsAddr + CullPasses::kInstancesOffset}},
-                                  .lists = {DevicePtr<uint>{meshletsAddr + CullPasses::listOffset(0)},
-                                            DevicePtr<uint>{meshletsAddr + CullPasses::listOffset(1)}},
+                                  .instances = {.slot = meshletInstanceSlot_, .elem = 0},
+                                  .lists = {{.slot = meshletsUintSlot_, .elem = static_cast<uint32_t>(CullPasses::listOffset(0) / sizeof(uint32_t))},
+                                            {.slot = meshletsUintSlot_, .elem = static_cast<uint32_t>(CullPasses::listOffset(1) / sizeof(uint32_t))}},
                                   .pass_begin = {0, 0}};
-                              vkCmdUpdateBuffer(cmd, meshlets_.handle(), 0, sizeof(head), &head);
+                              cmd.updateBuffer(meshlets_, 0, {reinterpret_cast<const std::byte*>(&head), sizeof(head)});
                           });
         }
         {
             const CsmCullMeshesPush push{.globals = {in.globals},
                                          .mesh_instances = {in.meshInstances},
-                                         .work = {workAddr},
-                                         .meshlet_head = {meshletsAddr},
-                                         .csm = {csmAddr},
+                                         .work = workAddr,
+                                         .meshlet_head = meshletsAddr,
+                                         .csm = csmAddr,
                                          .cascade = cascade,
                                          .settings = in.settings & ~CULL_SETTING_HIZ,
                                          .args_capacity = MAX_ENTITIES,
-                                         .pad = 0};
+                                         .owners_capacity = CullPasses::kOwnersCapacity};
             rg::PassUsageVisitor usages;
             usages.buffer(targets.work, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.data, rg::UsageMode::Read, kCompute, kRead);
             graph.addPass("csm_cull_meshes_" + std::to_string(cascade), std::move(usages),
-                          [this, push, meshGroups, csmAddr](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                          [this, push, meshGroups, csmAddr](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                               CsmCullMeshesPush pc = push;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                                   pc.globals = {rt->scene.globals};
                                   pc.mesh_instances = {rt->scene.meshInstances};
                                   pc.settings = rt->scene.cullSettings & ~CULL_SETTING_HIZ;
-                                  pc.csm = {csmAddr};
+                                  pc.csm = csmAddr;
                               }
-                              pushCompute(cmd, *bindless_, cullMeshes_.get(), pc);
-                              vkCmdDispatch(cmd, meshGroups, 1, 1);
+                              pushCompute(cmd, *bindless_, cullMeshes_, pc);
+                              cmd.dispatch(meshGroups, 1, 1);
                           });
         }
         {
             const CsmCullMeshletsPush push{.globals = {in.globals},
                                            .mesh_instances = {in.meshInstances},
-                                           .work = {workAddr},
-                                           .meshlet_head = {meshletsAddr},
-                                           .csm = {csmAddr},
+                                           .work = workAddr,
+                                           .meshlet_head = meshletsAddr,
+                                           .csm = csmAddr,
                                            .cascade = cascade,
                                            .settings = in.settings & ~CULL_SETTING_HIZ,
                                            .capacity = MESHLET_INSTANCE_CAPACITY,
@@ -268,117 +268,107 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                                            .pad = 0,
                                            .instance_materials = {in.instanceMaterials}};
             rg::PassUsageVisitor usages;
-            usages.buffer(targets.work, rg::UsageMode::Read, kCompute | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-                          kRead | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            usages.buffer(targets.work, rg::UsageMode::Read, kCompute | gfx::Stage::DrawIndirect,
+                          kRead | gfx::Access::IndirectCommandRead);
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.data, rg::UsageMode::Read, kCompute, kRead);
             graph.addPass("csm_cull_meshlets_" + std::to_string(cascade), std::move(usages),
-                          [this, push, csmAddr](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                          [this, push, csmAddr](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                               CsmCullMeshletsPush pc = push;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                                   pc.globals = {rt->scene.globals};
                                   pc.mesh_instances = {rt->scene.meshInstances};
                                   pc.instance_materials = {rt->scene.instanceMaterials};
                                   pc.settings = rt->scene.cullSettings & ~CULL_SETTING_HIZ;
-                                  pc.csm = {csmAddr};
+                                  pc.csm = csmAddr;
                               }
                               bindCompute(cmd, *bindless_);
-                              vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullMeshlets_.get());
-                              vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
-                              vkCmdDispatchIndirect(cmd, work_.handle(), offsetof(WorkExpansionHead, dispatchX));
+                              cmd.bindPipeline(cullMeshlets_);
+                              cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
+                              cmd.dispatchIndirect(work_, offsetof(WorkExpansionHead, dispatchX));
                           });
         }
         {
-            const WriteCommandsPush push{.head = {meshletsAddr},
-                                         .commands = {commandsAddr},
+            const WriteCommandsPush push{.head = meshletsAddr,
+                                         .commands = commandsAddr,
                                          .capacity = MESHLET_INSTANCE_CAPACITY,
                                          .pass = 1,
-                                         .raster_commands = {commandsAddr + VISBUFFER_RASTER_COMMAND_OFFSET}};
+                                         .raster_commands = {.slot = commandsUintSlot_, .elem = static_cast<uint32_t>(VISBUFFER_RASTER_COMMAND_OFFSET / sizeof(uint32_t))}};
             rg::PassUsageVisitor usages;
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.commands, rg::UsageMode::Write, kCompute, kWrite);
             graph.addPass("csm_write_commands_" + std::to_string(cascade), std::move(usages),
-                          [this, push](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                          [this, push](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                               WriteCommandsPush pc = push;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr &&
                                   rt->scene.drawCapacity != 0) {
                                   pc.capacity = std::min(rt->scene.drawCapacity, MESHLET_INSTANCE_CAPACITY);
                               }
-                              pushCompute(cmd, *bindless_, writeCommands_.get(), pc);
-                              vkCmdDispatch(cmd, 1, 1, 1);
+                              pushCompute(cmd, *bindless_, writeCommands_, pc);
+                              cmd.dispatch(1, 1, 1);
                           });
         }
         {
             const rg::TextureHandle depthHandle = targets.depth[cascade];
             rg::PassUsageVisitor usages;
             usages.texture(depthHandle, rg::UsageMode::Write,
-                           VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                           VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                           VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, kDepthAll);
-            usages.buffer(targets.commands, rg::UsageMode::Read, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-                          VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-            const VkPipelineStageFlags2 geometryStage =
-                raster_ ? VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT : VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT;
-            usages.buffer(targets.meshlets, rg::UsageMode::Read, geometryStage | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, kRead);
+                           gfx::Stage::EarlyFragmentTests | gfx::Stage::LateFragmentTests,
+                           gfx::Access::DepthStencilAttachmentRead | gfx::Access::DepthStencilAttachmentWrite,
+                           gfx::ImageState::DepthAttachment, kDepthAll);
+            usages.buffer(targets.commands, rg::UsageMode::Read, gfx::Stage::DrawIndirect,
+                          gfx::Access::IndirectCommandRead);
+            const gfx::Stage geometryStage =
+                raster_ ? gfx::Stage::VertexShader : gfx::Stage::MeshShader;
+            usages.buffer(targets.meshlets, rg::UsageMode::Read, geometryStage | gfx::Stage::FragmentShader, kRead);
             usages.buffer(targets.data, rg::UsageMode::Read, geometryStage, kRead);
             const uint32_t size = size_;
-            const VkDeviceAddress globalsFallback = in.globals;
+            const DeviceRef<GlobalData> globalsFallback = in.globals;
             graph.addPass("csm_depth_" + std::to_string(cascade), std::move(usages),
-                          [this, depthHandle, cascade, size, csmAddr, globalsFallback](VkCommandBuffer cmd, const rg::PassContext& ctx) {
-                              const VkImageView depthView = ctx.view(depthHandle);
-                              const VkRenderingAttachmentInfo depthAttachment{
-                                  .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                  .imageView = depthView != VK_NULL_HANDLE ? depthView : depth_[cascade].view.get(),
-                                  .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                                  .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                                  .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                                  .clearValue = {.depthStencil = {.depth = 0.0F, .stencil = 0}}};
-                              const VkRenderingInfo rendering{
-                                  .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                                  .renderArea = {.offset = {.x = 0, .y = 0}, .extent = {.width = size, .height = size}},
-                                  .layerCount = 1,
-                                  .colorAttachmentCount = 0,
-                                  .pColorAttachments = nullptr,
-                                  .pDepthAttachment = &depthAttachment};
-                              vkCmdBeginRendering(cmd, &rendering);
-                              const VkViewport viewport{.x = 0.0F,
+                          [this, depthHandle, cascade, size, csmAddr, globalsFallback](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                              const gfx::ImageView depthView = ctx.view(depthHandle);
+                              const gfx::RenderingDesc rendering{
+                                  .area = {.offset = {.x = 0, .y = 0}, .extent = {.width = size, .height = size}},
+                                  .depthAttachment = gfx::RenderingAttachment{
+                                      .view = depthView ? depthView : depth_[cascade].view,
+                                      .layout = gfx::ImageState::DepthAttachment,
+                                      .loadOp = gfx::LoadOp::Clear,
+                                      .storeOp = gfx::StoreOp::Store,
+                                      .clear = gfx::ClearValue::fromDepthStencil(0.0F, 0)}};
+                              cmd.beginRendering(rendering);
+                              const gfx::Viewport viewport{.x = 0.0F,
                                                         .y = 0.0F,
                                                         .width = static_cast<float>(size),
                                                         .height = static_cast<float>(size),
                                                         .minDepth = 0.0F,
                                                         .maxDepth = 1.0F};
-                              const VkRect2D scissor{.offset = {.x = 0, .y = 0}, .extent = {.width = size, .height = size}};
-                              vkCmdSetViewport(cmd, 0, 1, &viewport);
-                              vkCmdSetScissor(cmd, 0, 1, &scissor);
-                              const VkDescriptorSet set = bindless_->set();
-                              vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bindless_->pipelineLayout(), 0, 1, &set, 0, nullptr);
-                              VkDeviceAddress globalsAddr = globalsFallback;
+                              const gfx::Rect2D scissor{.offset = {.x = 0, .y = 0}, .extent = {.width = size, .height = size}};
+                              cmd.setViewport(viewport);
+                              cmd.setScissor(scissor);
+                              cmd.bindBindless(gfx::BindPoint::Graphics);
+                              DeviceRef<GlobalData> globalsAddr = globalsFallback;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                                   globalsAddr = rt->scene.globals;
                               }
                               for (const uint32_t list : {MESHLET_LIST_OPAQUE, MESHLET_LIST_MASKED}) {
-                                  const VkPipeline pipeline =
-                                      raster_ ? (list == MESHLET_LIST_OPAQUE ? rasterOpaque_.get() : rasterMasked_.get())
-                                              : (list == MESHLET_LIST_OPAQUE ? opaque_.get() : masked_.get());
-                                  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                                  const Pipeline& pipeline =
+                                      raster_ ? (list == MESHLET_LIST_OPAQUE ? rasterOpaque_ : rasterMasked_)
+                                              : (list == MESHLET_LIST_OPAQUE ? opaque_ : masked_);
+                                  cmd.bindPipeline(pipeline);
                                   const CsmDrawPush push{.globals = {globalsAddr},
-                                                         .head = {meshletsAddr_},
-                                                         .csm = {csmAddr},
+                                                         .head = {.slot = meshletHeadSlot_, .elem = 0},
+                                                         .csm = csmAddr,
                                                          .list = list,
                                                          .cascade = cascade,
                                                          .pass = 1,
                                                          .pad = 0};
-                                  vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
+                                  cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
                                   if (raster_) {
-                                      vkCmdDrawIndirect(cmd, commands_.handle(),
-                                                        CullPasses::rasterCommandOffset(1, list), 1, sizeof(VkDrawIndirectCommand));
+                                      cmd.drawIndirect(commands_, CullPasses::rasterCommandOffset(1, list), 1, 16);
                                   } else {
-                                      vkCmdDrawMeshTasksIndirectEXT(cmd, commands_.handle(),
-                                                                    CullPasses::commandOffset(1, list), 1,
-                                                                    sizeof(VisbufferDrawCommand));
+                                      cmd.drawMeshTasksIndirect(commands_, CullPasses::commandOffset(1, list), 1, sizeof(VisbufferDrawCommand));
                                   }
                               }
-                              vkCmdEndRendering(cmd);
+                              cmd.endRendering();
                           });
         }
     }

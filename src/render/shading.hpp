@@ -16,25 +16,21 @@
 #include "vkwrapper.hpp"
 
 #include <optional>
-#include <volk.h>
 
-inline constexpr VkFormat kHdrPreferredFormat = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
-inline constexpr VkFormat kHdrFallbackFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-inline constexpr VkFormatFeatureFlags kHdrRequiredFeatures =
-    VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+inline constexpr gfx::Format kHdrPreferredFormat = gfx::Format::B10G11R11UfloatPack32;
+inline constexpr gfx::Format kHdrFallbackFormat = gfx::Format::R16G16B16A16Sfloat;
 
-constexpr auto pickHdrFormat(VkFormatFeatureFlags preferredFeatures, VkFormatFeatureFlags fallbackFeatures)
-    -> std::optional<VkFormat> {
-    if ((preferredFeatures & kHdrRequiredFeatures) == kHdrRequiredFeatures) {
+constexpr auto pickHdrFormat(bool preferredOk, bool fallbackOk) -> std::optional<gfx::Format> {
+    if (preferredOk) {
         return kHdrPreferredFormat;
     }
-    if ((fallbackFeatures & kHdrRequiredFeatures) == kHdrRequiredFeatures) {
+    if (fallbackOk) {
         return kHdrFallbackFormat;
     }
     return std::nullopt;
 }
 
-constexpr auto hdrShaderEntry(VkFormat format, bool transmittance = false) -> const char* {
+constexpr auto hdrShaderEntry(gfx::Format format, bool transmittance = false) -> const char* {
     return format == kHdrPreferredFormat ? (transmittance ? "shadeOpaqueTransmittance" : "shadeOpaque")
                                          : (transmittance ? "shadeOpaqueRgba16fTransmittance" : "shadeOpaqueRgba16f");
 }
@@ -42,6 +38,7 @@ constexpr auto hdrShaderEntry(VkFormat format, bool transmittance = false) -> co
 struct ShadingRgInputs {
     rg::TextureHandle visbuffer{};
     rg::BufferHandle meshlets{};
+    DeviceRef<MeshletInstancesHead> meshletHead{};
     std::optional<rg::BufferHandle> tlas;
     std::optional<rg::TextureHandle> pgiIrradiance;
     std::optional<rg::TextureHandle> pgiVisibility;
@@ -62,32 +59,32 @@ struct ShadingRgInputs {
     std::optional<rg::BufferHandle> lights;
     std::array<rg::TextureHandle, 4> csmDepth{};
     std::optional<rg::BufferHandle> csmData;
-    VkDeviceAddress csmAddress = 0;
+    DeviceRef<CsmData> csmAddress{};
     uint32_t csmCount = 0;
 };
 
 class Shading final : public ScreenResources {
    public:
-    Shading(const Context& ctx, Bindless& bindless, VkExtent2D extent, bool transmittanceShadows = false);
-    Shading(frame::CreateMode mode, VkExtent2D extent);
+    Shading(const Context& ctx, Bindless& bindless, gfx::Extent2D extent, bool transmittanceShadows = false);
+    Shading(frame::CreateMode mode, gfx::Extent2D extent);
     ~Shading() override;
 
     // The HDR image is a frame-graph transient (the renderer creates it from hdrDesc()).
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
-    auto hdrFormat() const -> VkFormat {
+    auto hdrFormat() const -> gfx::Format {
         return format_;
     }
 
     // Description of the HDR image as a frame-graph transient (full render extent).
     auto hdrDesc() const -> rg::TextureDesc;
 
-    void record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, VkDeviceAddress globals,
-                const ShadingRgInputs& in, VkExtent2D hdrExtent);
+    void record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, DeviceRef<GlobalData> globals,
+                const ShadingRgInputs& in, gfx::Extent2D hdrExtent);
 
    private:
     Bindless* bindless_;
-    vkw::Pipeline pipeline_;
-    VkFormat format_ = kHdrPreferredFormat;
+    Pipeline pipeline_;
+    gfx::Format format_ = kHdrPreferredFormat;
     bool transmittance_ = false;
 };

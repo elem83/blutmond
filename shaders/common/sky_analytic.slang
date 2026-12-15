@@ -12,9 +12,9 @@ float dayFactor(float3 sunDir)
     return 0.03 + 0.97 * smoothstep(-0.12, 0.25, sunDir.y);
 }
 
-float3 analyticSkyNoSun(float3 dir, GlobalData* g)
+float3 analyticSkyNoSun(float3 dir, GlobalData g)
 {
-    const float3 sunDir = g->sun_direction;
+    const float3 sunDir = g.sun_direction;
     const float day = dayFactor(sunDir);
     const float warm = 1.0 - saturate(sunDir.y * 2.5);  // 1 at / below the horizon, 0 above ~24 degrees
     const float towardsSun = pow(saturate(dot(normalize(float3(dir.x, 0.0, dir.z) + float3(1e-5, 0.0, 0.0)), normalize(float3(sunDir.x, 0.0, sunDir.z) + float3(1e-5, 0.0, 0.0)))), 3.0);
@@ -25,17 +25,17 @@ float3 analyticSkyNoSun(float3 dir, GlobalData* g)
     return lerp(sky, SKY_GROUND, smoothstep(0.0, -0.15, dir.y)) * day;
 }
 
-float3 analyticSky(float3 dir, GlobalData* g)
+float3 analyticSky(float3 dir, GlobalData g)
 {
-    const float3 sunDir = g->sun_direction;
+    const float3 sunDir = g.sun_direction;
     const float cosToSun = dot(dir, sunDir);
     const float disk = smoothstep(SUN_DISK_COS, SUN_DISK_COS + 0.00001, cosToSun) * smoothstep(0.0, 0.02, dir.y);
-    return analyticSkyNoSun(dir, g) + g->sun_color * (disk * SUN_DISK_RADIANCE);
+    return analyticSkyNoSun(dir, g) + g.sun_color * (disk * SUN_DISK_RADIANCE);
 }
 
-float3 ambientRadiance(float3 dir, float scale, GlobalData* g)
+float3 ambientRadiance(float3 dir, float scale, GlobalData g)
 {
     const float3 skyAverage = lerp(SKY_HORIZON, SKY_ZENITH, 0.5);
     const float3 ground = SKY_GROUND;
-    return lerp(ground, skyAverage * 0.55, dir.y * 0.5 + 0.5) * dayFactor(g->sun_direction) * scale;
+    return lerp(ground, skyAverage * 0.55, dir.y * 0.5 + 0.5) * dayFactor(g.sun_direction) * scale;
 }

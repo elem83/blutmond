@@ -3,7 +3,11 @@
 #include <cstdint>
 
 #include "blutmond.hpp"
-#include "gfx/host_device.hpp"
+#ifdef BLUTMOND_BACKEND_VULKAN
+#include "gfx/backend/vulkan/host_device.hpp"
+#else
+struct HostDevice {};
+#endif
 
 #include <array>
 #include <filesystem>
@@ -34,7 +38,7 @@ class App {
     auto renderFrame() -> bool;
     auto renderOffscreenFrame(const RenderTarget& target) -> bool;
     auto renderAdoptedFrame() -> bool;
-    void resizePanel(VkExtent2D extent);
+    void resizePanel(gfx::Extent2D extent);
     // Flicker measurement (--flicker <dir>).
     auto runFlicker() -> int;
     // False only when an explicitly requested scene cannot be loaded.

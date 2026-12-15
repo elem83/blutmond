@@ -21,7 +21,7 @@ enum class BcUsage : uint8_t {
 };
 
 struct BcImage {
-    VkFormat format = VK_FORMAT_UNDEFINED;
+    gfx::Format format = gfx::Format::Undefined;
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t mips = 0;
@@ -29,7 +29,7 @@ struct BcImage {
 };
 
 // Format encodeBc() picks for a usage; the caller needs it for the cache header.
-auto bcFormatFor(BcUsage usage, bool srgb) -> VkFormat;
+auto bcFormatFor(BcUsage usage, bool srgb) -> gfx::Format;
 
 // `rgba` is tightly packed RGBA8 (base mip only), width * height * 4 bytes.
 auto encodeBc(std::span<const std::uint8_t> rgba, uint32_t width, uint32_t height, BcUsage usage, bool srgb)

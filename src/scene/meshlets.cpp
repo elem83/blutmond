@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr size_t kBlobAlign = 16;
+constexpr size_t kBlobAlign = 48;
 constexpr float kNormalWeight = 3.0F;
 constexpr float kUvWeight = 1.0F;
 constexpr float kMaxTotalError = 0.5F;

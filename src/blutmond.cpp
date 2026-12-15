@@ -1,5 +1,7 @@
 #include "blutmond.hpp"
 
+#include "gfx/api/presenter.hpp"
+
 #include <cstring>
 
 #include <algorithm>
@@ -7,12 +9,6 @@
 #include <stb_image_write.h>
 
 using vkw::chk;
-
-namespace {
-
-constexpr VkPipelineStageFlags2 kAcquireWaitStage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-
-}  // namespace
 
 namespace blutmond {
 
@@ -50,7 +46,7 @@ void registerView(Device& device, Renderer& renderer, View& view) {
     renderer.registerScreenResources(view);
 }
 
-void resizeView(View& view, const std::span<ScreenResources*> resources, const VkExtent2D extent) {
+void resizeView(View& view, const std::span<ScreenResources*> resources, const gfx::Extent2D extent) {
     view.ldr().resize(extent);
     for (ScreenResources* resource : resources) {
         if (resource != nullptr && resource != &view.ldr()) {
@@ -77,7 +73,7 @@ void ViewResources::addScreen(void* user, ScreenResources* resources) {
     }
 }
 
-void ViewResources::resize(const VkExtent2D extent) {
+void ViewResources::resize(const gfx::Extent2D extent) {
     if (extent.width == extent_.width && extent.height == extent_.height) {
         return;
     }
@@ -92,62 +88,41 @@ auto ViewResources::resources() -> std::span<ScreenResources*> {
 auto renderSwapchainFrame(Device& device, Renderer& renderer, View& view, const uint64_t frameIndex, const float dt,
                           const float smoothedFrameMs) -> FrameStatus {
     const ::Frame frame = device.frames().current();
-    const VkDevice vkDevice = device.context().device.get();
-    const VkExtent2D swapchainExtent = device.swapchain().extent();
+    const gfx::Extent2D swapchainExtent = device.swapchain().extent();
 
-    chk(vkWaitForFences(vkDevice, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+    gfx::waitFence(frame.fence);
     device.bindless().advanceFrame(frameIndex);
     renderer.collectGpuTimers(device.frames().index(), frameIndex);
 
-    const Swapchain::Acquired acquired = device.swapchain().acquire(frame.imageAvailable);
-    if (acquired.result == VK_ERROR_OUT_OF_DATE_KHR) {
+    const gfx::SwapchainAcquired acquired = gfx::acquireSwapchainImage(device.swapchain(), frame);
+    if (acquired.outOfDate) {
         device.markSwapchainOutOfDate();
         return FrameStatus::OutOfDate;
     }
-    if (acquired.result == VK_SUBOPTIMAL_KHR) {
-        device.markSwapchainOutOfDate();  // still usable: render this frame, resize before the next one
+    if (acquired.suboptimal) {
+        device.markSwapchainOutOfDate();
     }
 
-    chk(vkResetFences(vkDevice, 1, &frame.fence));
-    chk(vkResetCommandBuffer(frame.cmd, 0));
-    const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    chk(vkBeginCommandBuffer(frame.cmd, &begin));
+    gfx::resetFence(frame.fence);
+    frame.encoder->reset();
+    frame.encoder->begin();
 
     const FrameContext frameContext{
         .slot = device.frames().index(),
         .frameIndex = frameIndex,
         .dt = dt,
-        .cmd = frame.cmd,
+        .encoder = frame.encoder,
         .target =
             swapchainTarget(device.swapchain().images()[acquired.index], device.swapchain().format(), swapchainExtent),
         .smoothedFrameMs = smoothedFrameMs,
     };
     renderer.renderView(view, frameContext);
 
-    chk(vkEndCommandBuffer(frame.cmd));
+    frame.encoder->end();
+    gfx::submitFrame(device.context(), &device.swapchain(), frame, acquired.index);
 
-    const VkSemaphoreSubmitInfo wait{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                                     .semaphore = frame.imageAvailable,
-                                     .stageMask = kAcquireWaitStage};
-    const VkSemaphoreSubmitInfo signal{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-                                       .semaphore = device.swapchain().renderFinished(acquired.index),
-                                       .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT};
-    const VkCommandBufferSubmitInfo cmdInfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-                                            .commandBuffer = frame.cmd};
-    const VkSubmitInfo2 submit{
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-        .waitSemaphoreInfoCount = 1,
-        .pWaitSemaphoreInfos = &wait,
-        .commandBufferInfoCount = 1,
-        .pCommandBufferInfos = &cmdInfo,
-        .signalSemaphoreInfoCount = 1,
-        .pSignalSemaphoreInfos = &signal,
-    };
-    chk(vkQueueSubmit2(device.context().queue, 1, &submit, frame.fence));
-
-    const VkResult presented = device.swapchain().present(device.context().queue, acquired.index);
-    if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
+    const gfx::PresentResult presented = gfx::presentFrame(device.context(), device.swapchain(), acquired.index);
+    if (presented == gfx::PresentResult::OutOfDate || presented == gfx::PresentResult::Suboptimal) {
         device.markSwapchainOutOfDate();
     }
 
@@ -159,9 +134,9 @@ ImageReadback::ImageReadback(const Context& ctx) : ctx_(&ctx) {}
 
 ImageReadback::~ImageReadback() = default;
 
-auto ImageReadback::read(UploadContext& upload, const VkImage image, const VkImageLayout layout,
-                         const VkExtent2D extent, const VkFormat format, std::vector<uint8_t>& rgba) -> bool {
-    if (image == VK_NULL_HANDLE || layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+auto ImageReadback::read(UploadContext& upload, const gfx::Image& image, const gfx::ImageState layout,
+                         const gfx::Extent2D extent, const gfx::Format format, std::vector<uint8_t>& rgba) -> bool {
+    if (!image || layout == gfx::ImageState::Undefined) {
         std::println(stderr, "readback: nothing has been rendered yet");
         return false;
     }
@@ -170,38 +145,30 @@ auto ImageReadback::read(UploadContext& upload, const VkImage image, const VkIma
         std::println(stderr, "readback: format {} is not 4 bytes per pixel", static_cast<int>(format));
         return false;
     }
-    const auto size = static_cast<VkDeviceSize>(extent.width) * static_cast<VkDeviceSize>(extent.height) * 4;
+    const auto size = static_cast<gfx::DeviceSize>(extent.width) * static_cast<gfx::DeviceSize>(extent.height) * 4;
     if (!haveStaging_ || staging_.size != size) {
         if (haveStaging_) {
-            chk(vkDeviceWaitIdle(ctx_->device.get()));
+            gfx::waitIdle(*ctx_);
         }
-        staging_ = createBuffer(*ctx_, size, 0, MemKind::Readback);
+        staging_ = createBuffer(*ctx_, size, gfx::BufferUsage::None, MemKind::Readback);
         haveStaging_ = true;
     }
-    chk(vkDeviceWaitIdle(ctx_->device.get()));
-    upload.immediateSubmit([&](const VkCommandBuffer cmd) {
-        const VkBufferImageCopy copy{
-            .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                 .mipLevel = 0,
-                                 .baseArrayLayer = 0,
-                                 .layerCount = 1},
-            .imageExtent = {.width = extent.width, .height = extent.height, .depth = 1},
-        };
-        vkCmdCopyImageToBuffer(cmd, image, layout, staging_.handle(), 1, &copy);
-        const VkBufferMemoryBarrier2 toHost{.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                                            .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                                            .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                            .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
-                                            .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT,
-                                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                            .buffer = staging_.handle(),
-                                            .offset = 0,
-                                            .size = VK_WHOLE_SIZE};
-        const VkDependencyInfo dep{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                                   .bufferMemoryBarrierCount = 1,
-                                   .pBufferMemoryBarriers = &toHost};
-        vkCmdPipelineBarrier2(cmd, &dep);
+    gfx::waitIdle(*ctx_);
+    upload.immediateSubmit([&](gfx::CommandEncoder& cmd) {
+        cmd.copyImageToBuffer(image, layout, staging_,
+                              {gfx::BufferImageCopy{.aspect = gfx::Aspect::Color,
+                                                    .layerCount = 1,
+                                                    .extent = {.width = extent.width,
+                                                               .height = extent.height,
+                                                               .depth = 1}}});
+        cmd.pipelineBarriers({gfx::BufferBarrier{.buffer = &staging_,
+                                                 .offset = 0,
+                                                 .size = gfx::kWholeSize,
+                                                 .srcStage = gfx::Stage::Transfer,
+                                                 .srcAccess = gfx::Access::TransferWrite,
+                                                 .dstStage = gfx::Stage::Host,
+                                                 .dstAccess = gfx::Access::HostRead}},
+                             {}, {});
     });
     invalidateBuffer(*ctx_, staging_);
     rgba.resize(static_cast<size_t>(size));
@@ -209,7 +176,7 @@ auto ImageReadback::read(UploadContext& upload, const VkImage image, const VkIma
     return true;
 }
 
-auto writePng(const std::filesystem::path& path, const VkExtent2D extent, const std::span<const uint8_t> rgba) -> bool {
+auto writePng(const std::filesystem::path& path, const gfx::Extent2D extent, const std::span<const uint8_t> rgba) -> bool {
     const size_t wanted = static_cast<size_t>(extent.width) * static_cast<size_t>(extent.height) * 4U;
     if (rgba.size() < wanted) {
         std::println(stderr, "png: {} bytes is less than {}x{} RGBA", rgba.size(), extent.width, extent.height);

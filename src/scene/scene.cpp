@@ -153,12 +153,12 @@ void Scene::clear(bool shutdown) {
         return;
     }
     // Nothing may still read what is about to be destroyed. The destructor must not abort.
-    const VkResult idle = vkDeviceWaitIdle(ctx_->device.get());
-    if (idle != VK_SUCCESS) {
+    const bool idle = gfx::tryWaitIdle(*ctx_);
+    if (!idle) {
         if (!shutdown) {
-            chk(idle);
+            std::abort();
         }
-        std::println(stderr, "scene: vkDeviceWaitIdle failed ({}) while destroying the scene", static_cast<int>(idle));
+        std::println(stderr, "scene: device idle wait failed while destroying the scene");
     }
     for (const uint32_t slot : textureSlots_) {
         bindless_->remove(slot);
@@ -185,39 +185,43 @@ void Scene::clear(bool shutdown) {
     entityTransforms = {};
     entityMeshGroups = {};
     meshGroupLodCounts = {};
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMesh, meshManifest, meshesSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMaterial, materialManifest, materialsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityTransforms, entityTransformsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, entityMeshGroups, entityMeshGroupsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, meshGroupLodCounts, meshGroupLodCountsSlot_);
     counts_ = {};
 }
 
 auto Scene::gpuScenePointers() const -> GPUScenePointers {
-    return {.meshes = {meshManifest.addr},
-            .materials = {materialManifest.addr},
-            .entity_transforms = {entityTransforms.addr},
-            .entity_mesh_groups = {entityMeshGroups.addr},
-            .mesh_group_lod_counts = {meshGroupLodCounts.addr}};
+    return {.meshes = {.slot = meshesSlot_, .elem = 0},
+            .materials = {.slot = materialsSlot_, .elem = 0},
+            .entity_transforms = {.slot = entityTransformsSlot_, .elem = 0},
+            .entity_mesh_groups = {.slot = entityMeshGroupsSlot_, .elem = 0},
+            .mesh_group_lod_counts = {.slot = meshGroupLodCountsSlot_, .elem = 0}};
 }
 
 void Scene::createSamplers() {
     if (samplers_[0]) {
         return;
     }
-    constexpr std::array<VkSamplerAddressMode, 3> modes{
-        VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT};
-    const float maxAniso = std::min(16.0F, ctx_->props.properties.limits.maxSamplerAnisotropy);
+    constexpr std::array<gfx::AddressMode, 3> modes{
+        gfx::AddressMode::Repeat, gfx::AddressMode::ClampToEdge, gfx::AddressMode::MirroredRepeat};
+    const float maxAniso = std::min(16.0F, gfx::maxSamplerAnisotropy(*ctx_));
     for (size_t i = 0; i < modes.size(); ++i) {
-        const VkSamplerCreateInfo ci{
-            .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-            .magFilter = VK_FILTER_LINEAR,
-            .minFilter = VK_FILTER_LINEAR,
-            .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-            .addressModeU = modes[i],
-            .addressModeV = modes[i],
-            .addressModeW = modes[i],
-            .anisotropyEnable = VK_TRUE,
+        const SamplerDesc ci{
+            .magFilter = gfx::Filter::Linear,
+            .minFilter = gfx::Filter::Linear,
+            .mipmapMode = gfx::MipmapMode::Linear,
+            .addressU = modes[i],
+            .addressV = modes[i],
+            .addressW = modes[i],
+            .anisotropy = true,
             .maxAnisotropy = maxAniso,
-            .maxLod = VK_LOD_CLAMP_NONE,
+            .maxLod = 1000.0F,
         };
-        samplers_[i] = vkw::create<vkw::Sampler>(ctx_->device.get(), ci, vkCreateSampler);
-        samplerSlots_[i] = bindless_->addSampler(samplers_[i].get());
+        samplers_[i] = createSampler(*ctx_, ci);
+        samplerSlots_[i] = bindless_->addSampler(samplers_[i]);
     }
 }
 
@@ -315,8 +319,9 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     }
     cpuMaterials_ = gpuMaterials;
     materialManifest = createBuffer(*ctx_, gpuMaterials.size() * sizeof(GPUMaterial),
-                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+                                    gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(materialManifest, 0, std::as_bytes(std::span{gpuMaterials}));
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMaterial, materialManifest, materialsSlot_);
 
     std::vector<uint8_t> inputLodCounts;
     std::vector<GPUMesh> inputEntries;
@@ -343,14 +348,16 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     }
     cpuMeshes_ = gpuMeshes;
     meshManifest =
-        createBuffer(*ctx_, gpuMeshes.size() * sizeof(GPUMesh), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+        createBuffer(*ctx_, gpuMeshes.size() * sizeof(GPUMesh), gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(meshManifest, 0, std::as_bytes(std::span{gpuMeshes}));
+    registerHeapBuffer(bindless_, BufferHeapKind::GPUMesh, meshManifest, meshesSlot_);
 
     std::vector<uint32_t> lodCountsGpu(std::max<size_t>(1, lodCounts_.size()), 0U);
     std::ranges::copy(lodCounts_, lodCountsGpu.begin());
-    meshGroupLodCounts = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    meshGroupLodCounts = createBuffer(*ctx_, lodCountsGpu.size() * sizeof(uint32_t), gfx::BufferUsage::Storage,
                                       MemKind::Device);
     upload_->uploadBuffer(meshGroupLodCounts, 0, std::as_bytes(std::span{lodCountsGpu}));
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, meshGroupLodCounts, meshGroupLodCountsSlot_);
 
     // Entities.
     std::vector<uint32_t> entityGroups;
@@ -399,16 +406,23 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
     std::vector<uint32_t> groups = filter.groups;
     transforms.resize(std::max<size_t>(1, transforms.size()));
     groups.resize(transforms.size());
-    entityTransforms = createBuffer(*ctx_, transforms.size() * sizeof(Transform3x4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    entityTransforms = createBuffer(*ctx_, transforms.size() * sizeof(Transform3x4), gfx::BufferUsage::Storage,
                                     MemKind::Device);
     entityMeshGroups =
-        createBuffer(*ctx_, groups.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+        createBuffer(*ctx_, groups.size() * sizeof(uint32_t), gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(entityTransforms, 0, std::as_bytes(std::span{transforms}));
     upload_->uploadBuffer(entityMeshGroups, 0, std::as_bytes(std::span{groups}));
+    registerHeapBuffer(bindless_, BufferHeapKind::Transform3x4, entityTransforms, entityTransformsSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, entityMeshGroups, entityMeshGroupsSlot_);
 
     for (Buffer& b : instanceRing_) {
         b = createBuffer(*ctx_, kInstanceHeadBytes + (std::max<size_t>(1, transforms.size()) * sizeof(MeshInstance)),
-                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+                         gfx::BufferUsage::Storage, MemKind::HostSequential);
+    }
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        registerHeapBuffer(bindless_, BufferHeapKind::MeshInstancesHead, instanceRing_[i], instanceHeadSlots_[i]);
+        registerHeapBuffer(bindless_, BufferHeapKind::MeshInstance, instanceRing_[i], instanceSlots_[i],
+                           kInstanceHeadBytes);
     }
 
     upload_->flush();
@@ -428,14 +442,14 @@ auto Scene::buildInstances(const CameraInfo& camera, uint32_t frameIndex, float 
         std::min(instances.size(), capacity));  // cannot happen (one per entity), but never write past the buffer
 
     const MeshInstancesHead head{.count = static_cast<uint32_t>(instances.size()),
-                                 .instances = {ring.addr + kInstanceHeadBytes}};
+                                 .instances = {.slot = instanceSlots_[frameIndex % kFramesInFlight], .elem = 0}};
     std::memcpy(ring.mapped, &head, sizeof(head));
     if (!instances.empty()) {
         std::memcpy(static_cast<std::byte*>(ring.mapped) + kInstanceHeadBytes, instances.data(),
                     instances.size() * sizeof(MeshInstance));
     }
     flushBuffer(*ctx_, ring, 0, kInstanceHeadBytes + (instances.size() * sizeof(MeshInstance)));
-    return {.head = ring.addr, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, cpuMeshes_)};
+    return {.head = {.slot = instanceHeadSlots_[frameIndex % kFramesInFlight], .elem = 0}, .count = head.count, .maxMeshletsPerMesh = maxMeshletsPerMesh(instances, cpuMeshes_)};
 }
 
 void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, bool compress,
@@ -517,24 +531,24 @@ void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, bool co
         Image image;
         if (prepared.bc) {
             const BcImage& bc = *prepared.bc;
-            const VkExtent3D bcExtent{.width = bc.width, .height = bc.height, .depth = 1};
+            const gfx::Extent3D bcExtent{.width = bc.width, .height = bc.height, .depth = 1};
             image = createImage(*ctx_, {.format = bc.format,
                                         .extent = bcExtent,
                                         .mips = bc.mips,
-                                        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+                                        .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst});
             upload_->uploadImage2DCompressed(image, std::as_bytes(std::span{bc.data}));
             counts_.textureBytes += blockChainBytes(bc.format, bc.width, bc.height, bc.mips);
         } else {
-            const VkExtent3D extent{.width = prepared.rgba->width, .height = prepared.rgba->height, .depth = 1};
-            image = createImage(*ctx_, {.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
+            const gfx::Extent3D extent{.width = prepared.rgba->width, .height = prepared.rgba->height, .depth = 1};
+            image = createImage(*ctx_, {.format = srgb ? gfx::Format::R8G8B8A8Srgb : gfx::Format::R8G8B8A8Unorm,
                                         .extent = extent,
                                         .mips = mipCount(extent),
-                                        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+                                        .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst});
             upload_->uploadImage2D(image, std::as_bytes(std::span{prepared.rgba->rgba}));
             counts_.textureBytes += mipChainBytes(extent.width, extent.height);
         }
         prepared = {};
-        const auto bindlessSlot = bindless_->addSampled(image.view.get());
+        const auto bindlessSlot = bindless_->addSampled(image.view);
         if (!bindlessSlot) {
             std::println(stderr, "bindless sampled-image array full; using fallback");
             upload_->flush();  // the pending copy still references the image we are about to destroy
@@ -596,7 +610,6 @@ void Scene::loadMeshes(const CpuScene& scene, const std::vector<std::vector<Buil
                 break;
             }
             arena_->upload(*range, lod.blob);
-            const VkDeviceAddress base = arena_->address(*range);
             const BlasGeometry blas = blasGeometryDesc(lod);  // the positions / primitive sections the BLAS build reads
             GPUMesh& out = entries[(static_cast<size_t>(g) * MAX_LODS) + l];
             out = {.material_index = material,
@@ -606,19 +619,34 @@ void Scene::loadMeshes(const CpuScene& scene, const std::vector<std::vector<Buil
                    .lod_error = lod.lodError,
                    .aabb = lod.aabb,
                    .bounding_sphere = lod.sphere,
-                   .meshlets = {base + lod.offsets.meshlets},
-                   .meshlet_bounds = {base + lod.offsets.bounds},
-                   .meshlet_aabbs = {base + lod.offsets.aabbs},
-                   .micro_indices = {base + lod.offsets.micro},
-                   .indirect_vertices = {base + lod.offsets.indirect},
-                   .primitive_indices = {base + blas.indexOffset},
-                    .positions = {base + blas.vertexOffset},
-                    .uvs = {lod.hasUvs ? base + lod.offsets.uvs : 0},
-                    .normals = {lod.hasNormals ? base + lod.offsets.normals : 0},
-                    .joints = {lod.hasJoints ? base + lod.offsets.joints : 0},
-                    .weights = {lod.hasJoints ? base + lod.offsets.weights : 0},
-                    .morph_positions = {lod.morphCount != 0 ? base + lod.offsets.morphPositions : 0},
-                    .morph_normals = {lod.morphCount != 0 ? base + lod.offsets.morphNormals : 0},
+                   .meshlets = arena_->refFor<Meshlet>(*range, lod.offsets.meshlets, BufferHeapKind::Meshlet),
+                   .meshlet_bounds =
+                       arena_->refFor<BoundingSphere>(*range, lod.offsets.bounds, BufferHeapKind::BoundingSphere),
+                   .meshlet_aabbs = arena_->refFor<Aabb>(*range, lod.offsets.aabbs, BufferHeapKind::Aabb),
+                   .micro_indices = arena_->refFor<uint32_t>(*range, lod.offsets.micro, BufferHeapKind::Uint),
+                   .indirect_vertices =
+                       arena_->refFor<uint32_t>(*range, lod.offsets.indirect, BufferHeapKind::Uint),
+                   .primitive_indices = arena_->refFor<uint32_t>(*range, blas.indexOffset, BufferHeapKind::Uint),
+                    .positions = arena_->refFor<float3>(*range, blas.vertexOffset, BufferHeapKind::Float3),
+                    .uvs = lod.hasUvs ? arena_->refFor<float2>(*range, lod.offsets.uvs, BufferHeapKind::Float2)
+                                       : DeviceRef<float2>{},
+                    .normals = lod.hasNormals
+                                   ? arena_->refFor<float3>(*range, lod.offsets.normals, BufferHeapKind::Float3)
+                                   : DeviceRef<float3>{},
+                    .joints = lod.hasJoints
+                                  ? arena_->refFor<uint4>(*range, lod.offsets.joints, BufferHeapKind::Uint4)
+                                  : DeviceRef<uint4>{},
+                    .weights = lod.hasJoints
+                                   ? arena_->refFor<float4>(*range, lod.offsets.weights, BufferHeapKind::Float4)
+                                   : DeviceRef<float4>{},
+                    .morph_positions = lod.morphCount != 0
+                                           ? arena_->refFor<float3>(*range, lod.offsets.morphPositions,
+                                                                    BufferHeapKind::Float3)
+                                           : DeviceRef<float3>{},
+                    .morph_normals = lod.morphCount != 0
+                                         ? arena_->refFor<float3>(*range, lod.offsets.morphNormals,
+                                                                  BufferHeapKind::Float3)
+                                         : DeviceRef<float3>{},
                     .morph_count = lod.morphCount,
                     .pad_ = 0U};
             counts_.meshBytes += lod.blob.size();

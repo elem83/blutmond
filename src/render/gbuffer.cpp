@@ -3,28 +3,28 @@
 
 #include <cassert>
 
-Gbuffer::Gbuffer(frame::CreateMode mode, VkExtent2D extent) : ctx_(nullptr), bindless_(nullptr), extent_(extent) {
+Gbuffer::Gbuffer(frame::CreateMode mode, gfx::Extent2D extent) : ctx_(nullptr), bindless_(nullptr), extent_(extent) {
     assert(mode == frame::CreateMode::Declare);
 }
 
-Gbuffer::Gbuffer(const Context& ctx, Bindless& bindless, VkExtent2D extent)
+Gbuffer::Gbuffer(const Context& ctx, Bindless& bindless, gfx::Extent2D extent)
     : ctx_(&ctx), bindless_(&bindless), extent_(extent) {
-    const vkw::ShaderModule module = loadShader(ctx, "gen_gbuffer");
-    pipeline_ = createComputePipeline(ctx, bindless, module.get(), "genGbuffer", false);
-    surfacePipeline_ = createComputePipeline(ctx, bindless, module.get(), "genGbufferSurface", false);
+    const ShaderModule module = loadShader(ctx, "gen_gbuffer");
+    pipeline_ = createComputePipeline(ctx, bindless, module, "genGbuffer", false);
+    surfacePipeline_ = createComputePipeline(ctx, bindless, module, "genGbufferSurface", false);
 }
 
 Gbuffer::~Gbuffer() = default;
 
-void Gbuffer::resize(VkExtent2D extent) {
+void Gbuffer::resize(gfx::Extent2D extent) {
     extent_ = extent;
 }
 
 namespace {
-constexpr VkImageUsageFlags kGbufferUsage =
-    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+constexpr gfx::ImageUsage kGbufferUsage =
+    gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc;
 
-auto fullDesc(VkFormat format) -> rg::TextureDesc {
+auto fullDesc(gfx::Format format) -> rg::TextureDesc {
     return rg::TextureDesc{
         .size = rg::SizeSpec::relative(1.0F, 1.0F),
         .format = format,
@@ -36,7 +36,7 @@ auto fullDesc(VkFormat format) -> rg::TextureDesc {
 }  // namespace
 
 auto Gbuffer::targetDesc(Slot s) const -> rg::TextureDesc {
-    const auto format = [s]() -> VkFormat {
+    const auto format = [s]() -> gfx::Format {
         switch (s) {
             case kDepthHalf:
                 return kDepthHalfFormat;
@@ -65,8 +65,8 @@ auto Gbuffer::velocityDesc() const -> rg::TextureDesc {
     return fullDesc(kVelocityFormat);
 }
 
-void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, VkDeviceAddress globals,
-                     VkDeviceAddress meshletInstancesHead) {
+void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, DeviceRef<GlobalData> globals,
+                     DeviceRef<MeshletInstancesHead> meshletInstancesHead) {
     GenGbufferPush push{};
     push.globals = {globals};
     push.head = {meshletInstancesHead};
@@ -79,49 +79,47 @@ void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, VkDevice
     const rg::TextureHandle depthHalf = in.targets.depthHalf;
     const rg::TextureHandle normalRoughHalf = in.targets.normalRoughHalf;
     const rg::TextureHandle albedoMetalHalf = in.targets.albedoMetalHalf;
-    const VkExtent2D size = extent_;
+    const gfx::Extent2D size = extent_;
     const uint32_t groupsX = (size.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
     const uint32_t groupsY = (size.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
-    const VkExtent2D half = halfExtent(size);
+    const gfx::Extent2D half = halfExtent(size);
     const uint32_t halfGroupsX = (half.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
     const uint32_t halfGroupsY = (half.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
 
-    constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    const auto sampledRead = [](rg::PassUsageVisitor& u, rg::TextureHandle h, VkImageSubresourceRange range) {
-        u.texture(h, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, range);
+    constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
+    const auto sampledRead = [](rg::PassUsageVisitor& u, rg::TextureHandle h, gfx::SubresourceRange range) {
+        u.texture(h, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                  gfx::ImageState::ShaderReadOnly, range);
     };
     const auto storageWrite = [](rg::PassUsageVisitor& u, rg::TextureHandle h) {
-        u.texture(h, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL,
+        u.texture(h, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite, gfx::ImageState::General,
                   kColorAll);
     };
-    const auto dispatch = [this](VkPipeline pipeline, uint32_t gx, uint32_t gy, VkCommandBuffer cmd,
+    const auto dispatch = [this](const Pipeline& pipeline, uint32_t gx, uint32_t gy, gfx::CommandEncoder& cmd,
                                  const GenGbufferPush& pc) {
-        const VkDescriptorSet set = bindless_->set();
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
-                                nullptr);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(pc), &pc);
-        vkCmdDispatch(cmd, gx, gy, 1);
+        cmd.bindBindless(gfx::BindPoint::Compute);
+        cmd.bindPipeline(pipeline);
+        cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
+        cmd.dispatch(gx, gy, 1);
     };
 
     {
         rg::PassUsageVisitor u;
         sampledRead(u, in.visbuffer, kColorAll);
-        u.buffer(in.meshlets, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        u.buffer(in.meshlets, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         storageWrite(u, normalsFull);
         storageWrite(u, geomNormalFull);
         storageWrite(u, velocity);
         graph.addPass("gen_gbuffer", std::move(u),
-                      [dispatch, push, groupsX, groupsY, pipeline = pipeline_.get(), visbuffer, normalsFull,
-                       geomNormalFull, velocity, depth](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                      [dispatch, push, groupsX, groupsY, pipeline = pipeline_, visbuffer, normalsFull,
+                       geomNormalFull, velocity, depth](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           GenGbufferPush pc = push;
                           pc.depth_slot = ctx.sampledSlot(depth);
                           const frame::FrameRuntime* rt0 = ctx.frame<frame::FrameRuntime>();
                               const frame::FrameRuntime* rt = rt0;
                               if (rt != nullptr) {
                               pc.globals = {rt->scene.globals};
-                              if (rt->scene.meshletInstancesHead != 0) {
+                              if (rt->scene.meshletInstancesHead) {
                                   pc.head = {rt->scene.meshletInstancesHead};
                               }
                           }
@@ -136,21 +134,21 @@ void Gbuffer::record(rg::RenderGraph& graph, const GbufferRgInputs& in, VkDevice
         rg::PassUsageVisitor u;
         sampledRead(u, in.visbuffer, kColorAll);
         sampledRead(u, in.depth, kDepthAll);
-        u.buffer(in.meshlets, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        u.buffer(in.meshlets, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         storageWrite(u, depthHalf);
         storageWrite(u, normalRoughHalf);
         storageWrite(u, albedoMetalHalf);
         graph.addPass(
             "gen_gbuffer_surface", std::move(u),
-            [dispatch, push, halfGroupsX, halfGroupsY, pipeline = surfacePipeline_.get(), visbuffer, depthHalf,
-             normalRoughHalf, albedoMetalHalf, depth](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+            [dispatch, push, halfGroupsX, halfGroupsY, pipeline = surfacePipeline_, visbuffer, depthHalf,
+             normalRoughHalf, albedoMetalHalf, depth](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                 GenGbufferPush pc = push;
                 pc.depth_slot = ctx.sampledSlot(depth);
                 const frame::FrameRuntime* rt0 = ctx.frame<frame::FrameRuntime>();
                               const frame::FrameRuntime* rt = rt0;
                               if (rt != nullptr) {
                     pc.globals = {rt->scene.globals};
-                    if (rt->scene.meshletInstancesHead != 0) {
+                    if (rt->scene.meshletInstancesHead) {
                         pc.head = {rt->scene.meshletInstancesHead};
                     }
                 }

@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
 #include "common/taa_math.slang"
@@ -6,8 +7,8 @@
 
 [[vk::push_constant]] TaaPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[4096];
 
 static const float TAA_VARIANCE_GAMMA = 1.25;
 // Accumulated sample count per pixel, stored in the history alpha. The blend weight is derived from it (1/(n+1)), so a converged
@@ -48,14 +49,14 @@ float3 sanitize(float3 c)
 [numthreads(8, 8, 1)]
 void taaResolve(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;
-    if (any(px >= g->render_size)) {
+    if (any(px >= g.render_size)) {
         return;
     }
     const int2 ip = int2(px);
-    const int2 hi = int2(g->render_size) - 1;
-    const float2 size = float2(g->render_size);
+    const int2 hi = int2(g.render_size) - 1;
+    const float2 size = float2(g.render_size);
 
     float3 moment1 = float3(0.0, 0.0, 0.0);
     float3 moment2 = float3(0.0, 0.0, 0.0);

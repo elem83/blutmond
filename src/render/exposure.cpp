@@ -9,23 +9,26 @@ Exposure::Exposure(frame::CreateMode mode) : bindless_(nullptr) {
 Exposure::Exposure(const Context& ctx, Bindless& bindless, UploadContext& upload)
     : bindless_(&bindless),
       histogram_(
-          createBuffer(ctx, kExposureBinCount * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device)),
-      state_{createBuffer(ctx, sizeof(AutoExposureState), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device),
-             createBuffer(ctx, sizeof(AutoExposureState), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device)} {
-    const vkw::ShaderModule module = loadShader(ctx, "autoexposure");
-    histogramPipeline_ = createComputePipeline(ctx, bindless, module.get(), "genHistogram", false);
-    averagePipeline_ = createComputePipeline(ctx, bindless, module.get(), "averageExposure", false);
-    upload.immediateSubmit([&](VkCommandBuffer cmd) {
-        vkCmdFillBuffer(cmd, histogram_.handle(), 0, VK_WHOLE_SIZE, 0);
+          createBuffer(ctx, kExposureBinCount * sizeof(uint32_t), gfx::BufferUsage::Storage, MemKind::Device)),
+      state_{createBuffer(ctx, sizeof(AutoExposureState), gfx::BufferUsage::Storage, MemKind::Device),
+             createBuffer(ctx, sizeof(AutoExposureState), gfx::BufferUsage::Storage, MemKind::Device)} {
+    registerHeapBuffer(bindless_, BufferHeapKind::Uint, histogram_, histogramSlot_);
+    registerHeapBuffer(bindless_, BufferHeapKind::AutoExposureState, state_[0], stateSlots_[0]);
+    registerHeapBuffer(bindless_, BufferHeapKind::AutoExposureState, state_[1], stateSlots_[1]);
+    const ShaderModule module = loadShader(ctx, "autoexposure");
+    histogramPipeline_ = createComputePipeline(ctx, bindless, module, "genHistogram", false);
+    averagePipeline_ = createComputePipeline(ctx, bindless, module, "averageExposure", false);
+    upload.immediateSubmit([&](gfx::CommandEncoder& cmd) {
+        cmd.fillBuffer(histogram_, 0, gfx::kWholeSize, 0);
         for (const Buffer& s : state_) {
-            vkCmdFillBuffer(cmd, s.handle(), 0, VK_WHOLE_SIZE, 0);
+            cmd.fillBuffer(s, 0, gfx::kWholeSize, 0);
         }
     });
 }
 
 void Exposure::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle visbuffer,
                       rg::BufferHandle histogram, rg::BufferHandle previousState, rg::BufferHandle currentState,
-                      const float dt, VkDeviceAddress globals) {
+                      const float dt, DeviceRef<GlobalData> globals) {
     ExposurePush push{};
     push.globals = {globals};
     push.hdr_slot = 0;  // filled from PassContext
@@ -33,58 +36,56 @@ void Exposure::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::Texture
     push.speed = kExposureAdaptSpeed;
     push.visbuffer_slot = 0;  // filled from PassContext (the visbuffer is a transient)
 
-    constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    constexpr VkAccessFlags2 kRw = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-    const auto bind = [this](VkCommandBuffer cmd, const ExposurePush& p, VkPipeline pipeline) {
-        const VkDescriptorSet set = bindless_->set();
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
-                                nullptr);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(p), &p);
+    constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
+    constexpr gfx::Access kRw = gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite;
+    const auto bind = [this](gfx::CommandEncoder& cmd, const ExposurePush& p, const Pipeline& pipeline) {
+        cmd.bindBindless(gfx::BindPoint::Compute);
+        cmd.bindPipeline(pipeline);
+        cmd.pushConstants({reinterpret_cast<const std::byte*>(&p), sizeof(p)});
     };
 
     rg::PassUsageVisitor histUsages;
-    histUsages.texture(hdr, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-    histUsages.texture(visbuffer, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
+    histUsages.texture(hdr, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+    histUsages.texture(visbuffer, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
     histUsages.buffer(histogram, rg::UsageMode::ReadWrite, kCompute, kRw);
     graph.addPass("exposure_histogram", std::move(histUsages),
-                  [this, bind, push, hdr, visbuffer, histogram](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                  [this, bind, push, hdr, visbuffer, histogram](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                       ExposurePush p = push;
                       if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                           p.globals = {rt->exposure.globals};
                           p.dt = rt->exposure.dt;
                       }
-                      p.histogram = {ctx.bufferAddress(histogram)};
+                      p.histogram = histogramRef(ctx.bufferObject(histogram));
                       p.hdr_slot = ctx.sampledSlot(hdr);
                       p.visbuffer_slot = ctx.sampledSlot(visbuffer);
-                      const VkExtent2D size = ctx.extent(hdr);
+                      const gfx::Extent2D size = ctx.extent(hdr);
                       const uint32_t tile = EXPOSURE_GROUP_SIZE * 2U;
                       const uint32_t groupsX = (size.width + tile - 1U) / tile;
                       const uint32_t groupsY = (size.height + tile - 1U) / tile;
-                      bind(cmd, p, histogramPipeline_.get());
-                      vkCmdDispatch(cmd, groupsX, groupsY, 1);
+                      bind(cmd, p, histogramPipeline_);
+                      cmd.dispatch(groupsX, groupsY, 1);
                   },
                   {.sideEffect = true});
 
     rg::PassUsageVisitor avgUsages;
     avgUsages.buffer(histogram, rg::UsageMode::ReadWrite, kCompute, kRw);
-    avgUsages.buffer(previousState, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-    avgUsages.buffer(currentState, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    avgUsages.buffer(previousState, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
+    avgUsages.buffer(currentState, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite);
     graph.addPass("exposure_average", std::move(avgUsages),
-                  [this, bind, push, histogram, previousState, currentState](VkCommandBuffer cmd,
+                  [this, bind, push, histogram, previousState, currentState](gfx::CommandEncoder& cmd,
                                                                             const rg::PassContext& ctx) {
                       ExposurePush p = push;
                       if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                           p.globals = {rt->exposure.globals};
                           p.dt = rt->exposure.dt;
                       }
-                      p.histogram = {ctx.bufferAddress(histogram)};
-                      p.previous = {ctx.bufferAddress(previousState)};
-                      p.current = {ctx.bufferAddress(currentState)};
-                      bind(cmd, p, averagePipeline_.get());
-                      vkCmdDispatch(cmd, 1, 1, 1);
+                      p.histogram = histogramRef(ctx.bufferObject(histogram));
+                      p.previous = stateRef(ctx.bufferObject(previousState));
+                      p.current = stateRef(ctx.bufferObject(currentState));
+                      bind(cmd, p, averagePipeline_);
+                      cmd.dispatch(1, 1, 1);
                   },
                   {.sideEffect = true});
 }

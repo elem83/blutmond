@@ -14,7 +14,7 @@ void transparencyPass(GraphBuilder& builder, View& view, Scene& scene, const Ren
     if (transparent == nullptr) {
         return;
     }
-    const VkExtent2D extent = builder.extent();
+    const gfx::Extent2D extent = builder.extent();
     const uint32_t slot = builder.runtime().frameSlot;
     uint32_t drawCount = 0;
     if (scene.collection() != nullptr) {
@@ -37,17 +37,17 @@ void transparencyPass(GraphBuilder& builder, View& view, Scene& scene, const Ren
     if (settings.taaTransparent) {
         state.glassVelocity = builder.graph().createTexture(rg::TextureDesc{
             .size = rg::SizeSpec::relative(1.0F, 1.0F),
-            .format = VK_FORMAT_R16G16_SFLOAT,
+            .format = gfx::Format::R16G16Sfloat,
             .mipLevels = 1,
             .arrayLayers = 1,
-            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::Sampled,
         }, "transparent.velocity");
         state.glassReactive = builder.graph().createTexture(rg::TextureDesc{
             .size = rg::SizeSpec::relative(1.0F, 1.0F),
-            .format = VK_FORMAT_R8_UNORM,
+            .format = gfx::Format::R8Unorm,
             .mipLevels = 1,
             .arrayLayers = 1,
-            .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::Sampled,
         }, "transparent.reactive");
     }
     TransparentRgInputs in{

@@ -29,6 +29,7 @@ void reflectionPass(GraphBuilder& builder, View& view, Scene& scene, const Rende
     in.depthHalf = state.gbuffer.depthHalf;
     in.normalHalf = state.gbuffer.normalRoughHalf;
     in.meshlets = state.meshlets;
+    in.meshletHead = view.cull().meshletInstancesHead();
     in.velocity = state.gbuffer.velocity;
     if (const std::optional<rg::TextureHandle> ao = builder.blackboard().texture("ao")) {
         in.ao = *ao;

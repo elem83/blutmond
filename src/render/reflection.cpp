@@ -11,32 +11,32 @@
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
 
 }  // namespace
 
-Reflection::Reflection(frame::CreateMode mode, VkExtent2D extent, uint32_t scale)
+Reflection::Reflection(frame::CreateMode mode, gfx::Extent2D extent, uint32_t scale)
     : ctx_(nullptr), bindless_(nullptr), scale_(std::clamp(scale, 1U, 2U)), renderExtent_(extent) {
     assert(mode == frame::CreateMode::Declare);
 }
 
-Reflection::Reflection(const Context& ctx, Bindless& bindless, VkExtent2D extent, uint32_t scale)
+Reflection::Reflection(const Context& ctx, Bindless& bindless, gfx::Extent2D extent, uint32_t scale)
     : ctx_(&ctx), bindless_(&bindless), scale_(std::clamp(scale, 1U, 2U)), renderExtent_(extent) {
-    const vkw::ShaderModule module = loadShader(ctx, "reflection");
-    trace_ = createComputePipeline(ctx, bindless, module.get(), "reflectionTrace", false);
-    temporal_ = createComputePipeline(ctx, bindless, module.get(), "reflectionTemporal", false);
-    spatial_ = createComputePipeline(ctx, bindless, module.get(), "reflectionSpatial", false);
-    upsample_ = createComputePipeline(ctx, bindless, module.get(), "reflectionUpsample", false);
-    const VkSamplerCreateInfo sci{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                  .magFilter = VK_FILTER_LINEAR,
-                                  .minFilter = VK_FILTER_LINEAR,
-                                  .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-                                  .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                  .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                  .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+    const ShaderModule module = loadShader(ctx, "reflection");
+    trace_ = createComputePipeline(ctx, bindless, module, "reflectionTrace", false);
+    temporal_ = createComputePipeline(ctx, bindless, module, "reflectionTemporal", false);
+    spatial_ = createComputePipeline(ctx, bindless, module, "reflectionSpatial", false);
+    upsample_ = createComputePipeline(ctx, bindless, module, "reflectionUpsample", false);
+    const SamplerDesc sci{
+                                  .magFilter = gfx::Filter::Linear,
+                                  .minFilter = gfx::Filter::Linear,
+                                  .mipmapMode = gfx::MipmapMode::Nearest,
+                                  .addressU = gfx::AddressMode::ClampToEdge,
+                                  .addressV = gfx::AddressMode::ClampToEdge,
+                                  .addressW = gfx::AddressMode::ClampToEdge,
                                   .maxLod = 0.0F};
-    sampler_ = vkw::create<vkw::Sampler>(ctx.device.get(), sci, vkCreateSampler);
-    samplerSlot_ = bindless.addSampler(sampler_.get());
+    sampler_ = createSampler(ctx, sci);
+    samplerSlot_ = bindless.addSampler(sampler_);
     createImages(extent);
 }
 
@@ -46,16 +46,16 @@ Reflection::~Reflection() {
     }
 }
 
-void Reflection::createImages(VkExtent2D extent) {
+void Reflection::createImages(gfx::Extent2D extent) {
     renderExtent_ = extent;
-    const VkExtent2D working = workingExtent();
+    const gfx::Extent2D working = workingExtent();
     for (uint32_t i = 0; i < 2; ++i) {
         history_[i] = createImage(*ctx_, {.format = kReflectionFormat,
                                           .extent = {.width = working.width, .height = working.height, .depth = 1},
-                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
-        historySampled_[i] = bindless_->addSampled(history_[i].view.get()).value_or(0);
-        historyStorage_[i] = bindless_->addStorage(history_[i].view.get()).value_or(0);
+                                          .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled |
+                                                   gfx::ImageUsage::TransferSrc});
+        historySampled_[i] = bindless_->addSampled(history_[i].view).value_or(0);
+        historyStorage_[i] = bindless_->addStorage(history_[i].view).value_or(0);
     }
 }
 
@@ -68,26 +68,26 @@ void Reflection::releaseSlots() {
     }
 }
 
-void Reflection::resize(VkExtent2D extent) {
+void Reflection::resize(gfx::Extent2D extent) {
     releaseSlots();
     createImages(extent);
 }
 
 auto Reflection::historyDesc() const -> rg::TextureDesc {
-    const VkExtent2D work = workingExtent();
+    const gfx::Extent2D work = workingExtent();
     return rg::TextureDesc{
         .size = rg::SizeSpec::absolute(work.width, work.height),
         .format = kReflectionFormat,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc,
     };
 }
 
 auto Reflection::resourceSlot(const uint32_t index) const -> frame::ResourceSlot {
     const uint32_t i = index % 2U;
-    return {.image = history_[i].handle(),
-            .view = history_[i].view.get(),
+    return {.image = &history_[i],
+            .view = history_[i].view,
             .sampledSlot = historySampled_[i],
             .storageSlot = historyStorage_[i]};
 }
@@ -98,7 +98,7 @@ auto Reflection::rawDesc() const -> rg::TextureDesc {
         .format = kReflectionFormat,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc,
     };
 }
 
@@ -112,13 +112,13 @@ auto Reflection::outputDesc() const -> rg::TextureDesc {
         .format = kReflectionFormat,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc,
     };
 }
 
 auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, const ReflectionSettings& settings,
-                        const frame::HistoryFrame history, VkDeviceAddress globals) -> rg::TextureHandle {
-    const VkExtent2D work = workingExtent();
+                        const frame::HistoryFrame history, DeviceRef<GlobalData> globals) -> rg::TextureHandle {
+    const gfx::Extent2D work = workingExtent();
     rg::RenderGraph& g = graph;
     const rg::TextureHandle raw = g.createTexture(rawDesc(), "reflection.raw");
     const rg::TextureHandle spatial0 = settings.denoise ? g.createTexture(spatialDesc(), "reflection.spatial0")
@@ -151,26 +151,24 @@ auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, co
         }
         return push;
     };
-    const auto addDispatch = [&](const char* name, rg::PassUsageVisitor usages, vkw::Pipeline& pipeline,
+    const auto addDispatch = [&](const char* name, rg::PassUsageVisitor usages, Pipeline& pipeline,
                                  uint32_t dx, uint32_t dy, const auto& makePush) {
         g.addPass(name, std::move(usages),
-                  [this, pipe = pipeline.get(), dx, dy, makePush](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                  [this, pipe = pipeline, dx, dy, makePush](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                       const ReflectionPush push = makePush(ctx);
-                      const VkDescriptorSet set = bindless_->set();
-                      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1,
-                                              &set, 0, nullptr);
-                      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
-                      vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-                      vkCmdDispatch(cmd, dx, dy, 1);
+                      cmd.bindBindless(gfx::BindPoint::Compute);
+                      cmd.bindPipeline(pipe);
+                      cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+                      cmd.dispatch(dx, dy, 1);
                   });
     };
     const auto sampled = [](rg::PassUsageVisitor& usages, rg::TextureHandle handle) {
-        usages.texture(handle, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
+        usages.texture(handle, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
     };
     const auto storage = [](rg::PassUsageVisitor& usages, rg::TextureHandle handle) {
-        usages.texture(handle, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                       VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+        usages.texture(handle, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
+                       gfx::ImageState::General, kColorAll);
     };
 
     // Raw trace / SSR.
@@ -179,7 +177,7 @@ auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, co
         sampled(usages, in.visbuffer);
         sampled(usages, in.depth);
         sampled(usages, in.velocity);
-        usages.buffer(in.meshlets, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        usages.buffer(in.meshlets, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         if (in.ao) {
             sampled(usages, *in.ao);
         }
@@ -190,7 +188,7 @@ auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, co
         addDispatch("reflection_trace", std::move(usages), trace_, groupsX, groupsY,
                     [runtimePush, in, raw, settings, taa = in.taaRead](const rg::PassContext& ctx) {
                         ReflectionPush push = runtimePush(ctx);
-                        push.head = {ctx.bufferAddress(in.meshlets)};
+                        push.head = in.meshletHead;
                         push.visbuffer_slot = ctx.sampledSlot(in.visbuffer);
                         push.depth_slot = ctx.sampledSlot(in.depth);
                         push.ao_slot = in.ao ? ctx.sampledSlot(*in.ao) : 0U;

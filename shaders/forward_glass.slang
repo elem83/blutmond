@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "../src/shared/transparent.inl"
 #include "../src/shared/taa_transparent.inl"
 #include "common/taa_math.slang"
@@ -67,36 +68,34 @@ float3 glassSampleGgx(float3 n, float3 v, float roughness, float2 u)
 void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertices GlassVertex verts[MAX_MESHLET_VERTICES],
                out indices uint3 tris[MAX_MESHLET_TRIANGLES], out primitives GlassPrim prims[MAX_MESHLET_TRIANGLES])
 {
-    const TransparentDraw draw = pc.draws[pc.draw_index];
+    const TransparentDraw draw = bmLoadTransparentDraw(pc.draws, pc.draw_index);
     if (groupId.x >= draw.meshlet_count) {
         SetMeshOutputCounts(0, 0);
         return;
     }
-    GlobalData* g = pc.globals;
-    const GPUMesh mesh = g->scene.meshes[draw.mesh_index];
-    const Meshlet ml = mesh.meshlets[groupId.x];
-    const GPUMaterial material = g->scene.materials[bmMaterialRow(g->scene, draw.material_index)];
-    const bool hasUvs = mesh.uvs != nullptr;
-    const bool hasNormals = mesh.normals != nullptr;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, draw.mesh_index);
+    const Meshlet ml = bmLoadMeshlet(mesh.meshlets, groupId.x);
+    const GPUMaterial material = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, draw.material_index));
+    const bool hasUvs = !bmIsNull(mesh.uvs);
+    const bool hasNormals = !bmIsNull(mesh.normals);
     const uint skinBase = skinPaletteBase(g, mesh, draw.entity_index);
 
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
 
     for (uint v = lane; v < ml.vertex_count; v += 32) {
-        const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + v];
+        const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + v);
         const float3 localPos = morphedPosition(g, mesh, draw.entity_index, vi);
         const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, draw.entity_index, skinBase, vi, localPos)
                                                       : mul(draw.world, float4(localPos, 1.0)).xyz;
-        const float4 clip = mul(g->camera.view_proj, float4(world, 1.0));
+        const float4 clip = mul(g.camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
-        verts[v].position = clip;
-        verts[v].worldPos = world;
-        verts[v].worldNormal = skinBase != INVALID_SKIN
-                                   ? (hasNormals ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, draw.entity_index, vi))
-                                                 : float3(0.0, 1.0, 0.0))
-                                   : (hasNormals ? normalize(mul((float3x3)draw.world, morphedNormal(g, mesh, draw.entity_index, vi)))
-                                                 : float3(0.0, 1.0, 0.0));
-        verts[v].uv = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
+        const float3 worldNormal = skinBase != INVALID_SKIN
+                                       ? (hasNormals ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, draw.entity_index, vi))
+                                                     : float3(0.0, 1.0, 0.0))
+                                       : (hasNormals ? normalize(mul((float3x3)draw.world, morphedNormal(g, mesh, draw.entity_index, vi)))
+                                                     : float3(0.0, 1.0, 0.0));
+        verts[v] = GlassVertex(clip, world, worldNormal, hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -113,7 +112,7 @@ void glassMesh(uint lane : SV_GroupIndex, uint3 groupId : SV_GroupID, out vertic
         if (!twoSided && c0.w > 0.0 && c1.w > 0.0 && c2.w > 0.0) {
             culled = determinant(float3x3(c0.xyw, c1.xyw, c2.xyw)) * handedness >= 0.0;
         }
-        prims[t].cull = culled;
+        prims[t] = GlassPrim(culled);
     }
 }
 
@@ -147,16 +146,16 @@ float glassIorToRoughness(float roughness, float ior)
     return saturate(roughness * saturate(ior * 2.0 - 2.0));
 }
 
-float glassShadow(GlobalData* g, uint2 px, float3 P, float3 Ng)
+float glassShadow(GlobalData g, uint2 px, float3 P, float3 Ng)
 {
-    if (pc.csm != nullptr) {
+    if (!bmIsNull(pc.csm)) {
         return csmVisibility(pc.csm, g, px, P, Ng);
     }
     if (pc.shadow_slot == 0u) {
         return 1.0;
     }
     const uint s = max(pc.shadow_scale, 1u);
-    const uint2 q = min(px / s, (uint2(g->render_size) + s - 1u) / s - 1u);
+    const uint2 q = min(px / s, (uint2(g.render_size) + s - 1u) / s - 1u);
     return saturate(tex[pc.shadow_slot].Load(int3(int2(q), 0)).x);
 }
 
@@ -170,12 +169,12 @@ struct GlassShadeResult
 
 GlassShadeResult glassShade(GlassIn input)
 {
-    GlobalData* g = pc.globals;
-    const TransparentDraw draw = pc.draws[pc.draw_index];
-    const GPUMaterial material = g->scene.materials[bmMaterialRow(g->scene, draw.material_index)];
+    GlobalData g = bmLoadGlobals(pc.globals);
+    const TransparentDraw draw = bmLoadTransparentDraw(pc.draws, pc.draw_index);
+    const GPUMaterial material = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, draw.material_index));
     const uint2 px = uint2(input.position.xy);
     const float3 P = input.worldPos;
-    const float3 V = normalize(g->camera.position - P);
+    const float3 V = normalize(g.camera.position - P);
     const float3 dpdx = ddx(P);
     const float3 dpdy = ddy(P);
     const float3 faceNormal = normalize(cross(dpdx, dpdy));
@@ -204,7 +203,7 @@ GlassShadeResult glassShade(GlassIn input)
     const float3 f0 = specularF0Material(s.albedo, s.metalness, s.ior, s.specular_factor, s.specular_color);
     const float3 fresnel = F_Schlick(f0, NoV);
     const float fresnelAvg = dot(fresnel, float3(1.0 / 3.0));
-    const float3 L = g->sun_direction;
+    const float3 L = g.sun_direction;
     const float guard = smoothstep(0.0, 0.1, dot(geoNormal, L));
 
     const float3 Nc = s.clearcoat_normal;
@@ -214,14 +213,14 @@ GlassShadeResult glassShade(GlassIn input)
     const float3 Rc = reflect(-V, Nc);
 
     // Reflection: sun specular + ambient/probe specular (clearcoat replaces the base lobe by w).
-    float3 baseSpec = g->sun_color * specularBrdfTimesCosine(N, V, L, f0, roughness) * guard *
+    float3 baseSpec = g.sun_color * specularBrdfTimesCosine(N, V, L, f0, roughness) * guard *
                       glassShadow(g, px, geo.worldPos, geo.geometricNormal);
-    float3 coatSpec = g->sun_color * specularBrdfTimesCosine(Nc, V, L, float3(coatF0), s.clearcoat_roughness) * guard *
+    float3 coatSpec = g.sun_color * specularBrdfTimesCosine(Nc, V, L, float3(coatF0), s.clearcoat_roughness) * guard *
                       glassShadow(g, px, geo.worldPos, geo.geometricNormal);
     float3 ambientSpec;
     bool traced = false;
-    if (pc.rt_reflection != 0u && roughness <= pc.reflection_cut && g->rt_instance_count > 0u) {
-        const uint seed = glassHash(px.x, px.y, g->frame_index);
+    if (pc.rt_reflection != 0u && roughness <= pc.reflection_cut && g.rt_instance_count > 0u) {
+        const uint seed = glassHash(px.x, px.y, g.frame_index);
         float3 rd = glassSampleGgx(N, V, roughness, glassUintToFloat2(seed));
         if (dot(N, rd) <= 0.0) {
             rd = N;
@@ -229,35 +228,35 @@ GlassShadeResult glassShade(GlassIn input)
         TraceParams tp;
         tp.max_bounces = 1u;
         tp.max_transmissive = 1u;
-        tp.shadow_rays = g->enable_shadows != 0u ? 1u : 0u;
+        tp.shadow_rays = g.enable_shadows != 0u ? 1u : 0u;
         tp.flags = TRACE_SKY | TRACE_PGI | TRACE_ALPHA;
         tp.min_roughness = MIN_ROUGHNESS;
         tp.max_distance = pc.max_distance;
-        const TraceResult hit = traceRadiance(g, P + geoNormal * (g->shadow_bias + 1.0e-4), rd, tp, seed);
+        const TraceResult hit = traceRadiance(g, P + geoNormal * (g.shadow_bias + 1.0e-4), rd, tp, seed);
         ambientSpec = hit.radiance * envBrdfApprox(f0, roughness, NoV);
         traced = true;
-    } else if (g->pgi != nullptr && pc.gbuf_depth_slot != 0u) {
+    } else if (!bmIsNull(g.pgi) && pc.gbuf_depth_slot != 0u) {
         float3 spec;
         float confidence;
-        const float viewZ = -mul(g->camera.view, float4(P, 1.0)).z;
+        const float viewZ = -mul(g.camera.view, float4(P, 1.0)).z;
         const float3 gi = pgiUpsampleHalf(g, px, viewZ, N, pc.gbuf_depth_slot, pc.gbuf_normal_slot);
         ambientSpec = gi * envBrdfApprox(f0, roughness, NoV);
         (void)spec;
         (void)confidence;
     } else {
-        ambientSpec = ambientRadiance(R, g->ambient, g) * envBrdfApprox(f0, roughness, NoV);
+        ambientSpec = ambientRadiance(R, g.ambient, g) * envBrdfApprox(f0, roughness, NoV);
     }
     float3 reflection = baseSpec + ambientSpec;
     if (coatW > 0.0) {
-        const float3 coatAmbient = ambientRadiance(Rc, g->ambient, g) *
+        const float3 coatAmbient = ambientRadiance(Rc, g.ambient, g) *
                                    envBrdfApprox(float3(coatF0), s.clearcoat_roughness, saturate(dot(Nc, V)));
         const float3 coatTotal = coatSpec + coatAmbient;
         reflection = lerp(reflection * clearcoatBaseScale(coatW), coatTotal, coatW);
     }
 
-    const float2 screenSize = float2(g->render_size);
+    const float2 screenSize = float2(g.render_size);
     const float2 screenUv = (float2(px) + 0.5) / screenSize;
-    const float2 depthSize = max(float2(g->render_size) * 0.5, float2(1.0));
+    const float2 depthSize = max(float2(g.render_size) * 0.5, float2(1.0));
     const float surfaceZ = tex[pc.gbuf_depth_slot].Load(int3(min(int2(float2(px) * 0.5), int2(depthSize) - 1), 0)).x;
     const float thickness = max(s.thickness * pc.thickness_scale, 0.0);
     const float3 refracted = refract(-V, N, 1.0 / max(s.ior, 1.0));
@@ -267,17 +266,17 @@ GlassShadeResult glassShade(GlassIn input)
     float pathLength = 0.0;
     if (!tir && thickness > 0.0) {
         const float3 exitP = P + normalize(refracted) * thickness;
-        const float4 clip = mul(g->camera.view_proj, float4(exitP, 1.0));
+        const float4 clip = mul(g.camera.view_proj, float4(exitP, 1.0));
         if (clip.w > 1.0e-6) {
             const float2 exitUv = clip.xy / clip.w * 0.5 + 0.5;
             sampleUv = clamp(screenUv + (exitUv - screenUv) * pc.refraction, float2(0.0), float2(1.0));
-            exitZ = -mul(g->camera.view, float4(exitP, 1.0)).z;
+            exitZ = -mul(g.camera.view, float4(exitP, 1.0)).z;
             pathLength = thickness;
         }
     }
 
     const float rough = glassIorToRoughness(roughness, s.ior);
-    const float chainBase = log2(max(max(g->render_size.x, g->render_size.y), 1.0));
+    const float chainBase = log2(max(max(g.render_size.x, g.render_size.y), 1.0));
     const float transmissionLod = clamp(chainBase * rough, 0.0,
                                         max(float(pc.scene_color_mips) - 1.0, 0.0));
     const SamplerState samp = smp[NonUniformResourceIndex(pc.scene_color_sampler_slot)];
@@ -293,11 +292,11 @@ GlassShadeResult glassShade(GlassIn input)
             TraceParams tp;
             tp.max_bounces = 1u;
             tp.max_transmissive = pc.max_transmissive;
-            tp.shadow_rays = g->enable_shadows != 0u ? 1u : 0u;
+            tp.shadow_rays = g.enable_shadows != 0u ? 1u : 0u;
             tp.flags = TRACE_SKY | TRACE_PGI | TRACE_ALPHA;
             tp.min_roughness = MIN_ROUGHNESS;
             tp.max_distance = pc.max_distance;
-            const uint seed = (px.x * 1973u) ^ (px.y * 9277u) ^ (g->frame_index * 26699u);
+            const uint seed = (px.x * 1973u) ^ (px.y * 9277u) ^ (g.frame_index * 26699u);
             const float3 dir = thickness > 0.0 ? normalize(refracted) : -V;
             transmitted = traceRadiance(g, P - geoNormal * 1.0e-4, dir, tp, seed).radiance * s.albedo;
         } else {
@@ -330,7 +329,7 @@ GlassShadeResult glassShade(GlassIn input)
     }
     GlassShadeResult out;
     out.color = float4(max(color, float3(0.0)), alpha);
-    out.refractionPixels = length((sampleUv - screenUv) * float2(g->render_size));
+    out.refractionPixels = length((sampleUv - screenUv) * float2(g.render_size));
     out.coverage = transmissionWeight;
     out.roughness = roughness;
     return out;
@@ -352,12 +351,12 @@ struct GlassTargets
 [shader("fragment")]
 GlassTargets glassFragmentTaa(GlassIn input)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const GlassShadeResult r = glassShade(input);
     GlassTargets out;
     out.color = r.color;
-    out.velocity = reprojectionVelocityH(float4(input.worldPos, 1.0), g->view_proj_unjittered,
-                                         g->prev_view_proj_unjittered, float2(g->render_size));
+    out.velocity = reprojectionVelocityH(float4(input.worldPos, 1.0), g.view_proj_unjittered,
+                                         g.prev_view_proj_unjittered, float2(g.render_size));
     out.reactive = GLASS_REACTIVE_FLOOR + (1.0 - GLASS_REACTIVE_FLOOR) *
                                               glassReactive(r.refractionPixels, r.roughness, r.coverage);
     return out;

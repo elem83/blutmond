@@ -12,13 +12,12 @@
 
 #include <array>
 #include <functional>
-#include <volk.h>
 
-inline constexpr VkFormat kShadowRawFormat = VK_FORMAT_R16G16_SFLOAT;
-inline constexpr VkFormat kShadowAccumFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-inline constexpr VkFormat kShadowFlagFormat = VK_FORMAT_R8_UINT;  // spatial mode: one flag per 8 x 8 texel trace group
+inline constexpr gfx::Format kShadowRawFormat = gfx::Format::R16G16Sfloat;
+inline constexpr gfx::Format kShadowAccumFormat = gfx::Format::R16G16B16A16Sfloat;
+inline constexpr gfx::Format kShadowFlagFormat = gfx::Format::R8Uint;  // spatial mode: one flag per 8 x 8 texel trace group
 
-constexpr auto shadowExtent(VkExtent2D full, uint32_t scale) -> VkExtent2D {
+constexpr auto shadowExtent(gfx::Extent2D full, uint32_t scale) -> gfx::Extent2D {
     return {.width = (full.width + scale - 1U) / scale, .height = (full.height + scale - 1U) / scale};
 }
 
@@ -48,18 +47,18 @@ struct ShadowRgInputs {
 
 class ShadowSun final : public ScreenResources {
    public:
-    ShadowSun(const Context& ctx, Bindless& bindless, VkExtent2D extent, uint32_t scale,
+    ShadowSun(const Context& ctx, Bindless& bindless, gfx::Extent2D extent, uint32_t scale,
               ShadowMode mode = ShadowMode::Spatial);
     // Declare mode: pure descriptions only; record() must not touch the device outside callbacks.
-    ShadowSun(frame::CreateMode mode, VkExtent2D extent, uint32_t scale,
+    ShadowSun(frame::CreateMode mode, gfx::Extent2D extent, uint32_t scale,
               ShadowMode shadowMode = ShadowMode::Spatial);
     ~ShadowSun() override;
 
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
 
     // rg path: adds the passes to the tail graph and returns the image the shading pass samples.
-    auto record(rg::RenderGraph& graph, const ShadowRgInputs& in, VkDeviceAddress globals, uint32_t filterIterations,
+    auto record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceRef<GlobalData> globals, uint32_t filterIterations,
                 const std::function<void(uint32_t)>& stageDone = {}) -> rg::TextureHandle;
 
     auto use() const -> ShadowUse {
@@ -118,15 +117,15 @@ class ShadowSun final : public ScreenResources {
     static constexpr auto filteredCount() -> uint32_t {
         return 2U;
     }
-    void createTargets(VkExtent2D extent);
+    void createTargets(gfx::Extent2D extent);
     void releaseSlots();
 
     const Context* ctx_;
     Bindless* bindless_;
-    vkw::Pipeline trace_;
-    vkw::Pipeline temporal_;
-    vkw::Pipeline atrous_;
-    vkw::Pipeline blur_;
+    Pipeline trace_;
+    Pipeline temporal_;
+    Pipeline atrous_;
+    Pipeline blur_;
     Target raw_;
     Target flags_;  // spatial mode only
     std::array<Target, 2> history_;

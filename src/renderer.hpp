@@ -19,8 +19,6 @@
 #include <volk.h>
 
 class Bindless;
-struct Context;
-class UploadContext;
 class View;
 struct GLFWwindow;
 
@@ -39,12 +37,12 @@ struct FrameContext {
     uint32_t slot = 0;
     uint64_t frameIndex = 0;
     float dt = 1.0F / 60.0F;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    gfx::CommandEncoder* encoder = nullptr;
     // where this frame is drawn: a swapchain image, or any image the host owns and keeps.
     RenderTarget target;
     float smoothedFrameMs = 0.0F;
 
-    [[nodiscard]] auto extent() const -> VkExtent2D {
+    [[nodiscard]] auto extent() const -> gfx::Extent2D {
         return target.extent;
     }
 };
@@ -61,7 +59,7 @@ class Renderer {
     void registerScreenResources(View& view);
     void setFrameBuilder(std::string_view id);
     // must match the View it configures.
-    void configureScene(SceneRuntime& scene, const RenderSettings& settings, VkExtent2D extent);
+    void configureScene(SceneRuntime& scene, const RenderSettings& settings, gfx::Extent2D extent);
 
     // one view per frame for now.
     void renderView(View& view, const FrameContext& frame);
@@ -115,14 +113,14 @@ class Renderer {
         std::array<bool, kFramesInFlight> slotBusy{};
         uint32_t framesInFlight = 0;
         RenderSettings lastSettings{};
-        VkExtent2D lastExtent{};
+        gfx::Extent2D lastExtent{};
         bool haveLastSettings = false;
         uint64_t lastFrameIndex = UINT64_MAX;
     };
     auto viewState(const View* primary = nullptr) -> ViewState&;
     void resetViewState(ViewState& state);
     std::vector<std::pair<uint32_t, ViewState>> viewStates_;  // keyed by View::id()
-    VkExtent2D lastExtent_{};                                 // last rendered extent, for the timing report
+    gfx::Extent2D lastExtent_{};                                 // last rendered extent, for the timing report
     uint64_t lastFrameIndex_ = UINT64_MAX;                    // guards one view per frame
     uint32_t lastViewId_ = 0;
 
@@ -147,7 +145,7 @@ class Renderer {
     float smoothedFrameMs_ = 0.0F;
 
     static constexpr uint32_t kTimestampsPerFrame = 28;
-    VkQueryPool timestampPool_ = VK_NULL_HANDLE;
+    gfx::TimestampPool timestampPool_;
     std::array<bool, kFramesInFlight> timestampsPending_{};
     double gpuFrameMs_ = 0.0;
     double gpuShadeMs_ = 0.0;

@@ -1,4 +1,5 @@
 // Single-header library implementations live here (and only here).
+#ifdef BLUTMOND_BACKEND_VULKAN
 #include <volk.h>
 
 #pragma clang diagnostic push
@@ -6,6 +7,7 @@
 
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
+#endif
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>

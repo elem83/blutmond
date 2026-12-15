@@ -12,19 +12,18 @@
 
 #include <string_view>
 #include <vector>
-#include <volk.h>
 
-inline constexpr VkFormat kHizFormat = VK_FORMAT_R32_SFLOAT;
+inline constexpr gfx::Format kHizFormat = gfx::Format::R32Sfloat;
 
 class Hiz final : public ScreenResources {
    public:
     // `renderExtent`: size of the depth images the pyramid is built from.
-    Hiz(const Context& ctx, Bindless& bindless, VkExtent2D renderExtent);
+    Hiz(const Context& ctx, Bindless& bindless, gfx::Extent2D renderExtent);
     // Declare mode: pure descriptions only (pyramid extent/mip count); no device objects.
-    Hiz(frame::CreateMode mode, VkExtent2D renderExtent);
+    Hiz(frame::CreateMode mode, gfx::Extent2D renderExtent);
     ~Hiz() override;
 
-    void resize(VkExtent2D renderExtent) override;
+    void resize(gfx::Extent2D renderExtent) override;
 
     Image hiz;                         // R32F, mips = hizMipCount(size()), STORAGE | SAMPLED | TRANSFER_SRC
     std::vector<uint32_t> storageIdx;  // bindless storage slot of every single-mip view
@@ -44,25 +43,26 @@ class Hiz final : public ScreenResources {
     }
 
     void record(rg::RenderGraph& graph, rg::TextureHandle hizHandle, rg::BufferHandle counterHandle,
-                rg::TextureHandle depth, VkExtent2D depthExtent, std::string_view label = "hiz");
+                rg::TextureHandle depth, gfx::Extent2D depthExtent, std::string_view label = "hiz");
 
     auto counterBuffer() const -> const Buffer& {
         return counter_;
     }
-    static auto imageDesc(VkExtent2D renderExtent) -> ImageDesc;
+    static auto imageDesc(gfx::Extent2D renderExtent) -> ImageDesc;
     // Byte size of the registry entry, for the declare-mode (device-less) description.
-    static constexpr auto counterBufferSize() -> VkDeviceSize {
-        return (1 + (VkDeviceSize{HIZ_TILE} * HIZ_TILE)) * sizeof(uint32_t);
+    static constexpr auto counterBufferSize() -> gfx::DeviceSize {
+        return (1 + (gfx::DeviceSize{HIZ_TILE} * HIZ_TILE)) * sizeof(uint32_t);
     }
 
    private:
-    void create(VkExtent2D renderExtent);
+    void create(gfx::Extent2D renderExtent);
     void release();
 
     const Context* ctx_;
     Bindless* bindless_;
-    vkw::Pipeline pipeline_;
-    std::vector<vkw::ImageView> mipViews_;
+    Pipeline pipeline_;
+    std::vector<gfx::ImageView> mipViews_;
     uint32_t sampledSlot_ = 0;
     Buffer counter_;
+    uint32_t counterSlot_ = 0xFFFFFFFFU;
 };

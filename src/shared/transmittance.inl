@@ -2,8 +2,8 @@
 #include "visbuffer.inl"
 
 struct TransmittancePush {
-    BM_PTR(GlobalData) globals;
-    BM_PTR(MeshletInstancesHead) head;
+    BM_REF(GlobalData) globals;
+    BM_REF(MeshletInstancesHead) head;
     uint visbuffer_slot;
     uint depth_slot;
     uint in_slot;
@@ -15,7 +15,7 @@ struct TransmittancePush {
 
 #ifndef __SLANG__
 #include <cstddef>
-static_assert(sizeof(TransmittancePush) == 48 && offsetof(TransmittancePush, visbuffer_slot) == 16 &&
+static_assert(sizeof(TransmittancePush) == 44 && offsetof(TransmittancePush, visbuffer_slot) == 16 &&
               offsetof(TransmittancePush, out_slot) == 28 && offsetof(TransmittancePush, rays) == 36 &&
               offsetof(TransmittancePush, max_glass_layers) == 40);
 #endif

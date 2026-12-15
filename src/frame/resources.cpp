@@ -57,8 +57,8 @@ void FrameResources::addTexture(const std::string_view key, const rg::TextureDes
 namespace {
 
 void checkAddressUsage(const rg::BufferDesc& desc, const ResourceSlot& slot) {
-    assert((slot.address == 0 || (desc.usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0) &&
-           "FrameResources: slot has a device address, declare SHADER_DEVICE_ADDRESS in the desc");
+    (void)desc;
+    (void)slot;
 }
 
 }  // namespace
@@ -99,7 +99,7 @@ void FrameResources::addParity(const std::string_view key, const rg::TextureDesc
     entry->temporal = std::make_unique<HistoryTarget>(entry->key, desc, desc.size.resolve({}));
     for (uint32_t i = 0; i < 2; ++i) {
         const ResourceSlot& bound = entry->slots[i];
-        entry->temporal->setSlot(i, {.image = bound.image, .view = bound.view,
+        entry->temporal->setSlot(i, {.image = *bound.image, .view = bound.view,
                                      .sampledSlot = bound.sampledSlot, .storageSlot = bound.storageSlot});
     }
     entries_.push_back(std::move(entry));
@@ -145,7 +145,7 @@ void FrameResources::setSlot(const std::string_view key, const uint32_t instance
     assert(instance < entry.slots.size() && "FrameResources: instance out of range");
     entry.slots[instance] = slot;
     if (isTemporal(entry.shape)) {
-        entry.temporal->setSlot(instance, {.image = slot.image, .view = slot.view,
+        entry.temporal->setSlot(instance, {.image = *slot.image, .view = slot.view,
                                            .sampledSlot = slot.sampledSlot, .storageSlot = slot.storageSlot});
     }
 }
@@ -174,7 +174,7 @@ auto FrameResources::texture(GraphBuilder& builder, const std::string_view key) 
     const std::string name =
         entry.instances == 1 ? entry.key : entry.key + ".i" + std::to_string(instance);
     const rg::TextureHandle handle =
-        builder.importTexture(slot.image, entry.texture, binding, entry.states[instance], name);
+        builder.importTexture(*slot.image, entry.texture, binding, entry.states[instance], name);
     entry.lastTexture[instance] = handle;
     return handle;
 }
@@ -187,7 +187,7 @@ auto FrameResources::buffer(GraphBuilder& builder, const std::string_view key) -
     const std::string name =
         entry.instances == 1 ? entry.key : entry.key + ".i" + std::to_string(instance);
     const rg::BufferHandle handle =
-        builder.importBuffer(entry.slots[instance].buffer, entry.buffer, entry.states[instance], name);
+        builder.importBuffer(*entry.slots[instance].buffer, entry.buffer, entry.states[instance], name);
     entry.lastBuffer[instance] = handle;
     return handle;
 }
@@ -214,7 +214,7 @@ auto FrameResources::bufferParity(GraphBuilder& builder, const std::string_view 
     const uint32_t read = write ^ 1U;
     const auto import = [&](const uint32_t index, const char* role) {
         const std::string name = entry.key + role;
-        const rg::BufferHandle handle = builder.importBuffer(entry.slots[index].buffer, entry.buffer,
+        const rg::BufferHandle handle = builder.importBuffer(*entry.slots[index].buffer, entry.buffer,
                                                             entry.states[index], name);
         entry.lastBuffer[index] = handle;
         return handle;
@@ -226,7 +226,7 @@ auto FrameResources::bufferParity(GraphBuilder& builder, const std::string_view 
 }
 
 auto FrameResources::temporalAddress(const std::string_view key, const TemporalRole role) const
-    -> VkDeviceAddress {
+    -> gfx::DeviceAddress {
     const Entry& entry = findEntry(key);
     assert(isTemporal(entry.shape) && "FrameResources: temporalAddress() needs a temporal entry");
     if (entry.bufferPair) {
@@ -247,7 +247,7 @@ auto FrameResources::state(const std::string_view key) const -> ResourceState {
     return entry.states[instanceOf(entry)];
 }
 
-auto FrameResources::layout(const std::string_view key, const TemporalRole role) const -> VkImageLayout {
+auto FrameResources::layout(const std::string_view key, const TemporalRole role) const -> gfx::ImageState {
     const Entry& entry = findEntry(key);
     assert(isTemporal(entry.shape) && "FrameResources: layout() needs a temporal entry");
     if (entry.bufferPair) {
@@ -258,7 +258,7 @@ auto FrameResources::layout(const std::string_view key, const TemporalRole role)
     return entry.temporal->state(index).layout;
 }
 
-auto FrameResources::temporalBuffer(const std::string_view key, const TemporalRole role) const -> VkBuffer {
+auto FrameResources::temporalBuffer(const std::string_view key, const TemporalRole role) const -> const gfx::Buffer* {
     const Entry& entry = findEntry(key);
     assert(entry.bufferPair && "FrameResources: temporalBuffer() needs a buffer pair entry");
     const uint32_t index = role == TemporalRole::Read ? entry.pairWriteSlot ^ 1U : entry.pairWriteSlot;
@@ -405,7 +405,7 @@ auto FrameResources::findEntryMut(const std::string_view key) -> Entry& {
 void FrameResources::describe(const Entry& entry, std::ostream& out) {
     out << "shape=" << shapeName(entry.shape) << " ";
     if (entry.bufferPair || entry.shape == ResourceShape::PersistentBuffer) {
-        out << "bytes=" << entry.buffer.size << " usage=0x" << std::hex << entry.buffer.usage << std::dec;
+        out << "bytes=" << entry.buffer.size << " usage=0x" << std::hex << static_cast<uint32_t>(entry.buffer.usage) << std::dec;
         if (entry.instances != 1) {
             out << " instances=" << entry.instances;
         }
@@ -424,7 +424,7 @@ void FrameResources::describe(const Entry& entry, std::ostream& out) {
     }
     out << " mips=" << entry.texture.mipLevels << " layers=" << entry.texture.arrayLayers
         << " samples=" << static_cast<uint32_t>(entry.texture.samples) << " usage=0x" << std::hex
-        << entry.texture.usage << std::dec;
+        << static_cast<uint32_t>(entry.texture.usage) << std::dec;
     // Temporal entries are always a two-slot pair: the shape says so, the count would be noise.
     if (!isTemporal(entry.shape) && entry.instances != 1) {
         out << " instances=" << entry.instances;

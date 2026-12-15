@@ -14,7 +14,7 @@
 //                                         irradiance path, not a view path.
 //
 // The TLAS holds LOD 0 of every mesh group (one instance per entity). Instance custom index = GPUMesh index (group * MAX_LODS),
-// so a candidate hit of an ALPHA-MASKED mesh finds its uvs / primitive indices / material through g->scene.meshes: opaque
+// so a candidate hit of an ALPHA-MASKED mesh finds its uvs / primitive indices / material through g.scene.meshes: opaque
 // geometry never reaches the candidate loop (the BLAS geometry is flagged OPAQUE), only masked geometry does.
 //
 // Ray-origin offset: the origin is moved along the geometric normal AND towards the light by
@@ -45,28 +45,28 @@ float3 rtGlassTint(const GPUMaterial m)
     return m.base_color.rgb * scale;
 }
 
-bool rtCandidateBlocks(GlobalData* g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
+bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
 {
     return true;
 }
 
-bool rayShadowHit(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal, out float hitT)
+bool rayShadowHit(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal, out float hitT)
 {
     hitT = 0.0;
     return false;
 }
 
-bool rayShadow(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal)
+bool rayShadow(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal)
 {
     return false;
 }
 
-bool sunShadowed(GlobalData* g, float3 worldPos, float3 Ng, float3 L)
+bool sunShadowed(GlobalData g, float3 worldPos, float3 Ng, float3 L)
 {
     return false;
 }
 
-float3 rayShadowTransmittance(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal, uint maxLayers,
+float3 rayShadowTransmittance(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal, uint maxLayers,
                               uint mask = RT_MASK_SHADOW)
 {
     return float3(1.0);
@@ -87,29 +87,29 @@ float3 rtGlassTint(const GPUMaterial m)
     return m.base_color.rgb * scale;
 }
 
-bool rtCandidateBlocks(GlobalData* g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
+bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
 {
-    const GPUMesh mesh = g->scene.meshes[meshIndex];
-    const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, mesh.material_index)];
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, meshIndex);
+    const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, mesh.material_index));
     if (skipTransmissive && rtMaterialIsTransmissive(m)) {
         return false;
     }
-    if ((m.flags & MATERIAL_FLAG_ALPHA_DISCARD) == 0u || mesh.uvs == nullptr) {
+    if ((m.flags & MATERIAL_FLAG_ALPHA_DISCARD) == 0u || bmIsNull(mesh.uvs)) {
         return true;
     }
-    const uint i0 = mesh.primitive_indices[3 * primitive + 0];
-    const uint i1 = mesh.primitive_indices[3 * primitive + 1];
-    const uint i2 = mesh.primitive_indices[3 * primitive + 2];
+    const uint i0 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 0);
+    const uint i1 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 1);
+    const uint i2 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 2);
     // HLSL barycentrics: (b1, b2) are the weights of vertices 1 and 2.
-    const float2 uv = mesh.uvs[i0] * (1.0 - bary.x - bary.y) + mesh.uvs[i1] * bary.x + mesh.uvs[i2] * bary.y;
+    const float2 uv = bmLoadFloat2(mesh.uvs, i0) * (1.0 - bary.x - bary.y) + bmLoadFloat2(mesh.uvs, i1) * bary.x + bmLoadFloat2(mesh.uvs, i2) * bary.y;
     const uint slot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(m.sampler_index)], uv, RT_ALPHA_MIP).a * m.base_color.a;
     return alpha >= m.alpha_cutoff;
 }
 
-bool rayShadowHit(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal, out float hitT)
+bool rayShadowHit(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal, out float hitT)
 {
-    const float bias = g->shadow_bias + RAY_BIAS_PER_METER * length(origin - g->camera.position);
+    const float bias = g.shadow_bias + RAY_BIAS_PER_METER * length(origin - g.camera.position);
     RayDesc ray;
     ray.Origin = origin + normal * bias + dir * bias;
     ray.TMin = 0.0;
@@ -117,12 +117,12 @@ bool rayShadowHit(GlobalData* g, float3 origin, float3 dir, float tMax, float3 n
     ray.TMax = tMax;
 
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(sceneTlas[g->frame_index & 1u], RAY_FLAG_NONE, RT_MASK_SHADOW, ray);
+    q.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, RT_MASK_SHADOW, ray);
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
                                   q.CandidateTriangleBarycentrics(),
-                                  (g->shading_flags & SHADE_FLAG_TRANSPARENT_SHADOWS) != 0u)) {
+                                  (g.shading_flags & SHADE_FLAG_TRANSPARENT_SHADOWS) != 0u)) {
                 q.CommitNonOpaqueTriangleHit();
             }
         }
@@ -132,21 +132,21 @@ bool rayShadowHit(GlobalData* g, float3 origin, float3 dir, float tMax, float3 n
     return hit;
 }
 
-bool rayShadow(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal)
+bool rayShadow(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal)
 {
     float hitT;
     return rayShadowHit(g, origin, dir, tMax, normal, hitT);
 }
 
-bool sunShadowed(GlobalData* g, float3 worldPos, float3 Ng, float3 L)
+bool sunShadowed(GlobalData g, float3 worldPos, float3 Ng, float3 L)
 {
     return rayShadow(g, worldPos, L, SHADOW_RAY_MAX_T, Ng);
 }
 
-float3 rayShadowTransmittance(GlobalData* g, float3 origin, float3 dir, float tMax, float3 normal, uint maxLayers,
+float3 rayShadowTransmittance(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal, uint maxLayers,
                               uint mask = RT_MASK_SHADOW)
 {
-    const float bias = g->shadow_bias + RAY_BIAS_PER_METER * length(origin - g->camera.position);
+    const float bias = g.shadow_bias + RAY_BIAS_PER_METER * length(origin - g.camera.position);
     float3 t = float3(1.0);
     // Never start exactly on the shaded triangle: same offset rule as rayShadowHit.
     float3 o = origin + normal * bias + dir * bias;
@@ -159,11 +159,11 @@ float3 rayShadowTransmittance(GlobalData* g, float3 origin, float3 dir, float tM
         ray.Direction = dir;
         ray.TMax = remaining;
         RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(sceneTlas[g->frame_index & 1u], RAY_FLAG_NONE, mask, ray);
+        q.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, mask, ray);
         while (q.Proceed()) {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                 const uint meshIndex = q.CandidateInstanceID();
-                const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, g->scene.meshes[meshIndex].material_index)];
+                const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, bmLoadMesh(g.scene.meshes, meshIndex).material_index));
                 const bool transmissive = rtMaterialIsTransmissive(m);
                 if (transmissive) {
                     q.CommitNonOpaqueTriangleHit();
@@ -181,7 +181,7 @@ float3 rayShadowTransmittance(GlobalData* g, float3 origin, float3 dir, float tM
             return float3(0.0);
         }
         const uint meshIndex = q.CommittedInstanceID();
-        const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, g->scene.meshes[meshIndex].material_index)];
+        const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, bmLoadMesh(g.scene.meshes, meshIndex).material_index));
         const bool transmissive = rtMaterialIsTransmissive(m);
         if (!transmissive) {
             return float3(0.0);
@@ -198,7 +198,7 @@ float3 rayShadowTransmittance(GlobalData* g, float3 origin, float3 dir, float tM
             probe.Direction = dir;
             probe.TMax = max(remaining - entryT - probeOffset, 0.0);
             RayQuery<RAY_FLAG_NONE> pq;
-            pq.TraceRayInline(sceneTlas[g->frame_index & 1u], RAY_FLAG_NONE, mask, probe);
+            pq.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, mask, probe);
             while (pq.Proceed()) {
                 if (pq.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                     pq.CommitNonOpaqueTriangleHit();

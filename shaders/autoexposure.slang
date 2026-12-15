@@ -8,6 +8,7 @@
 // is no divide by the previous exposure), the average is a plain weighted mean of the bin EVs (no percentile clip, no
 // compensation curve; the maths lives in common/exposure_math.slang with a tested CPU mirror in render/exposure_math.hpp),
 // and the adaptation is a single exponential in EV space.
+#include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
 #include "common/exposure_math.slang"
@@ -16,7 +17,7 @@
 
 [[vk::push_constant]] ExposurePush pc;
 
-[[vk::binding(0, 0)]] Texture2D<uint> visTex[];
+[[vk::binding(0, 0)]] Texture2D<uint> visTex[16384];
 
 groupshared uint sHist[EXPOSURE_BIN_COUNT];
 
@@ -29,13 +30,13 @@ void genHistogram(uint3 tid : SV_DispatchThreadID, uint localIndex : SV_GroupInd
     sHist[localIndex] = 0u;
     GroupMemoryBarrierWithGroupSync();
 
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy * 2u;
-    if (all(px < g->render_size) && visTex[pc.visbuffer_slot].Load(int3(int2(px), 0)) != INVALID_TRIANGLE_ID) {
+    if (all(px < g.render_size) && visTex[pc.visbuffer_slot].Load(int3(int2(px), 0)) != INVALID_TRIANGLE_ID) {
         const float3 hdr = tex[pc.hdr_slot].Load(int3(int2(px), 0)).rgb;
         const uint bin = luminanceToBin(dot(hdr, PERCEIVED_LUMINANCE), EXPOSURE_MIN_EV, EXPOSURE_MAX_EV);
         if (bin != 0u) {
-            const float2 uv = (float2(px) + 1.0) / float2(g->render_size);
+            const float2 uv = (float2(px) + 1.0) / float2(g.render_size);
             InterlockedAdd(sHist[bin], exposureCentreWeight(uv.x, uv.y));
         }
     }
@@ -43,7 +44,7 @@ void genHistogram(uint3 tid : SV_DispatchThreadID, uint localIndex : SV_GroupInd
 
     const uint count = sHist[localIndex];
     if (count != 0u) {
-        InterlockedAdd(pc.histogram[localIndex], count);
+        bmAtomicAddUint(pc.histogram, localIndex, count);
     }
 }
 
@@ -55,8 +56,8 @@ groupshared float sBins[EXPOSURE_BIN_COUNT];  // the raw counts (sCount is reduc
 [numthreads(256, 1, 1)]
 void averageExposure(uint localIndex : SV_GroupIndex)
 {
-    const uint count = pc.histogram[localIndex];
-    pc.histogram[localIndex] = 0u;  // ready for the next frame (bin 0 is never filled, see genHistogram)
+    const uint count = bmLoadUint(pc.histogram, localIndex);
+    bmStoreUint(pc.histogram, localIndex, 0u);  // ready for the next frame (bin 0 is never filled, see genHistogram)
     const bool counted = localIndex != 0u;
     sCount[localIndex] = counted ? float(count) : 0.0;
     sBins[localIndex] = sCount[localIndex];
@@ -73,7 +74,7 @@ void averageExposure(uint localIndex : SV_GroupIndex)
     }
 
     if (localIndex == 0u) {
-        const AutoExposureState previous = *pc.previous;
+        const AutoExposureState previous = bmLoadExposureState(pc.previous);
         float target = averageLuminanceFromSums(sSum[0], sCount[0], previous.avg_luminance);
         if (sCount[0] > 0.0) {
             const float wanted = sCount[0] * HIGHLIGHT_MASS;
@@ -94,6 +95,6 @@ void averageExposure(uint localIndex : SV_GroupIndex)
             next.avg_luminance = adaptLuminance(previous.avg_luminance, target, pc.dt, pc.speed);
             next.exposure = exposureFromLuminance(next.avg_luminance, EXPOSURE_KEY, EXPOSURE_MIN, EXPOSURE_MAX);
         }
-        *pc.current = next;
+        bmStoreExposureState(pc.current, next);
     }
 }

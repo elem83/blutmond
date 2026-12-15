@@ -9,8 +9,10 @@
 #include <vector>
 #include <volk.h>
 
+namespace gfx {
+
 struct DeviceCaps {
-    FeatureSet features;
+    gfx::Caps features;
     std::vector<std::string> missingExtensions;
     bool hasMeshExt = false;
     bool hasRayQueryExt = false;
@@ -23,7 +25,7 @@ struct DeviceCaps {
 
 struct EnabledDevice {
     vkw::Device device;
-    FeatureSet features;
+    gfx::Caps features;
 };
 
 auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain, bool disableRayTracing = false) -> DeviceCaps;
@@ -32,3 +34,5 @@ auto createDeviceFromCaps(VkPhysicalDevice phys, uint32_t queueFamily, const Dev
     -> EnabledDevice;
 
 auto findQueueFamily(VkInstance instance, VkPhysicalDevice phys, bool needPresent) -> int64_t;
+
+}

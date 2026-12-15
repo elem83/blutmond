@@ -135,7 +135,7 @@ class SceneRuntime {
     auto resources() const -> const frame::FrameResources& {
         return resources_;
     }
-    void configureFrame(const RenderSettings& settings, VkExtent2D extent,
+    void configureFrame(const RenderSettings& settings, gfx::Extent2D extent,
                         const std::function<void(ScreenResources*)>& registerScreen);
     auto hasTlas() const -> bool {
         return declareMode_ ? caps_.hasTlas : (rt_ && rt_->hasTlas());
@@ -244,7 +244,10 @@ class SceneRuntime {
     auto buildInstances(const CameraInfo& camera, uint32_t frameIndex, float pixelErrorThreshold = 1.0F,
                         float viewportHeight = 1080.0F) -> InstanceUpload;
     auto gpuScenePointers() const -> GPUScenePointers;
-    auto instanceMaterialAddress() const -> VkDeviceAddress {
+    auto instanceMaterialsRef() const -> DeviceRef<uint> {
+        return {.slot = instanceMaterialsSlot_, .elem = 0};
+    }
+    auto instanceMaterialAddress() const -> gfx::DeviceAddress {
         return instanceMaterials_.addr;
     }
 
@@ -339,13 +342,16 @@ class SceneRuntime {
     };
     struct Retired {
         uint64_t frame = 0;
-        std::move_only_function<void()> release;
+        MoveOnlyFunction<void()> release;
     };
 
     scene::runtime::RuntimeCore core_;
     scene::runtime::SlotTable<MeshRecord, scene::runtime::MeshHandle> meshTable_;
     scene::runtime::SlotTable<MaterialRecord, scene::runtime::MaterialHandle> materialTable_;
     std::vector<Buffer> instanceRing_;
+    std::array<uint32_t, 2> instanceHeadSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    std::array<uint32_t, 2> instanceSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    uint32_t instanceMaterialsSlot_ = 0xFFFFFFFFU;
     Buffer entityTransforms_;
     Buffer entityMeshGroups_;
     Buffer entityPrevTransforms_;
@@ -355,6 +361,14 @@ class SceneRuntime {
     Buffer entitySkins_;
     Buffer entityBounds_;
     Buffer morphWeights_;
+    uint32_t entityTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityMeshGroupsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityPrevTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t instanceFlagsSlot_ = 0xFFFFFFFFU;
+    uint32_t jointMatricesSlot_ = 0xFFFFFFFFU;
+    uint32_t entitySkinsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityBoundsSlot_ = 0xFFFFFFFFU;
+    uint32_t morphWeightsSlot_ = 0xFFFFFFFFU;
     std::vector<AnimEntity> animEntities_;
     std::vector<SkinInstance> skinInstances_;
     std::vector<MorphEntity> morphEntities_;

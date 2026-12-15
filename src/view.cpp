@@ -23,12 +23,12 @@ auto nextViewId() -> uint32_t {
 }  // namespace
 
 View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const RenderSettings& settings,
-           const VkExtent2D extent)
+           const gfx::Extent2D extent)
     : id_(nextViewId()),
       ldr_(std::in_place, ctx,
            ImageDesc{.format = kLdrFormat,
-                     .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT},
+                     .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc |
+                              gfx::ImageUsage::Sampled | gfx::ImageUsage::Storage},
            extent),
       extent_(extent),
       visbuffer_(ctx, bindless, extent),
@@ -41,12 +41,13 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
       exposure_(ctx, bindless, upload),
       bloom_(ctx, bindless, extent),
       tonemap_(ctx, bindless, *ldr_),
-      globals_(ctx),
+      globals_(ctx, bindless),
       fallbacks_(frame::CreateMode::Device, &ctx, &bindless, &upload),
       emptyInstances_(
-          createBuffer(ctx, sizeof(MeshInstancesHead), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential)) {
+          createBuffer(ctx, sizeof(MeshInstancesHead), gfx::BufferUsage::Storage, MemKind::HostSequential)) {
     std::memset(emptyInstances_.mapped, 0, sizeof(MeshInstancesHead));
     flushBuffer(ctx, emptyInstances_);
+    registerHeapBuffer(&bindless, BufferHeapKind::MeshInstancesHead, emptyInstances_, emptyInstancesHeadSlot_);
 
     if (ctx.features.meshShader) {
         drawCapacity_ = meshDrawCapacity(queryMeshDrawLimits(ctx));
@@ -73,12 +74,12 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
     frozenExposure_ = settings.fixedExposure;
 }
 
-View::View(frame::CreateMode mode, const RenderSettings& settings, const VkExtent2D extent)
+View::View(frame::CreateMode mode, const RenderSettings& settings, const gfx::Extent2D extent)
     : id_(nextViewId()),
       ldr_(std::in_place,
            ImageDesc{.format = kLdrFormat,
-                     .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT},
+                     .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc |
+                              gfx::ImageUsage::Sampled | gfx::ImageUsage::Storage},
            extent),
       extent_(extent),
       visbuffer_(mode, extent),
@@ -179,42 +180,42 @@ void View::registerPersistentResources() {
         resources_.remove(frame::view_keys::kExposureHistogram);
         resources_.remove(frame::view_keys::kExposureState);
     }
-    constexpr VkBufferUsageFlags kExposureUsage =
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    constexpr gfx::BufferUsage kExposureUsage =
+        gfx::BufferUsage::Storage;
     const Buffer& histogram = exposure_.histogramBuffer();
     resources_.addBuffer(frame::view_keys::kExposureHistogram,
                          {.size = Exposure::histogramSize(), .usage = kExposureUsage},
-                         {.buffer = histogram.handle(), .address = histogram.addr});
+                         {.buffer = &histogram, .address = histogram.addr});
     const Buffer& state0 = exposure_.stateBuffer(0);
     const Buffer& state1 = exposure_.stateBuffer(1);
     resources_.addBufferParity(
         frame::view_keys::kExposureState, {.size = Exposure::stateSize(), .usage = kExposureUsage},
-        {.buffer = state0.handle(), .address = state0.addr}, {.buffer = state1.handle(), .address = state1.addr});
+        {.buffer = &state0, .address = state0.addr}, {.buffer = &state1, .address = state1.addr});
 
     const auto imageSlot = [](const Image& image, const uint32_t sampled) {
-        return frame::ResourceSlot{.image = image.handle(), .view = image.view.get(), .sampledSlot = sampled};
+        return frame::ResourceSlot{.image = &image, .view = image.view, .sampledSlot = sampled};
     };
     const auto addImage = [this](const auto key, const Image& image, const uint32_t sampled) {
         resources_.addTexture(key, frame::passes::rgTextureDesc(image.desc),
-                              {.image = image.handle(), .view = image.view.get(), .sampledSlot = sampled});
+                              {.image = &image, .view = image.view, .sampledSlot = sampled});
     };
     (void)imageSlot;
     resources_.addParity(frame::view_keys::kDepthParity, frame::passes::rgTextureDesc(visbuffer_.depth[0].desc),
-                         {.image = visbuffer_.depth[0].handle(),
-                          .view = visbuffer_.depth[0].view.get(),
+                         {.image = &visbuffer_.depth[0],
+                          .view = visbuffer_.depth[0].view,
                           .sampledSlot = visbuffer_.depthSlot(0)},
-                         {.image = visbuffer_.depth[1].handle(),
-                          .view = visbuffer_.depth[1].view.get(),
+                         {.image = &visbuffer_.depth[1],
+                          .view = visbuffer_.depth[1].view,
                           .sampledSlot = visbuffer_.depthSlot(1)});
 
     addImage(frame::view_keys::kHiz, hiz_.hiz, hiz_.sampledSlot());
     const Buffer& counter = hiz_.counterBuffer();
     resources_.addBuffer(frame::view_keys::kHizCounter, {.size = Hiz::counterBufferSize(), .usage = kExposureUsage},
-                         {.buffer = counter.handle(), .address = counter.addr});
-    const auto addCullBuffer = [this](const auto key, const Buffer& buffer, VkDeviceSize size, const bool address) {
+                         {.buffer = &counter, .address = counter.addr});
+    const auto addCullBuffer = [this](const auto key, const Buffer& buffer, gfx::DeviceSize size, const bool address) {
         resources_.addBuffer(key,
-                             {.size = size, .usage = address ? kExposureUsage : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
-                             {.buffer = buffer.handle(), .address = address ? buffer.addr : 0});
+                             {.size = size, .usage = address ? kExposureUsage : gfx::BufferUsage::Storage},
+                             {.buffer = &buffer, .address = address ? buffer.addr : 0});
     };
     addCullBuffer(frame::view_keys::kCullWork, cull_.workBuffer(), CullPasses::workBufferSize(cull_.maxMeshInstances()),
                   false);

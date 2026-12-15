@@ -1,76 +1,73 @@
 #pragma once
-#include <cstdint>
 
-#include <volk.h>
+#include "gfx/api/types.hpp"
 
-// `format` must be blit compatible with the LDR image (R8G8B8A8_UNORM): R8G8B8A8_* or B8G8R8A8_*.
-// a target of a different extent is scaled into (linear-filtered when the format allows).
+namespace gfx {
+
 struct RenderTarget {
-    VkImage image = VK_NULL_HANDLE;
-    VkFormat format = VK_FORMAT_UNDEFINED;
-    VkExtent2D extent{};
-    VkImageLayout finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    VkPipelineStageFlags2 finalStage = VK_PIPELINE_STAGE_2_NONE;
-    VkAccessFlags2 finalAccess = 0;
+    const Image* image = nullptr;
+    Format format = Format::Undefined;
+    Extent2D extent{};
+    ImageState finalLayout = ImageState::Present;
+    Stage finalStage = Stage::None;
+    Access finalAccess = Access::None;
     bool present = false;
 
     [[nodiscard]] auto valid() const -> bool {
-        return image != VK_NULL_HANDLE && format != VK_FORMAT_UNDEFINED && extent.width != 0 && extent.height != 0;
+        return image != nullptr && format != Format::Undefined && extent.width != 0 && extent.height != 0;
     }
 };
 
-[[nodiscard]] inline auto accessForLayout(const VkImageLayout layout) -> VkAccessFlags2 {
+[[nodiscard]] inline auto accessForLayout(ImageState layout) -> Access {
     switch (layout) {
-        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-            return VK_ACCESS_2_SHADER_READ_BIT;
-        case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
-            return VK_ACCESS_2_TRANSFER_READ_BIT;
-        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-            return VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
-            return VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-        case VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL:
-            return VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        case VK_IMAGE_LAYOUT_GENERAL:
-            return VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        case ImageState::ShaderReadOnly:
+            return Access::ShaderSampledRead;
+        case ImageState::TransferSrc:
+            return Access::TransferRead;
+        case ImageState::TransferDst:
+            return Access::TransferWrite;
+        case ImageState::ColorAttachment:
+            return Access::ColorAttachmentWrite;
+        case ImageState::DepthAttachment:
+            return Access::DepthStencilAttachmentWrite;
+        case ImageState::General:
+            return Access::MemoryRead | Access::MemoryWrite;
         default:
-            return 0;
+            return Access::None;
     }
 }
 
-[[nodiscard]] inline auto stageForLayout(const VkImageLayout layout) -> VkPipelineStageFlags2 {
+[[nodiscard]] inline auto stageForLayout(ImageState layout) -> Stage {
     switch (layout) {
-        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-            return VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
-        case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-            return VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-        case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
-            return VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        case VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL:
-            return VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-        case VK_IMAGE_LAYOUT_GENERAL:
-            return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        case ImageState::ShaderReadOnly:
+            return Stage::FragmentShader | Stage::ComputeShader;
+        case ImageState::TransferSrc:
+        case ImageState::TransferDst:
+            return Stage::AllTransfer;
+        case ImageState::ColorAttachment:
+            return Stage::ColorAttachmentOutput;
+        case ImageState::DepthAttachment:
+            return Stage::EarlyFragmentTests | Stage::LateFragmentTests;
+        case ImageState::General:
+            return Stage::AllCommands;
         default:
-            return VK_PIPELINE_STAGE_2_NONE;
+            return Stage::None;
     }
 }
 
-[[nodiscard]] inline auto swapchainTarget(const VkImage image, const VkFormat format, const VkExtent2D extent)
-    -> RenderTarget {
-    return RenderTarget{.image = image,
+[[nodiscard]] inline auto swapchainTarget(const Image& image, Format format, Extent2D extent) -> RenderTarget {
+    return RenderTarget{.image = &image,
                         .format = format,
                         .extent = extent,
-                        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                        .finalStage = VK_PIPELINE_STAGE_2_NONE,
-                        .finalAccess = 0,
+                        .finalLayout = ImageState::Present,
+                        .finalStage = Stage::None,
+                        .finalAccess = Access::None,
                         .present = true};
 }
 
-[[nodiscard]] inline auto imageTarget(const VkImage image, const VkFormat format, const VkExtent2D extent,
-                                      const VkImageLayout finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-    -> RenderTarget {
-    return RenderTarget{.image = image,
+[[nodiscard]] inline auto imageTarget(const Image& image, Format format, Extent2D extent,
+                                      ImageState finalLayout = ImageState::ShaderReadOnly) -> RenderTarget {
+    return RenderTarget{.image = &image,
                         .format = format,
                         .extent = extent,
                         .finalLayout = finalLayout,
@@ -78,3 +75,11 @@ struct RenderTarget {
                         .finalAccess = accessForLayout(finalLayout),
                         .present = false};
 }
+
+}
+
+using RenderTarget = gfx::RenderTarget;
+using gfx::accessForLayout;
+using gfx::stageForLayout;
+using gfx::swapchainTarget;
+using gfx::imageTarget;

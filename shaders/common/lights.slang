@@ -64,12 +64,12 @@ bool lightsSphereIntersectsCell(float3 center, float radius, uint3 cell, LightCu
 }
 
 // The grid params of GlobalData::camera.
-LightCullParams lightCullParams(GlobalData* g)
+LightCullParams lightCullParams(GlobalData g)
 {
     LightCullParams p;
-    p.c00 = g->camera.proj[0][0];
-    p.c11 = g->camera.proj[1][1];
-    p.near_z = g->camera.near_plane;
+    p.c00 = g.camera.proj[0][0];
+    p.c11 = g.camera.proj[1][1];
+    p.near_z = g.camera.near_plane;
     p.max_z = MASK_MAX_VIEW_Z;
     return p;
 }

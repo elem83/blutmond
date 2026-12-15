@@ -1,7 +1,7 @@
 #include "globals.slang"
 #include "../../src/shared/cull.inl"
 
-[[vk::binding(0, 0)]] Texture2D<float> floatTex[];
+[[vk::binding(0, 0)]] Texture2D<float> floatTex[16384];
 
 struct NdcBox {
     float3 mn;   // xy NDC, z reverse-Z depth

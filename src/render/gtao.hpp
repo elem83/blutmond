@@ -29,11 +29,10 @@
 
 #include <array>
 #include <functional>
-#include <volk.h>
 
-inline constexpr VkFormat kGtaoDepthFormat = VK_FORMAT_R32_SFLOAT;
-inline constexpr VkFormat kGtaoTermFormat = VK_FORMAT_R8_UNORM;
-inline constexpr VkFormat kGtaoHistoryFormat = VK_FORMAT_R16G16_SFLOAT;
+inline constexpr gfx::Format kGtaoDepthFormat = gfx::Format::R32Sfloat;
+inline constexpr gfx::Format kGtaoTermFormat = gfx::Format::R8Unorm;
+inline constexpr gfx::Format kGtaoHistoryFormat = gfx::Format::R16G16Sfloat;
 
 // User settings of a frame (--ao-*).
 struct GtaoSettings {
@@ -46,7 +45,7 @@ struct GtaoSettings {
 };
 
 // Size of the working images for a render size and a scale: ceil(size / scale), at least 1.
-constexpr auto gtaoExtent(VkExtent2D full, uint32_t scale) -> VkExtent2D {
+constexpr auto gtaoExtent(gfx::Extent2D full, uint32_t scale) -> gfx::Extent2D {
     return {.width = (full.width + scale - 1U) / scale, .height = (full.height + scale - 1U) / scale};
 }
 
@@ -72,13 +71,13 @@ struct GtaoRgInputs {
 
 class Gtao final : public ScreenResources {
    public:
-    Gtao(const Context& ctx, Bindless& bindless, VkExtent2D extent, uint32_t scale);
+    Gtao(const Context& ctx, Bindless& bindless, gfx::Extent2D extent, uint32_t scale);
     // Declare mode: pure descriptions only; record() must not touch the device outside callbacks.
-    Gtao(frame::CreateMode mode, VkExtent2D extent, uint32_t scale);
+    Gtao(frame::CreateMode mode, gfx::Extent2D extent, uint32_t scale);
     ~Gtao() override;
 
     // Recreates the images (UNDEFINED) and their slots. The device must be idle (App::onResize).
-    void resize(VkExtent2D extent) override;
+    void resize(gfx::Extent2D extent) override;
 
     // The image the shading pass samples (valid after record(), until the next one).
     auto use() const -> GtaoUse {
@@ -93,26 +92,26 @@ class Gtao final : public ScreenResources {
     auto scale() const -> uint32_t {
         return scale_;
     }
-    auto workingExtent() const -> VkExtent2D {
+    auto workingExtent() const -> gfx::Extent2D {
         return gtaoExtent(renderExtent_, scale_);
     }
 
-    auto record(rg::RenderGraph& graph, const GtaoRgInputs& in, VkDeviceAddress globals, const GtaoSettings& settings,
+    auto record(rg::RenderGraph& graph, const GtaoRgInputs& in, DeviceRef<GlobalData> globals, const GtaoSettings& settings,
                 const std::function<void(uint32_t)>& stageDone = {}) -> rg::TextureHandle;
 
    private:
-    void createHistory(VkExtent2D extent);
+    void createHistory(gfx::Extent2D extent);
     void releaseSlots();
 
     const Context* ctx_ = nullptr;
     Bindless* bindless_;
-    vkw::Pipeline prefilter_;
-    vkw::Pipeline main_;
-    vkw::Pipeline denoise_;
-    vkw::Pipeline temporal_;
+    Pipeline prefilter_;
+    Pipeline main_;
+    Pipeline denoise_;
+    Pipeline temporal_;
     uint32_t mipCount_ = 0;
     uint32_t scale_ = 1;
-    VkExtent2D renderExtent_{};
+    gfx::Extent2D renderExtent_{};
     std::array<Image, 2> history_{};
     std::array<uint32_t, 2> historySampled_{};
     std::array<uint32_t, 2> historyStorage_{};

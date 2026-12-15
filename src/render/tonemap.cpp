@@ -4,11 +4,11 @@
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
 // The bloom chain is read as the single mip/layer the composite samples.
-constexpr VkImageSubresourceRange kBloomMip0{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+constexpr gfx::SubresourceRange kBloomMip0{.aspect = gfx::Aspect::Color,
                                              .baseMipLevel = 0,
-                                             .levelCount = 1,
+                                             .mipLevelCount = 1,
                                              .baseArrayLayer = 0,
                                              .layerCount = 1};
 
@@ -36,14 +36,14 @@ struct TonemapParams {
 
 }  // namespace
 
-Tonemap::Tonemap(frame::CreateMode mode, VkExtent2D ldrExtent)
+Tonemap::Tonemap(frame::CreateMode mode, gfx::Extent2D ldrExtent)
     : bindless_(nullptr), ldr_(nullptr), declareExtent_(ldrExtent) {
     assert(mode == frame::CreateMode::Declare);
 }
 
 Tonemap::Tonemap(const Context& ctx, Bindless& bindless, const ScreenImage& ldr) : bindless_(&bindless), ldr_(&ldr) {
-    const vkw::ShaderModule module = loadShader(ctx, "tonemap");
-    pipeline_ = createComputePipeline(ctx, bindless, module.get(), "tonemap", false);
+    const ShaderModule module = loadShader(ctx, "tonemap");
+    pipeline_ = createComputePipeline(ctx, bindless, module, "tonemap", false);
     createSlot();
 }
 
@@ -62,15 +62,15 @@ void Tonemap::releaseSlot() {
     ldrSlot_ = 0;
 }
 
-void Tonemap::resize(VkExtent2D /*extent*/) {
+void Tonemap::resize(gfx::Extent2D /*extent*/) {
     releaseSlot();
     createSlot();
 }
 
-void Tonemap::record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, VkDeviceAddress globals,
+void Tonemap::record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, DeviceRef<GlobalData> globals,
                      std::optional<rg::BufferHandle> exposureState, const TonemapRgAux& aux) {
     const bool bloomOn = aux.bloom && aux.bloomStrength > 0.0F;
-    const VkExtent2D size = ldr_ != nullptr ? ldr_->extent() : declareExtent_;
+    const gfx::Extent2D size = ldr_ != nullptr ? ldr_->extent() : declareExtent_;
     const uint32_t groupsX = (size.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
     const uint32_t groupsY = (size.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
 
@@ -85,13 +85,13 @@ void Tonemap::record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureH
     if (bloomOn) {
         params.bloom = rg::TexRead{.handle = *aux.bloom,
                                    .stage = kCompute,
-                                   .access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                   .layout = VK_IMAGE_LAYOUT_GENERAL,
+                                   .access = gfx::Access::ShaderSampledRead,
+                                   .layout = gfx::ImageState::General,
                                    .range = kBloomMip0};
     }
     if (exposureState) {
         params.exposure = rg::BufRead{
-            .handle = *exposureState, .stage = kCompute, .access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+            .handle = *exposureState, .stage = kCompute, .access = gfx::Access::ShaderStorageRead};
     }
     graph.addPass<TonemapParams>(
         "tonemap", rg::PassKind::Compute, std::move(params),
@@ -109,12 +109,10 @@ void Tonemap::record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureH
                 push.bloom_sampler_slot = aux.bloomSamplerSlot;
                 push.bloom_strength = aux.bloomStrength;
             }
-            const VkCommandBuffer cmd = ctx.cmd();
-            const VkDescriptorSet set = bindless_->set();
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
-                                    nullptr);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.get());
-            vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            vkCmdDispatch(cmd, groupsX, groupsY, 1);
+            gfx::CommandEncoder& cmd = ctx.cmd();
+            cmd.bindBindless(gfx::BindPoint::Compute);
+            cmd.bindPipeline(pipeline_);
+            cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+            cmd.dispatch(groupsX, groupsY, 1);
         });
 }
