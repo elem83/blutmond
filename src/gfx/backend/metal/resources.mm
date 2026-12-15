@@ -242,7 +242,7 @@ void UploadContext::uploadBuffer(const Buffer& dst, DeviceSize dstOffset, std::s
         return;
     }
     const Region region = stage(data);
-    encoder().copyBuffer(dst, region.buffer, {gfx::BufferCopy{.srcOffset = region.offset, .dstOffset = dstOffset, .size = region.size}});
+    encoder().copyBuffer(dst, region.buffer, std::array{gfx::BufferCopy{.srcOffset = region.offset, .dstOffset = dstOffset, .size = region.size}});
 }
 
 void UploadContext::uploadImage2D(const Image& dst, std::span<const std::byte> data) {
@@ -250,7 +250,7 @@ void UploadContext::uploadImage2D(const Image& dst, std::span<const std::byte> d
     const uint32_t width = dst.desc.extent.width;
     const uint32_t height = dst.desc.extent.height;
     encoder().copyBufferToImage(region.buffer, dst, ImageState::TransferDst,
-                                {gfx::BufferImageCopy{.bufferOffset = region.offset,
+                                std::array{gfx::BufferImageCopy{.bufferOffset = region.offset,
                                                       .extent = {.width = width, .height = height, .depth = 1}}});
 }
 

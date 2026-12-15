@@ -162,7 +162,7 @@ void RtScene::buildTlas() {
         graph.addPass(
             std::format("init_tlas{}", slot), std::move(usages),
             [geometry, as, scratch, primitives](gfx::CommandEncoder& cmd, const rg::PassContext&) {
-                cmd.buildAccelerationStructures({gfx::AccelerationStructureBuildDesc{
+                cmd.buildAccelerationStructures(std::array{gfx::AccelerationStructureBuildDesc{
                     .dst = as,
                     .scratch = scratch,
                     .preferFastTrace = true,
@@ -381,7 +381,7 @@ auto RtScene::recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& tar
                 return;
             }
             const frame::SceneChainRuntime& scene = runtime->scene;
-            cmd.buildAccelerationStructures({gfx::AccelerationStructureBuildDesc{
+            cmd.buildAccelerationStructures(std::array{gfx::AccelerationStructureBuildDesc{
                 .dst = scene.tlas,
                 .src = scene.tlasUpdate ? scene.tlas : gfx::AccelerationStructure{},
                 .scratch = scene.tlasScratch,

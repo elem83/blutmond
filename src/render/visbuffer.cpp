@@ -227,7 +227,7 @@ void Visbuffer::recordFrame(rg::RenderGraph& graph, CullPasses& cull, Hiz& hiz, 
                                                                   .baseArrayLayer = 0,
                                                                   .layerCount = 1};
                               cmd.clearDepthStencilImage(ctx.image(previousDepth), gfx::ImageState::TransferDst, 0.0F,
-                                                         0, {range});
+                                                         0, std::array{range});
                           });
         }
         hiz.record(graph, *res.hiz, res.hizCounter, res.previousDepth, size, "hiz_previous_depth");

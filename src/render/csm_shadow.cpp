@@ -41,7 +41,7 @@ auto samplerCreate() -> SamplerDesc {
 
 void transferResetBarrier(gfx::CommandEncoder& cmd) {
     cmd.pipelineBarriers({}, {},
-                         {gfx::MemoryBarrier{.srcStage = gfx::Stage::AllTransfer | gfx::Stage::ComputeShader |
+                         std::array{gfx::MemoryBarrier{.srcStage = gfx::Stage::AllTransfer | gfx::Stage::ComputeShader |
                                                          gfx::Stage::DrawIndirect | gfx::Stage::MeshShader |
                                                          gfx::Stage::FragmentShader | gfx::Stage::VertexShader,
                                              .srcAccess = gfx::Access::TransferWrite | gfx::Access::ShaderStorageRead |

@@ -156,12 +156,12 @@ auto ImageReadback::read(UploadContext& upload, const gfx::Image& image, const g
     gfx::waitIdle(*ctx_);
     upload.immediateSubmit([&](gfx::CommandEncoder& cmd) {
         cmd.copyImageToBuffer(image, layout, staging_,
-                              {gfx::BufferImageCopy{.aspect = gfx::Aspect::Color,
+                              std::array{gfx::BufferImageCopy{.aspect = gfx::Aspect::Color,
                                                     .layerCount = 1,
                                                     .extent = {.width = extent.width,
                                                                .height = extent.height,
                                                                .depth = 1}}});
-        cmd.pipelineBarriers({gfx::BufferBarrier{.buffer = &staging_,
+        cmd.pipelineBarriers(std::array{gfx::BufferBarrier{.buffer = &staging_,
                                                  .offset = 0,
                                                  .size = gfx::kWholeSize,
                                                  .srcStage = gfx::Stage::Transfer,

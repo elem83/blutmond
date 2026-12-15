@@ -324,7 +324,7 @@ auto GraphExecutor::execute(const CompiledGraph& graph, gfx::CommandEncoder& cmd
     bool first = true;
     for (const CompiledPass& pass : graph.passes()) {
         if (!first) {
-            cmd.pipelineBarriers({}, {}, {gfx::MemoryBarrier{.srcStage = gfx::Stage::AllCommands,
+            cmd.pipelineBarriers({}, {}, std::array{gfx::MemoryBarrier{.srcStage = gfx::Stage::AllCommands,
                                                              .srcAccess = gfx::Access::MemoryRead | gfx::Access::MemoryWrite,
                                                              .dstStage = gfx::Stage::AllCommands,
                                                              .dstAccess = gfx::Access::MemoryRead | gfx::Access::MemoryWrite}});
