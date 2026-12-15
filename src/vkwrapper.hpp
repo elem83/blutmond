@@ -1,5 +1,7 @@
 #pragma once
 
+#define VK_NO_PROTOTYPES 1
+
 #include <cstdlib>
 
 // volk must come before GLFW so glfw3.h sees the Vulkan types (and VK_NO_PROTOTYPES is set).
@@ -134,6 +136,15 @@ struct SwapchainDeleter {
     auto operator()(VkSwapchainKHR swapchain) const noexcept -> void {
         if (swapchain != VK_NULL_HANDLE) {
             vkDestroySwapchainKHR(device, swapchain, nullptr);
+        }
+    }
+};
+
+struct ImageDeleter {
+    VkDevice device{VK_NULL_HANDLE};
+    auto operator()(VkImage image) const noexcept -> void {
+        if (image != VK_NULL_HANDLE) {
+            vkDestroyImage(device, image, nullptr);
         }
     }
 };
@@ -291,6 +302,7 @@ using DebugMessenger = UniqueHandle<VkDebugUtilsMessengerEXT, DebugMessengerDele
 using Device = UniqueHandle<VkDevice, DeviceDeleter>;
 using Surface = UniqueHandle<VkSurfaceKHR, SurfaceDeleter>;
 using Swapchain = UniqueHandle<VkSwapchainKHR, SwapchainDeleter>;
+using Image = UniqueHandle<VkImage, ImageDeleter>;
 using ImageView = UniqueHandle<VkImageView, ImageViewDeleter>;
 using Semaphore = UniqueHandle<VkSemaphore, SemaphoreDeleter>;
 using Fence = UniqueHandle<VkFence, FenceDeleter>;

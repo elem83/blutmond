@@ -53,14 +53,13 @@ auto FrameBlackboard::fallback(const FallbackTexture which, const std::string_vi
     }
     rg::TextureHandle handle{};
     if (const Image* image = fallbacks_->image(which); image != nullptr) {
-        handle = builder_->importTexture(image->handle(), fallbacks_->desc(which),
-                                         {.view = image->view.get(),
+        handle = builder_->importTexture(*image, fallbacks_->desc(which),
+                                         {.view = image->view,
                                           .sampledSlot = fallbacks_->sampledSlot(which)},
                                          fallbacks_->state(which), "fallback." + key);
         slots_[key] = fallbacks_->sampledSlot(which);
     } else {
-        handle = builder_->importTexture(VK_NULL_HANDLE, fallbacks_->desc(which), fallbacks_->state(which),
-                                         "fallback." + key);
+        handle = builder_->importTexture(fallbacks_->desc(which), fallbacks_->state(which), "fallback." + key);
     }
     cachedFallbacks_[key] = handle;
     return handle;
@@ -83,7 +82,7 @@ auto FrameBlackboard::fallbackSamplerSlot() const -> uint32_t {
 }
 
 GraphBuilder::GraphBuilder(rg::RenderGraph& graph, FrameBlackboard& blackboard, FrameRuntime& runtime,
-                           const VkExtent2D extent)
+                           const gfx::Extent2D extent)
     : graph_(&graph), blackboard_(&blackboard), runtime_(&runtime), extent_(extent) {
     blackboard_->attachBuilder(this);
 }
@@ -100,19 +99,22 @@ auto GraphBuilder::createBuffer(const rg::BufferDesc& desc, std::string name) ->
     return graph_->createBuffer(desc, std::move(name));
 }
 
-auto GraphBuilder::importTexture(const VkImage image, const rg::TextureDesc& desc, const ResourceState init,
+auto GraphBuilder::importTexture(const gfx::Image& image, const rg::TextureDesc& desc,
+                                 const ResourceState init,
                                  std::string name) -> rg::TextureHandle {
     return importTexture(image, desc, {}, init, std::move(name));
 }
 
-auto GraphBuilder::importTexture(const VkImage image, const VkImageView view, const rg::TextureDesc& desc,
+auto GraphBuilder::importTexture(const gfx::Image& image, const gfx::ImageView& view,
+                                 const rg::TextureDesc& desc,
                                  const ResourceState init, std::string name) -> rg::TextureHandle {
     rg::TextureImport import;
     import.view = view;
     return importTexture(image, desc, import, init, std::move(name));
 }
 
-auto GraphBuilder::importTexture(const VkImage image, const rg::TextureDesc& desc, const rg::TextureImport& import,
+auto GraphBuilder::importTexture(const gfx::Image& image, const rg::TextureDesc& desc,
+                                 const rg::TextureImport& import,
                                  const ResourceState init, std::string name) -> rg::TextureHandle {
     const rg::TextureHandle handle = graph_->importTexture(image, desc, import, init, std::move(name));
     rg::ImportBinding binding;
@@ -127,7 +129,8 @@ auto GraphBuilder::importTexture(const VkImage image, const rg::TextureDesc& des
     return handle;
 }
 
-auto GraphBuilder::importBuffer(const VkBuffer buffer, const rg::BufferDesc& desc, const ResourceState init,
+auto GraphBuilder::importBuffer(const gfx::Buffer& buffer, const rg::BufferDesc& desc,
+                                const ResourceState init,
                                 std::string name) -> rg::BufferHandle {
     const rg::BufferHandle handle = graph_->importBuffer(buffer, desc, init, std::move(name));
     rg::ImportBinding binding;
@@ -138,23 +141,34 @@ auto GraphBuilder::importBuffer(const VkBuffer buffer, const rg::BufferDesc& des
     return handle;
 }
 
+auto GraphBuilder::importTexture(const rg::TextureDesc& desc, ResourceState init, std::string name)
+    -> rg::TextureHandle {
+    const rg::TextureHandle handle = graph_->createTexture(desc, name);
+    rg::ImportBinding binding;
+    binding.kind = rg::ResourceKind::Texture;
+    binding.extent = desc.size.resolve(graph_->referenceExtent());
+    binding.initialState = init;
+    imports_[handle.id] = binding;
+    return handle;
+}
+
 void GraphBuilder::timestamp(const uint32_t index) {
-    const VkQueryPool pool = runtime_->tooling.timestampPool;
-    if (pool == VK_NULL_HANDLE) {
+    const gfx::TimestampPool pool = runtime_->tooling.timestampPool;
+    if (!pool) {
         return;
     }
     const uint32_t base = runtime_->tooling.timestampBase;
     graph_->addPass("timestamp" + std::to_string(index),
-                    [index, pool, base](const VkCommandBuffer cmd, const rg::PassContext& ctx) {
-                        VkQueryPool usePool = pool;
+                    [index, pool, base](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                        gfx::TimestampPool usePool = pool;
                         uint32_t useBase = base;
                         if (const auto* tooling = ctx.tooling<ToolingRuntime>();
-                            tooling != nullptr && tooling->timestampPool != VK_NULL_HANDLE) {
+                            tooling != nullptr && tooling->timestampPool) {
                             usePool = tooling->timestampPool;
                             useBase = tooling->timestampBase;
                         }
-                        if (usePool != VK_NULL_HANDLE) {
-                            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, usePool, useBase + index);
+                        if (usePool) {
+                            cmd.writeTimestamp(usePool, useBase + index);
                         }
                     },
                     {.sideEffect = true});

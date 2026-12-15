@@ -23,15 +23,24 @@
 #include <fstream>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
+#ifdef BLUTMOND_BACKEND_VULKAN
 #include <imgui_impl_vulkan.h>
+#include "gfx/backend/vulkan/command_encoder_vulkan.hpp"
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/mapping.hpp"
+#include "vkwrapper.hpp"
+#include <volk.h>
+#endif
 #include <print>
 #include <string>
-#include <volk.h>
 
+#ifdef BLUTMOND_BACKEND_VULKAN
 using vkw::chk;
+#endif
 
 namespace {
 
+#ifdef BLUTMOND_BACKEND_VULKAN
 void imguiCheckVkResult(VkResult err) {
     if (err == VK_SUCCESS) {
         return;
@@ -39,9 +48,15 @@ void imguiCheckVkResult(VkResult err) {
     std::println(stderr, "imgui: Vulkan error {}", static_cast<int>(err));
     std::exit(1);
 }
+#endif
 
-void recordOverlayDraw(VkCommandBuffer cmd) {
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+void recordOverlayDraw(gfx::CommandEncoder& cmd) {
+#ifdef BLUTMOND_BACKEND_VULKAN
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(),
+                                 static_cast<gfx::backend::vulkan::VulkanCommandEncoder&>(cmd).cmd());
+#else
+    (void)cmd;
+#endif
 }
 
 }  // namespace
@@ -91,15 +106,15 @@ auto Renderer::sun() -> SunSettings& {
 }
 
 Renderer::~Renderer() {
-    if (ctx_ == nullptr || !ctx_->device) {
+    if (ctx_ == nullptr || !*ctx_) {
         return;
     }
-    chk(vkDeviceWaitIdle(ctx_->device.get()));
-    if (timestampPool_ != VK_NULL_HANDLE) {
-        vkDestroyQueryPool(ctx_->device.get(), timestampPool_, nullptr);
-    }
+    gfx::waitIdle(*ctx_);
+    gfx::destroyTimestampPool(timestampPool_);
     if (imguiInited_) {
+#ifdef BLUTMOND_BACKEND_VULKAN
         ImGui_ImplVulkan_Shutdown();
+#endif
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
         imguiInited_ = false;
@@ -188,7 +203,7 @@ void Renderer::resetViewState(ViewState& state) {
     state.haveLastSettings = false;
 }
 
-void Renderer::configureScene(SceneRuntime& scene, const RenderSettings& settings, const VkExtent2D extent) {
+void Renderer::configureScene(SceneRuntime& scene, const RenderSettings& settings, const gfx::Extent2D extent) {
     scene_ = &scene;
     cache_.clear();
     // every view recompiles against the new scene; keep the states, drop their graphs.
@@ -219,13 +234,13 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     const frame::FrameBuilder frameBuilder = vs.builder;
 
     updateOverlay(frame.smoothedFrameMs);
-    const VkCommandBuffer cmd = frame.cmd;
+    gfx::CommandEncoder& cmd = *frame.encoder;
     const RenderTarget& target = frame.target;
-    const VkExtent2D extent = view.extent();
+    const gfx::Extent2D extent = view.extent();
     const uint32_t timerBase = frame.slot * kTimestampsPerFrame;
-    if (timestampPool_ != VK_NULL_HANDLE) {
-        vkCmdResetQueryPool(cmd, timestampPool_, timerBase, kTimestampsPerFrame);
-        vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestampPool_, timerBase);
+    if (timestampPool_) {
+        cmd.resetTimestamps(timestampPool_, timerBase, kTimestampsPerFrame);
+        cmd.writeTimestamp(timestampPool_, timerBase);
     }
 
     frame::FrameRuntime& runtime = view.runtime();
@@ -248,7 +263,7 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     }
     runtime.tooling.timestampPool = timestampPool_;
     runtime.tooling.timestampBase = timerBase;
-    runtime.tooling.cmd = cmd;
+    runtime.tooling.cmd = frame.encoder;
     runtime.tooling.overlayRecord = (imguiInited_ && overlayVisible_) ? &recordOverlayDraw : nullptr;
     runtime.tooling.targetImage = target.image;
     runtime.tooling.targetFormat = target.format;
@@ -269,7 +284,7 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
     constexpr uint64_t kLiveLightsBit = 1ULL << 3U;
     // The clear of a never written previous depth is decided from the registry's tracked layout.
     if (view_->resources().layout(frame::view_keys::kDepthParity, frame::TemporalRole::Read) ==
-        VK_IMAGE_LAYOUT_UNDEFINED) {
+        gfx::ImageState::Undefined) {
         historyKey |= kDepthClearBit;
     }
     if (scene_->pgi() != nullptr && scene_->pgi()->needsClear()) {
@@ -391,8 +406,8 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
         scene_->resources().commit(result.finalStates);
     }
 
-    if (timestampPool_ != VK_NULL_HANDLE) {
-        vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestampPool_, timerBase + 3);
+    if (timestampPool_) {
+        cmd.writeTimestamp(timestampPool_, timerBase + 3);
         timestampsPending_[frame.slot] = true;
     }
     const ResourceState* ldrFinal = rg::findFinalState(result.finalStates, outputs.ldr.id);
@@ -404,10 +419,7 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
 }
 
 void Renderer::createGpuTimers() {
-    const VkQueryPoolCreateInfo ci{.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
-                                   .queryType = VK_QUERY_TYPE_TIMESTAMP,
-                                   .queryCount = kTimestampsPerFrame * kFramesInFlight};
-    chk(vkCreateQueryPool(ctx_->device.get(), &ci, nullptr, &timestampPool_));
+    timestampPool_ = gfx::createTimestampPool(*ctx_, kTimestampsPerFrame * kFramesInFlight);
 }
 
 void Renderer::collectGpuTimers(const uint32_t slot, const uint64_t frameIndex) {
@@ -424,15 +436,14 @@ void Renderer::collectGpuTimers(const uint32_t slot, const uint64_t frameIndex) 
     }
     timestampsPending_[slot] = false;
     std::array<uint64_t, kTimestampsPerFrame> t{};
-    if (vkGetQueryPoolResults(ctx_->device.get(), timestampPool_, slot * kTimestampsPerFrame, kTimestampsPerFrame,
-                              sizeof(t), t.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+    if (!gfx::readTimestamps(timestampPool_, slot * kTimestampsPerFrame, t)) {
         return;
     }
     constexpr uint64_t kWarmupFrames = 10;
     if (frameIndex < kWarmupFrames) {
         return;
     }
-    const double msPerTick = static_cast<double>(ctx_->props.properties.limits.timestampPeriod) * 1e-6;
+    const double msPerTick = static_cast<double>(gfx::timestampPeriod(*ctx_)) * 1e-6;
     gpuFrameMs_ += static_cast<double>(t[3] - t[0]) * msPerTick;
     gpuShadeMs_ += static_cast<double>(t[2] - t[1]) * msPerTick;
     gpuPgiMs_ += static_cast<double>(t[5] - t[4]) * msPerTick;
@@ -458,7 +469,7 @@ void Renderer::printGpuTimers() const {
     }
     const RenderSettings& settings = *settings_;
     const double n = static_cast<double>(gpuSamples_);
-    const VkExtent2D extent = lastExtent_;
+    const gfx::Extent2D extent = lastExtent_;
     std::println(
         "gpu-timing: {} frames, whole frame {:.3f} ms, shade_opaque {:.3f} ms, pgi (trace + update) {:.3f} ms, taa "
         "resolve {:.3f} ms, reflection {:.3f} ms (average, {}x{})",
@@ -556,21 +567,17 @@ auto Renderer::readExposureState(const uint64_t frameIndex) -> AutoExposureState
         return state;
     }
     const Context& ctx = *ctx_;
-    const Buffer readback = createBuffer(ctx, sizeof(AutoExposureState), 0, MemKind::Readback);
-    const VkBuffer source =
+    const Buffer readback = createBuffer(ctx, sizeof(AutoExposureState), gfx::BufferUsage::None, MemKind::Readback);
+    const gfx::Buffer* source =
         view_->resources().temporalBuffer(frame::view_keys::kExposureState, frame::TemporalRole::Read);
-    chk(vkDeviceWaitIdle(ctx.device.get()));
-    upload_->immediateSubmit([&](VkCommandBuffer cmd) {
-        const VkBufferCopy copy{.size = sizeof(AutoExposureState)};
-        vkCmdCopyBuffer(cmd, source, readback.handle(), 1, &copy);
-        const VkMemoryBarrier2 toHost{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                                      .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                                      .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                      .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
-                                      .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT};
-        const VkDependencyInfo dep{
-            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &toHost};
-        vkCmdPipelineBarrier2(cmd, &dep);
+    gfx::waitIdle(ctx);
+    upload_->immediateSubmit([&](gfx::CommandEncoder& cmd) {
+        cmd.copyBuffer(readback, *source, {gfx::BufferCopy{.size = sizeof(AutoExposureState)}});
+        cmd.pipelineBarriers({}, {},
+                             {gfx::MemoryBarrier{.srcStage = gfx::Stage::Transfer,
+                                                 .srcAccess = gfx::Access::TransferWrite,
+                                                 .dstStage = gfx::Stage::Host,
+                                                 .dstAccess = gfx::Access::HostRead}});
     });
     invalidateBuffer(ctx, readback);
     std::memcpy(&state, readback.mapped, sizeof(state));
@@ -602,10 +609,11 @@ void Renderer::initOverlay() {
         theme.scale = std::max(scaleX, 1.0F);
         ui::applyTheme(theme);
     }
+#ifdef BLUTMOND_BACKEND_VULKAN
     const auto loader = [](const char* name, void* user) {
         return vkGetInstanceProcAddr(static_cast<VkInstance>(user), name);
     };
-    if (ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3, loader, ctx.instance.get()) == false) {
+    if (ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3, loader, gfx::vulkanImpl(ctx).instance.get()) == false) {
         std::println(stderr, "imgui: could not load the Vulkan functions");
         std::exit(1);
     }
@@ -613,16 +621,17 @@ void Renderer::initOverlay() {
         std::println(stderr, "imgui: GLFW backend initialization failed");
         std::exit(1);
     }
+    const VkFormat vkLdrFormat = gfx::backend::vulkan::toVkFormat(kLdrFormat);
     const VkPipelineRenderingCreateInfoKHR rendering{.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR,
                                                      .colorAttachmentCount = 1,
-                                                     .pColorAttachmentFormats = &kLdrFormat};
+                                                     .pColorAttachmentFormats = &vkLdrFormat};
     ImGui_ImplVulkan_InitInfo init{};
     init.ApiVersion = VK_API_VERSION_1_3;
-    init.Instance = ctx.instance.get();
-    init.PhysicalDevice = ctx.phys;
-    init.Device = ctx.device.get();
-    init.QueueFamily = ctx.queueFamily;
-    init.Queue = ctx.queue;
+    init.Instance = gfx::vulkanImpl(ctx).instance.get();
+    init.PhysicalDevice = gfx::vulkanImpl(ctx).phys;
+    init.Device = gfx::vulkanImpl(ctx).device.get();
+    init.QueueFamily = gfx::vulkanImpl(ctx).queueFamily;
+    init.Queue = gfx::vulkanImpl(ctx).queue;
     init.DescriptorPoolSize = 16;
     init.MinImageCount = static_cast<uint32_t>(std::max<size_t>(2U, swapchainImages_));
     init.ImageCount = init.MinImageCount;
@@ -633,6 +642,9 @@ void Renderer::initOverlay() {
         std::println(stderr, "imgui: Vulkan backend initialization failed");
         std::exit(1);
     }
+#else
+    imguiInited_ = false;
+#endif
 }
 
 void Renderer::updateOverlay(const float smoothedFrameMs) {
@@ -659,7 +671,7 @@ void Renderer::updateOverlay(const float smoothedFrameMs) {
             ImGui::PushFont(mono, 0.0F);
         }
         std::string text = std::format("{:.0f} fps | {:.2f} ms", fpsFromMs(smoothedFrameMs_), smoothedFrameMs_);
-        if (timestampPool_ != VK_NULL_HANDLE && gpuSamples_ > 0) {
+        if (timestampPool_ && gpuSamples_ > 0) {
             const double n = static_cast<double>(gpuSamples_);
             text += std::format("\ngpu {:.2f} ms | shade_opaque {:.2f} ms | reflection {:.2f} ms", gpuFrameMs_ / n,
                                 gpuShadeMs_ / n, gpuReflectionMs_ / n);

@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "frame/frame.hpp"
+#include "gfx/bindless.hpp"
 #include "gfx/context.hpp"
 #include "gfx/resources.hpp"
 #include "gfx/swapchain.hpp"
@@ -10,15 +11,13 @@
 #include <algorithm>
 #include <array>
 #include <glm/glm.hpp>
-#include <volk.h>
 
 class GlobalsRing {
    public:
-    explicit GlobalsRing(const Context& ctx);
-    // Declare mode: no device objects; upload() must not be called.
+    GlobalsRing(const Context& ctx, Bindless& bindless);
     explicit GlobalsRing(frame::CreateMode mode);
 
-    auto upload(uint32_t frameIndex, const GlobalData& data) -> VkDeviceAddress;
+    auto upload(uint32_t frameIndex, const GlobalData& data) -> DeviceRef<GlobalData>;
 
     auto buffer(uint32_t frameIndex) const -> const Buffer& {
         return buffers_[frameIndex % kFramesInFlight];
@@ -27,6 +26,7 @@ class GlobalsRing {
    private:
     const Context* ctx_;
     std::array<Buffer, kFramesInFlight> buffers_;
+    std::array<uint32_t, kFramesInFlight> slots_{};
 };
 
 inline auto sunDirection(float azimuth, float elevation) -> glm::vec3 {
@@ -55,12 +55,12 @@ struct SunSettings {
     uint32_t shadowFilterIterations = 3;
     uint32_t shadowFlags = 0;
     float shadowBias = 1.0e-3F;         // world units, see GlobalData::shadow_bias
-    VkDeviceAddress exposureState = 0;  // previous frame's AutoExposureState (render/exposure.hpp), 0 = none
-    VkDeviceAddress pgi = 0;            // this frame's PgiData (render/pgi.hpp, Pgi::prepare), 0 = no probe GI
-    VkDeviceAddress lights = 0;
-    VkDeviceAddress lightsMask = 0;
+    DeviceRef<AutoExposureState> exposureState{};  // previous frame's AutoExposureState (render/exposure.hpp), 0 = none
+    DeviceRef<PgiData> pgi{};            // this frame's PgiData (render/pgi.hpp, Pgi::prepare), 0 = no probe GI
+    DeviceRef<GpuLight> lights{};
+    DeviceRef<uint> lightsMask{};
     uint32_t lightCount = 0;
-    VkDeviceAddress rtInstances = 0;
+    DeviceRef<RtInstance> rtInstances{};
     uint32_t rtInstanceCount = 0;
 };
 
@@ -75,5 +75,5 @@ struct TaaFrame {
 };
 
 auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,
-                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView = 0, VkDeviceAddress readback = 0,
+                    uint2 renderSize, uint32_t frameIndex, uint32_t debugView = 0, DeviceRef<Readback> readback = {},
                     const HizInfo& hiz = {}, const SunSettings& sun = {}, const TaaFrame* taa = nullptr) -> GlobalData;

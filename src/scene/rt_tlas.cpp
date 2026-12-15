@@ -49,12 +49,8 @@ auto isTransmissive(const InstanceSource& src, uint32_t material) -> bool {
     return m.transmission > 0.0F || m.volume_thickness > 0.0F;
 }
 
-auto tlasGeometry(VkDeviceAddress instances) -> VkAccelerationStructureGeometryKHR {
-    return {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
-            .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR,
-            .geometry = {.instances = {.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR,
-                                       .arrayOfPointers = VK_FALSE,
-                                       .data = {.deviceAddress = instances}}}};
+auto tlasGeometry(gfx::DeviceAddress instances) -> gfx::AccelerationStructureGeometry {
+    return {.kind = gfx::AccelerationStructureGeometry::Kind::Instances, .instanceAddress = instances};
 }
 
 }  // namespace
@@ -140,46 +136,38 @@ void RtScene::buildTlas() {
         consecutiveUpdates_[slot] = 0;
         forceFullBuild_[slot] = false;
     }
-    const VkAccelerationStructureGeometryKHR geometry = tlasGeometry(instanceBuffers_[0].addr);
-    const VkAccelerationStructureBuildGeometryInfoKHR info{
-        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
-        .type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-        .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR,
-        .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
-        .dstAccelerationStructure = VK_NULL_HANDLE,
-        .geometryCount = 1,
-        .pGeometries = &geometry};
+    const gfx::AccelerationStructureGeometry geometry = tlasGeometry(instanceBuffers_[0].addr);
     const uint32_t primitives = static_cast<uint32_t>(instances.size());
 
     rg::RenderGraph graph;
     graph.setReferenceExtent({1, 1});
-    constexpr VkPipelineStageFlags2 kBuild = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    constexpr gfx::Stage kBuild = gfx::Stage::AccelerationStructureBuild;
     std::array<rg::BufferHandle, kFramesInFlight> tlasTargets{};
     std::array<rg::BufferHandle, kFramesInFlight> scratchTargets{};
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
         tlasTargets[slot] = graph.importBuffer(
-            tlasBuffers_[slot].handle(),
-            {.size = tlasBuffers_[slot].size, .usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR},
+            tlasBuffers_[slot],
+            {.size = tlasBuffers_[slot].size, .usage = gfx::BufferUsage::AccelerationStructureStorage},
             tlasStates_[slot], std::format("init.tlas{}", slot));
         scratchTargets[slot] = graph.importBuffer(
-            tlasScratch_[slot].handle(), {.size = tlasScratch_[slot].size, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT},
+            tlasScratch_[slot], {.size = tlasScratch_[slot].size, .usage = gfx::BufferUsage::Storage},
             scratchStates_[slot], std::format("init.scratch{}", slot));
         rg::PassUsageVisitor usages;
-        usages.buffer(tlasTargets[slot], rg::UsageMode::Write, kBuild, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+        usages.buffer(tlasTargets[slot], rg::UsageMode::Write, kBuild, gfx::Access::AccelerationStructureWrite);
         usages.buffer(scratchTargets[slot], rg::UsageMode::ReadWrite, kBuild,
-                      VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
-                          VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
-        const VkAccelerationStructureKHR as = tlas_[slot].get();
-        const VkDeviceAddress scratch = tlasScratchAddresses_[slot];
+                      gfx::Access::AccelerationStructureRead |
+                          gfx::Access::AccelerationStructureWrite);
+        const gfx::AccelerationStructure as = tlas_[slot];
+        const gfx::DeviceAddress scratch = tlasScratchAddresses_[slot];
         graph.addPass(
             std::format("init_tlas{}", slot), std::move(usages),
-            [info, as, scratch, primitives](VkCommandBuffer cmd, const rg::PassContext&) {
-                VkAccelerationStructureBuildGeometryInfoKHR local = info;
-                local.dstAccelerationStructure = as;
-                local.scratchData.deviceAddress = scratch;
-                const VkAccelerationStructureBuildRangeInfoKHR range{.primitiveCount = primitives};
-                const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
-                vkCmdBuildAccelerationStructuresKHR(cmd, 1, &local, &pRange);
+            [geometry, as, scratch, primitives](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+                cmd.buildAccelerationStructures({gfx::AccelerationStructureBuildDesc{
+                    .dst = as,
+                    .scratch = scratch,
+                    .preferFastTrace = true,
+                    .geometry = geometry,
+                    .primitiveCount = primitives}});
             },
             {.sideEffect = true});
     }
@@ -189,21 +177,21 @@ void RtScene::buildTlas() {
         std::exit(1);
     }
     rg::GraphExecutor executor(*ctx_, *bindless_);
-    upload_->immediateSubmit([&](VkCommandBuffer cmd) { executor.execute(*compiled, cmd, 0, 0); });
+    upload_->immediateSubmit([&](gfx::CommandEncoder& cmd) { executor.execute(*compiled, cmd, 0, 0); });
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
         commitTlas(slot, compiled->finalStates(), tlasTargets[slot]);
         commitScratch(slot, compiled->finalStates(), scratchTargets[slot]);
-        bindless_->setTlas(slot, tlas_[slot].get());
+        bindless_->setTlas(slot, tlas_[slot]);
     }
     registryDirty_ = false;
 
     const uint32_t live = static_cast<uint32_t>(table.size());
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
-        tlasRuntime_[slot] = {.tlas = tlas_[slot].get(),
+        tlasRuntime_[slot] = {.tlas = tlas_[slot],
                               .scratch = tlasScratchAddresses_[slot],
                               .instances = instanceBuffers_[slot].addr,
                               .primitiveCount = primitives,
-                              .rtInstances = rtInstanceBuffers_[slot].addr,
+                              .rtInstances = {.slot = rtInstanceSlots_[slot], .elem = 0},
                               .rtInstanceCount = live,
                               .build = false,
                               .update = false};
@@ -222,35 +210,21 @@ void RtScene::growTlas(const uint32_t required, const uint64_t frameIndex, const
     if (capacity == tlasCapacity_ && updatable_ == allowUpdate && tlas_[0]) {
         return;
     }
-    const VkDevice device = ctx_->device.get();
-    const VkAccelerationStructureGeometryKHR geometry = tlasGeometry(0);
-    VkAccelerationStructureBuildGeometryInfoKHR info{
-        .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
-        .type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-        .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-                 (allowUpdate ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0U),
-        .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
-        .geometryCount = 1,
-        .pGeometries = &geometry};
-    uint32_t primitives = capacity;
-    VkAccelerationStructureBuildSizesInfoKHR sizes{.sType =
-                                                       VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-    vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &primitives,
-                                            &sizes);
+    const gfx::AccelerationStructureGeometry geometry = tlasGeometry(0);
+    const gfx::AccelerationStructureBuildSizes sizes = gfx::accelerationStructureBuildSizes(
+        *ctx_, {.type = gfx::AccelerationStructureType::TopLevel, .geometry = geometry, .primitiveCount = capacity});
     uint64_t updateScratch = 0;
     if (allowUpdate) {
-        VkAccelerationStructureBuildGeometryInfoKHR updateInfo = info;
-        updateInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
-        VkAccelerationStructureBuildSizesInfoKHR updateSizes{
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-        vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &updateInfo,
-                                                &primitives, &updateSizes);
+        const gfx::AccelerationStructureBuildSizes updateSizes = gfx::accelerationStructureBuildSizes(
+            *ctx_, {.type = gfx::AccelerationStructureType::TopLevel,
+                    .update = true,
+                    .geometry = geometry,
+                    .primitiveCount = capacity});
         updateScratch = updateSizes.buildScratchSize;
     }
 
     const uint64_t storage = alignUp(sizes.accelerationStructureSize, kStorageAlignment);
-    const uint64_t scratchAlign =
-        std::max<uint64_t>(1, ctx_->asProps.minAccelerationStructureScratchOffsetAlignment);
+    const uint64_t scratchAlign = gfx::accelerationStructureScratchAlignment(*ctx_);
     const uint64_t scratchBytes = std::max(sizes.buildScratchSize, updateScratch);
 
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
@@ -271,27 +245,24 @@ void RtScene::growTlas(const uint32_t required, const uint64_t frameIndex, const
 
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
         tlasBuffers_[slot] =
-            createBuffer(*ctx_, storage, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, MemKind::Device);
-        const VkAccelerationStructureCreateInfoKHR ci{
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
-            .buffer = tlasBuffers_[slot].handle(),
-            .offset = 0,
-            .size = sizes.accelerationStructureSize,
-            .type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR};
-        tlas_[slot] = vkw::create<vkw::AccelerationStructure>(device, ci, vkCreateAccelerationStructureKHR);
+            createBuffer(*ctx_, storage, gfx::BufferUsage::AccelerationStructureStorage, MemKind::Device);
+        tlas_[slot] = gfx::createAccelerationStructure(*ctx_, tlasBuffers_[slot], 0, sizes.accelerationStructureSize,
+                                                       gfx::AccelerationStructureType::TopLevel);
         tlasScratch_[slot] =
-            createBuffer(*ctx_, scratchBytes + scratchAlign, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::Device);
+            createBuffer(*ctx_, scratchBytes + scratchAlign, gfx::BufferUsage::Storage, MemKind::Device);
         tlasScratchAddresses_[slot] = alignUp(tlasScratch_[slot].addr, scratchAlign);
         forceFullBuild_[slot] = true;
     }
     for (Buffer& buffer : instanceBuffers_) {
-        buffer = createBuffer(*ctx_, VkDeviceSize{capacity} * sizeof(VkAccelerationStructureInstanceKHR),
-                              VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+        buffer = createBuffer(*ctx_, gfx::DeviceSize{capacity} * sizeof(VkAccelerationStructureInstanceKHR),
+                              gfx::BufferUsage::AccelerationStructureBuildInput,
                               MemKind::HostSequential);
     }
-    for (Buffer& buffer : rtInstanceBuffers_) {
-        buffer = createBuffer(*ctx_, VkDeviceSize{capacity} * sizeof(RtInstance), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                              MemKind::HostSequential);
+    for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        rtInstanceBuffers_[slot] =
+            createBuffer(*ctx_, gfx::DeviceSize{capacity} * sizeof(RtInstance), gfx::BufferUsage::Storage,
+                         MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::RtInstance, rtInstanceBuffers_[slot], rtInstanceSlots_[slot]);
     }
     tlasCapacity_ = capacity;
     updatable_ = allowUpdate;
@@ -376,11 +347,11 @@ void RtScene::prepareTlas(const InstanceSource& source, const uint32_t frameSlot
     lastTable_[slot] = std::move(table);
     lastInstances_[slot] = std::move(instances);
 
-    runtime.tlas = tlas_[slot].get();
+    runtime.tlas = tlas_[slot];
     runtime.scratch = tlasScratchAddresses_[slot];
     runtime.instances = instanceBuffer.addr;
     runtime.primitiveCount = static_cast<uint32_t>(lastInstances_[slot].size());
-    runtime.rtInstances = rtInstanceBuffer.addr;
+    runtime.rtInstances = {.slot = rtInstanceSlots_[slot], .elem = 0};
     runtime.rtInstanceCount = static_cast<uint32_t>(lastTable_[slot].size());
     tlasInstanceCount_ = runtime.rtInstanceCount;
 }
@@ -389,43 +360,35 @@ auto RtScene::recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& tar
     if (!hasTlas()) {
         return false;
     }
-    constexpr VkPipelineStageFlags2 kBuild = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    constexpr gfx::Stage kBuild = gfx::Stage::AccelerationStructureBuild;
     recordSkinCompute(graph);
     const std::vector<rg::BufferHandle> dynHandles = recordBlasRefit(graph);
     rg::PassUsageVisitor usages;
     for (const rg::BufferHandle handle : dynHandles) {
-        usages.buffer(handle, rg::UsageMode::Read, kBuild, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        usages.buffer(handle, rg::UsageMode::Read, kBuild, gfx::Access::AccelerationStructureRead);
     }
     usages.buffer(targets.tlas, rg::UsageMode::ReadWrite, kBuild,
-                  VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
-                      VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+                  gfx::Access::AccelerationStructureRead |
+                      gfx::Access::AccelerationStructureWrite);
     usages.buffer(targets.scratch, rg::UsageMode::ReadWrite, kBuild,
-                  VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
-                      VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+                  gfx::Access::AccelerationStructureRead |
+                      gfx::Access::AccelerationStructureWrite);
     graph.addPass(
         "build_tlas", std::move(usages),
-        [](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+        [](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
             const frame::FrameRuntime* runtime = ctx.frame<frame::FrameRuntime>();
             if (runtime == nullptr || !runtime->scene.tlasBuild) {
                 return;
             }
             const frame::SceneChainRuntime& scene = runtime->scene;
-            const VkAccelerationStructureGeometryKHR geometry = tlasGeometry(scene.tlasInstances);
-            VkAccelerationStructureBuildGeometryInfoKHR info{
-                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
-                .type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-                .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-                         VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR,
-                .mode = scene.tlasUpdate ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR
-                                         : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
-                .srcAccelerationStructure = scene.tlasUpdate ? scene.tlas : VK_NULL_HANDLE,
-                .dstAccelerationStructure = scene.tlas,
-                .geometryCount = 1,
-                .pGeometries = &geometry};
-            info.scratchData.deviceAddress = scene.tlasScratch;
-            const VkAccelerationStructureBuildRangeInfoKHR range{.primitiveCount = scene.tlasInstanceCount};
-            const VkAccelerationStructureBuildRangeInfoKHR* pRange = &range;
-            vkCmdBuildAccelerationStructuresKHR(cmd, 1, &info, &pRange);
+            cmd.buildAccelerationStructures({gfx::AccelerationStructureBuildDesc{
+                .dst = scene.tlas,
+                .src = scene.tlasUpdate ? scene.tlas : gfx::AccelerationStructure{},
+                .scratch = scene.tlasScratch,
+                .update = scene.tlasUpdate,
+                .preferFastTrace = true,
+                .geometry = tlasGeometry(scene.tlasInstances),
+                .primitiveCount = scene.tlasInstanceCount}});
         },
         {.sideEffect = true});
     return tlasRuntime_[frameIndex % kFramesInFlight].build;

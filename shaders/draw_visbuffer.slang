@@ -1,6 +1,7 @@
 #include "common/visbuffer.slang"
 #include "common/bindless.slang"
 #include "common/hiz.slang"
+#include "common/buffer_heap.slang"
 
 [[vk::push_constant]] VisbufferPush pc;
 
@@ -25,18 +26,19 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     outv.uv = float2(0.0, 0.0);
     outv.triangleId = INVALID_TRIANGLE_ID;
 
-    MeshletInstancesHead* head = pc.head;
-    const uint begin = pc.pass == 1 ? 0u : head->pass_begin[pc.list];
+    BMRef head = pc.head;
+    const MeshletInstancesHead headValue = bmLoadMeshletHead(head);
+    const uint begin = pc.pass == 1 ? 0u : headValue.pass_begin[pc.list];
     const uint listIndex = begin + instanceId;
-    if (listIndex >= head->list_count[pc.list]) {
+    if (listIndex >= headValue.list_count[pc.list]) {
         return outv;
     }
 
-    GlobalData* g = pc.globals;
-    const uint instanceIndex = head->lists[pc.list][listIndex];
-    const MeshletInstance mi = head->instances[instanceIndex];
-    const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
-    const Meshlet ml = mesh.meshlets[mi.meshlet_index];
+    GlobalData g = bmLoadGlobals(pc.globals);
+    const uint instanceIndex = bmLoadUint(headValue.lists[pc.list], listIndex);
+    const MeshletInstance mi = bmLoadMeshletInstance(headValue.instances, instanceIndex);
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, mi.mesh_index);
+    const Meshlet ml = bmLoadMeshlet(mesh.meshlets, mi.meshlet_index);
     const uint triangle = vertexId / 3u;
     if (triangle >= ml.triangle_count) {
         return outv;
@@ -47,9 +49,9 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
     const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
-                                                  : transformPoint(g->scene.entity_transforms[mi.entity_index], localPos);
-    outv.position = mul(g->camera.view_proj, float4(world, 1.0));
-    outv.uv = mesh.uvs != nullptr ? mesh.uvs[vi] : float2(0.0, 0.0);
+                                                  : transformPoint(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), localPos);
+    outv.position = mul(g.camera.view_proj, float4(world, 1.0));
+    outv.uv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
     outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
     return outv;
 }
@@ -63,8 +65,8 @@ uint fsOpaque(FragIn i) : SV_Target0
 [shader("fragment")]
 uint fsMasked(FragIn i) : SV_Target0
 {
-    const MeshletInstance mi = pc.head->instances[i.triangleId >> TRIANGLE_ID_BITS];
-    const GPUMaterial m = pc.globals->scene.materials[bmMaterialRow(pc.globals->scene, mi.material_index)];
+    const MeshletInstance mi = bmLoadMeshletInstance(bmLoadMeshletHead(pc.head).instances, i.triangleId >> TRIANGLE_ID_BITS);
+    const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
     if (alpha < m.alpha_cutoff) {
@@ -102,47 +104,46 @@ void meshMain(uint lane : SV_GroupIndex,
               out indices uint3 tris[MAX_MESHLET_TRIANGLES],
               out primitives MeshPrim prims[MAX_MESHLET_TRIANGLES])
 {
-    MeshletInstancesHead* head = pc.head;
-    const uint begin = pc.pass == 1 ? 0u : head->pass_begin[pc.list];
+    BMRef head = pc.head;
+    const MeshletInstancesHead headValue = bmLoadMeshletHead(head);
+    const uint begin = pc.pass == 1 ? 0u : headValue.pass_begin[pc.list];
     const uint listIndex = begin + groupId.x + groupId.y * DRAW_LIST_WIDTH;
-    if (listIndex >= head->list_count[pc.list]) {
+    if (listIndex >= headValue.list_count[pc.list]) {
         SetMeshOutputCounts(0, 0);
         return;
     }
 
-    GlobalData* g = pc.globals;
-    const uint instanceIndex = head->lists[pc.list][listIndex];
-    const MeshletInstance mi = head->instances[instanceIndex];
-    const GPUMesh mesh = g->scene.meshes[mi.mesh_index];
-    const Meshlet ml = mesh.meshlets[mi.meshlet_index];
-    const Transform3x4 xf = g->scene.entity_transforms[mi.entity_index];
+    GlobalData g = bmLoadGlobals(pc.globals);
+    const uint instanceIndex = bmLoadUint(headValue.lists[pc.list], listIndex);
+    const MeshletInstance mi = bmLoadMeshletInstance(headValue.instances, instanceIndex);
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, mi.mesh_index);
+    const Meshlet ml = bmLoadMeshlet(mesh.meshlets, mi.meshlet_index);
+    const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, mi.entity_index);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
-    const uint materialFlags = g->scene.materials[bmMaterialRow(g->scene, mi.material_index)].flags;
-    const bool hasUvs = mesh.uvs != nullptr;
+    const uint materialFlags = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, mi.material_index)).flags;
+    const bool hasUvs = !bmIsNull(mesh.uvs);
 
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
 
     for (uint v = lane; v < ml.vertex_count; v += 32) {
-        const uint vi = mesh.indirect_vertices[ml.indirect_vertex_offset + v];
+        const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + v);
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
         const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
                                                       : transformPoint(xf, localPos);
-        const float4 clip = mul(g->camera.view_proj, float4(world, 1.0));
+        const float4 clip = mul(g.camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
-        verts[v].position = clip;
-        verts[v].uv = hasUvs ? mesh.uvs[vi] : float2(0.0, 0.0);
+        verts[v] = MeshVertex(clip, hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
 
     const bool twoSided = (materialFlags & (MATERIAL_FLAG_DOUBLE_SIDED | MATERIAL_FLAG_ALPHA_DISCARD)) != 0u;
     const float handedness = transformHandedness(xf);
-    const float2 screen = float2(g->render_size);
+    const float2 screen = float2(g.render_size);
     const bool triangleCulling = (pc.settings & (CULL_SETTING_DISABLE_CULLING | CULL_SETTING_DISABLE_TRI_CULL)) == 0u;
     const bool hizTriangles = pc.pass == 2u && (pc.settings & CULL_SETTING_HIZ) != 0u;
     for (uint t = lane; t < ml.triangle_count; t += 32) {
         const uint3 idx = loadTriangleIndices(mesh, ml, t);
         tris[t] = idx;
-        prims[t].triangleId = (instanceIndex << TRIANGLE_ID_BITS) | t;
 
         const float4 c0 = sClip[idx.x];
         const float4 c1 = sClip[idx.y];
@@ -173,16 +174,16 @@ void meshMain(uint lane : SV_GroupIndex,
                     box.mn = min(n0, min(n1, n2));
                     box.mx = max(n0, max(n1, n2));
                     box.valid = true;
-                    if (hizOccluded(box, g->hiz)) {
+                    if (hizOccluded(box, g.hiz)) {
                         culled = true;
-                        if (g->readback != nullptr) {
-                            InterlockedAdd(g->readback->triangles_culled_occlusion, 1);
+                        if (!bmIsNull(g.readback)) {
+                            bmReadbackAddTrianglesOcclusion(g.readback, 1);
                         }
                     }
                 }
             }
         }
-        prims[t].cull = culled;
+        prims[t] = MeshPrim((instanceIndex << TRIANGLE_ID_BITS) | t, culled);
     }
 }
 
@@ -195,8 +196,8 @@ uint fsOpaque(FragIn i) : SV_Target0
 [shader("fragment")]
 uint fsMasked(FragIn i) : SV_Target0
 {
-    const MeshletInstance mi = pc.head->instances[i.triangleId >> TRIANGLE_ID_BITS];
-    const GPUMaterial m = pc.globals->scene.materials[bmMaterialRow(pc.globals->scene, mi.material_index)];
+    const MeshletInstance mi = bmLoadMeshletInstance(bmLoadMeshletHead(pc.head).instances, i.triangleId >> TRIANGLE_ID_BITS);
+    const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
     const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
     if (alpha < m.alpha_cutoff) {

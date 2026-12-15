@@ -8,19 +8,13 @@
 
 namespace {
 
-auto optimalFeatures(const Context& ctx, VkFormat format) -> VkFormatFeatureFlags {
-    VkFormatProperties2 props{.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
-    vkGetPhysicalDeviceFormatProperties2(ctx.phys, format, &props);
-    return props.formatProperties.optimalTilingFeatures;
-}
-
 }  // namespace
 
-Shading::Shading(const Context& ctx, Bindless& bindless, VkExtent2D /*extent*/, const bool transmittanceShadows)
+Shading::Shading(const Context& ctx, Bindless& bindless, gfx::Extent2D /*extent*/, const bool transmittanceShadows)
     : bindless_(&bindless), transmittance_(transmittanceShadows) {
     const bool forceFallback = std::getenv("BLUTMOND_HDR_FALLBACK") != nullptr;
-    const auto format = pickHdrFormat(forceFallback ? 0U : optimalFeatures(ctx, kHdrPreferredFormat),
-                                      optimalFeatures(ctx, kHdrFallbackFormat));
+    const auto format = pickHdrFormat(!forceFallback && formatSupportsStorageSampled(ctx, kHdrPreferredFormat),
+                                      formatSupportsStorageSampled(ctx, kHdrFallbackFormat));
     if (!format) {
         std::println(stderr,
                      "fatal: HDR target format: neither B10G11R11_UFLOAT nor R16G16B16A16_SFLOAT supports "
@@ -34,13 +28,13 @@ Shading::Shading(const Context& ctx, Bindless& bindless, VkExtent2D /*extent*/, 
             "HDR target: B10G11R11_UFLOAT cannot be a storage + sampled image on this device, using "
             "R16G16B16A16_SFLOAT");
     }
-    const vkw::ShaderModule module = loadShader(ctx, "shade_opaque");
-    pipeline_ = createComputePipeline(ctx, bindless, module.get(), hdrShaderEntry(format_, transmittance_), false);
+    const ShaderModule module = loadShader(ctx, "shade_opaque");
+    pipeline_ = createComputePipeline(ctx, bindless, module, hdrShaderEntry(format_, transmittance_), false);
 }
 
 Shading::~Shading() = default;
 
-void Shading::resize(VkExtent2D /*extent*/) {
+void Shading::resize(gfx::Extent2D /*extent*/) {
 }
 
 auto Shading::hdrDesc() const -> rg::TextureDesc {
@@ -49,30 +43,30 @@ auto Shading::hdrDesc() const -> rg::TextureDesc {
         .format = format_,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc |
+                 gfx::ImageUsage::ColorAttachment,
     };
 }
 
-Shading::Shading(frame::CreateMode mode, VkExtent2D /*extent*/) : bindless_(nullptr) {
+Shading::Shading(frame::CreateMode mode, gfx::Extent2D /*extent*/) : bindless_(nullptr) {
     assert(mode == frame::CreateMode::Declare);
 }
 
-void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, VkDeviceAddress globals,
-                     const ShadingRgInputs& in, VkExtent2D hdrExtent) {
-    constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, DeviceRef<GlobalData> globals,
+                     const ShadingRgInputs& in, gfx::Extent2D hdrExtent) {
+    constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
     rg::PassUsageVisitor usages;
     const auto sampled = [&](rg::TextureHandle image) {
-        usages.texture(image, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
+        usages.texture(image, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
     };
     sampled(in.visbuffer);
-    usages.buffer(in.meshlets, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    usages.buffer(in.meshlets, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
     if (in.tlas) {
-        usages.buffer(*in.tlas, rg::UsageMode::Read, kCompute, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+        usages.buffer(*in.tlas, rg::UsageMode::Read, kCompute, gfx::Access::AccelerationStructureRead);
     }
     if (in.lights) {
-        usages.buffer(*in.lights, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        usages.buffer(*in.lights, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
     }
     if (in.shadow) {
         sampled(*in.shadow);
@@ -101,32 +95,32 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, VkDevi
             sampled(*in.pgiGiHalf);
         }
         if (in.pgiProbes) {
-            usages.buffer(*in.pgiProbes, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+            usages.buffer(*in.pgiProbes, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         }
     }
     if (in.csmData) {
-        usages.buffer(*in.csmData, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+        usages.buffer(*in.csmData, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
     }
     for (const rg::TextureHandle depth : in.csmDepth) {
         if (depth.id != rg::kInvalidHandle) {
             sampled(depth);
         }
     }
-    usages.texture(hdrHandle, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                   VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+    usages.texture(hdrHandle, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
+                   gfx::ImageState::General, kColorAll);
 
     graph.addPass(
         "shade_opaque", std::move(usages),
-        [this, hdrHandle, globals, in, hdrExtent](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+        [this, hdrHandle, globals, in, hdrExtent](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
             const frame::FrameRuntime* runtime = ctx.frame<frame::FrameRuntime>();
-            const VkDeviceAddress globalsAddress = runtime != nullptr ? runtime->shading.globals : globals;
-            const VkExtent2D extent =
+            const DeviceRef<GlobalData> globalsAddress = runtime != nullptr ? runtime->shading.globals : globals;
+            const gfx::Extent2D extent =
                 runtime != nullptr && runtime->shading.extent.width != 0 ? runtime->shading.extent : hdrExtent;
             const uint32_t groupsX = (extent.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
             const uint32_t groupsY = (extent.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
             ShadePush push{};
             push.globals = {globalsAddress};
-            push.head = {ctx.bufferAddress(in.meshlets)};
+            push.head = in.meshletHead;
             push.visbuffer_slot = ctx.sampledSlot(in.visbuffer);
             push.hdr_slot = ctx.storageSlot(hdrHandle);
             push.shadow_slot = in.shadow ? in.shadowSlot : 0U;
@@ -139,16 +133,14 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, VkDevi
             push.transmittance_layers = in.transmittanceLayers;
             push.gbuf_depth_slot = in.depthHalf ? ctx.sampledSlot(*in.depthHalf) : 0U;
             push.gbuf_normal_slot = in.normalHalf ? ctx.sampledSlot(*in.normalHalf) : 0U;
-            VkDeviceAddress csmAddress = in.csmAddress;
-            if (runtime != nullptr && runtime->csm.data != 0) {
+            DeviceRef<CsmData> csmAddress = in.csmAddress;
+            if (runtime != nullptr && runtime->csm.data) {
                 csmAddress = runtime->csm.data;
             }
-            push.csm = {csmAddress};
-            const VkDescriptorSet set = bindless_->set();
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
-                                    nullptr);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.get());
-            vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            vkCmdDispatch(cmd, groupsX, groupsY, 1);
+            push.csm = csmAddress;
+            cmd.bindBindless(gfx::BindPoint::Compute);
+            cmd.bindPipeline(pipeline_);
+            cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+            cmd.dispatch(groupsX, groupsY, 1);
         });
 }

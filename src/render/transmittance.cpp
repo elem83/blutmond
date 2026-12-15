@@ -9,15 +9,15 @@
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
 
-auto imageDesc(VkExtent2D extent) -> rg::TextureDesc {
+auto imageDesc(gfx::Extent2D extent) -> rg::TextureDesc {
     return rg::TextureDesc{
         .size = rg::Absolute(extent.width, extent.height),
         .format = kTransmittanceFormat,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled,
     };
 }
 
@@ -28,17 +28,17 @@ Transmittance::Transmittance(frame::CreateMode mode) {
 }
 
 Transmittance::Transmittance(const Context& ctx, Bindless& bindless) : bindless_(&bindless) {
-    const vkw::ShaderModule module = loadShader(ctx, "shadow_transmittance");
-    tracePipeline_ = createComputePipeline(ctx, bindless, module.get(), "transmittanceTrace", false);
-    filterPipeline_ = createComputePipeline(ctx, bindless, module.get(), "transmittanceFilter", false);
+    const ShaderModule module = loadShader(ctx, "shadow_transmittance");
+    tracePipeline_ = createComputePipeline(ctx, bindless, module, "transmittanceTrace", false);
+    filterPipeline_ = createComputePipeline(ctx, bindless, module, "transmittanceFilter", false);
 }
 
 Transmittance::~Transmittance() = default;
 
-auto Transmittance::record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, VkDeviceAddress globals,
-                           VkExtent2D extent, uint32_t scale, uint32_t rays, uint32_t maxGlassLayers)
+auto Transmittance::record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, DeviceRef<GlobalData> globals,
+                           gfx::Extent2D extent, uint32_t scale, uint32_t rays, uint32_t maxGlassLayers)
     -> rg::TextureHandle {
-    const VkExtent2D size = transmittanceExtent(extent, scale);
+    const gfx::Extent2D size = transmittanceExtent(extent, scale);
     const uint32_t groupsX = (size.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
     const uint32_t groupsY = (size.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
 
@@ -49,7 +49,7 @@ auto Transmittance::record(rg::RenderGraph& graph, const TransmittanceRgInputs& 
                                                                     rg::TextureHandle src) {
         TransmittancePush push{};
         push.globals = {globals};
-        push.head = {ctx.bufferAddress(in.meshlets)};
+        push.head = in.meshletHead;
         push.visbuffer_slot = ctx.sampledSlot(in.visbuffer);
         push.depth_slot = ctx.sampledSlot(in.depth);
         push.in_slot = src.id != 0 ? ctx.sampledSlot(src) : 0U;
@@ -59,40 +59,38 @@ auto Transmittance::record(rg::RenderGraph& graph, const TransmittanceRgInputs& 
         push.max_glass_layers = maxGlassLayers;
         return push;
     };
-    const auto dispatch = [this](VkCommandBuffer cmd, vkw::Pipeline& pipeline, const TransmittancePush& push,
+    const auto dispatch = [this](gfx::CommandEncoder& cmd, Pipeline& pipeline, const TransmittancePush& push,
                                  uint32_t gx, uint32_t gy) {
-        const VkDescriptorSet set = bindless_->set();
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
-                                nullptr);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.get());
-        vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-        vkCmdDispatch(cmd, gx, gy, 1);
+        cmd.bindBindless(gfx::BindPoint::Compute);
+        cmd.bindPipeline(pipeline);
+        cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+        cmd.dispatch(gx, gy, 1);
     };
 
     {
         rg::PassUsageVisitor usages;
-        usages.texture(in.visbuffer, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.buffer(in.meshlets, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-        usages.texture(raw, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                       VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+        usages.texture(in.visbuffer, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.buffer(in.meshlets, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
+        usages.texture(raw, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
+                       gfx::ImageState::General, kColorAll);
         graph.addPass("transmittance_trace", std::move(usages),
-                      [this, in, raw, groupsX, groupsY, pushFor, dispatch](VkCommandBuffer cmd,
+                      [this, in, raw, groupsX, groupsY, pushFor, dispatch](gfx::CommandEncoder& cmd,
                                                                            const rg::PassContext& ctx) {
                           dispatch(cmd, tracePipeline_, pushFor(ctx, raw, {}), groupsX, groupsY);
                       });
     }
     {
         rg::PassUsageVisitor usages;
-        usages.texture(raw, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(in.depth, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(filtered, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                       VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+        usages.texture(raw, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(in.depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(filtered, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
+                       gfx::ImageState::General, kColorAll);
         graph.addPass("transmittance_filter", std::move(usages),
                       [this, in, raw, filtered, groupsX, groupsY, pushFor, dispatch](
-                          VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                          gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           dispatch(cmd, filterPipeline_, pushFor(ctx, filtered, raw), groupsX, groupsY);
                       });
     }

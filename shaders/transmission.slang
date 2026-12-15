@@ -4,7 +4,7 @@
 
 [[vk::push_constant]] TransmissionPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outTex[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outTex[4096];
 
 [shader("compute")]
 [numthreads(8, 8, 1)]

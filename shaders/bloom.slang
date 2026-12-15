@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
 #include "common/frame_exposure.slang"
@@ -5,7 +6,7 @@
 
 [[vk::push_constant]] BloomPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> bloomImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> bloomImg[4096];
 
 float3 fetch(float2 uv)
 {
@@ -49,7 +50,7 @@ void bloomDown(uint3 tid : SV_DispatchThreadID)
     const float3 m = fetch(uv + t * float2(1.0, -1.0));
     float3 result;
     if ((pc.flags & BLOOM_FLAG_KARIS) != 0u) {
-        const float exposure = pc.globals != nullptr ? frameExposure(pc.globals) : 1.0;  // no globals (the bloom selftest): exposure 1
+        const float exposure = !bmIsNull(pc.globals) ? frameExposure(bmLoadGlobals(pc.globals)) : 1.0;  // no globals (the bloom selftest): exposure 1
         const float3 g0 = sanitize((a + b + d + e) * 0.25);
         const float3 g1 = sanitize((b + c + e + f) * 0.25);
         const float3 g2 = sanitize((d + e + g + h) * 0.25);

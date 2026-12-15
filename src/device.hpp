@@ -39,7 +39,7 @@ class Device {
     auto hasSwapchain() const -> bool {
         return swapchain_ != nullptr;
     }
-    auto extent() const -> VkExtent2D {
+    auto extent() const -> gfx::Extent2D {
         return swapchain_ ? swapchain_->extent() : headlessExtent_;
     }
     auto frames() -> FrameRing& {
@@ -67,7 +67,7 @@ class Device {
     void pollEvents();
 
     void registerScreenResources(ScreenResources* resources);
-    void requestResize(VkExtent2D extent);
+    void requestResize(gfx::Extent2D extent);
     auto onResize() -> bool;  // false if the window closed while waiting
 
     auto framebufferResized() const -> bool {
@@ -91,7 +91,7 @@ class Device {
     FrameRing frames_;
     UploadContext upload_;
     Bindless bindless_;
-    VkExtent2D headlessExtent_{};
+    gfx::Extent2D headlessExtent_{};
     std::vector<ScreenResources*> screenResources_;
     bool framebufferResized_ = false;
     bool swapchainOutOfDate_ = false;

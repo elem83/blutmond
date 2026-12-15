@@ -31,14 +31,14 @@ void sunShadow(GraphBuilder& builder, View& view, Scene& scene, const RenderSett
         state.csmDataBuffer = targets.data;
         const uint32_t slot = builder.runtime().frameSlot;
         builder.timestamp(8);
-        state.csmData = builder.runtime().csm.data != 0 ? builder.runtime().csm.data : csm.prepare(slot, CsmFitParams{});
+        state.csmData = builder.runtime().csm.data ? builder.runtime().csm.data : csm.prepare(slot, CsmFitParams{});
         csm.record(graph, targets,
                    {.globals = state.globals,
                     .meshInstances = state.meshInstances,
                     .meshInstanceCount = state.meshInstanceCount,
                     .maxMeshletsPerMesh = state.maxMeshletsPerMesh,
                     .settings = settings.cullSettings,
-                    .instanceMaterials = scene.instanceMaterialAddress(),
+                    .instanceMaterials = scene.instanceMaterialsRef(),
                     .frameSlot = slot,
                     .cameraViewProj = state.cameraViewProj,
                     .sunDirection = state.sunDirection,
@@ -110,7 +110,10 @@ void transmittancePass(GraphBuilder& builder, View& view, Scene& scene, const Re
     rg::RenderGraph& graph = builder.graph();
     const rg::TextureHandle image =
         transmittance->record(graph,
-                              {.visbuffer = state.visbuffer, .depth = state.depth, .meshlets = state.meshlets},
+                              {.visbuffer = state.visbuffer,
+                               .depth = state.depth,
+                               .meshlets = state.meshlets,
+                               .meshletHead = view.cull().meshletInstancesHead()},
                               state.globals, builder.extent(), state.shadeInputs.shadowScale,
                               std::max<uint32_t>(settings.shadowRays, 1U), settings.maxGlassLayers);
     state.shadeInputs.transmittance = image;

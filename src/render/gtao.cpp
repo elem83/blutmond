@@ -10,28 +10,28 @@
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
 
 }  // namespace
 
-Gtao::Gtao(const Context& ctx, Bindless& bindless, VkExtent2D extent, uint32_t scale)
+Gtao::Gtao(const Context& ctx, Bindless& bindless, gfx::Extent2D extent, uint32_t scale)
     : ctx_(&ctx), bindless_(&bindless), scale_(std::clamp(scale, 1U, 2U)) {
-    const vkw::ShaderModule module = loadShader(ctx, "gtao");
-    prefilter_ = createComputePipeline(ctx, bindless, module.get(), "gtaoPrefilter", false);
-    main_ = createComputePipeline(ctx, bindless, module.get(), "gtaoMain", false);
-    denoise_ = createComputePipeline(ctx, bindless, module.get(), "gtaoDenoise", false);
-    temporal_ = createComputePipeline(ctx, bindless, module.get(), "gtaoTemporal", false);
+    const ShaderModule module = loadShader(ctx, "gtao");
+    prefilter_ = createComputePipeline(ctx, bindless, module, "gtaoPrefilter", false);
+    main_ = createComputePipeline(ctx, bindless, module, "gtaoMain", false);
+    denoise_ = createComputePipeline(ctx, bindless, module, "gtaoDenoise", false);
+    temporal_ = createComputePipeline(ctx, bindless, module, "gtaoTemporal", false);
     renderExtent_ = extent;
-    const VkExtent2D working = workingExtent();
+    const gfx::Extent2D working = workingExtent();
     mipCount_ = std::min(kGtaoDepthMipLevels, mipCount({.width = working.width, .height = working.height, .depth = 1}));
     createHistory(extent);
 }
 
-Gtao::Gtao(frame::CreateMode mode, VkExtent2D extent, uint32_t scale)
+Gtao::Gtao(frame::CreateMode mode, gfx::Extent2D extent, uint32_t scale)
     : ctx_(nullptr), bindless_(nullptr), scale_(std::clamp(scale, 1U, 2U)) {
     assert(mode == frame::CreateMode::Declare);
     renderExtent_ = extent;
-    const VkExtent2D working = workingExtent();
+    const gfx::Extent2D working = workingExtent();
     mipCount_ = std::min(kGtaoDepthMipLevels, mipCount({.width = working.width, .height = working.height, .depth = 1}));
 }
 
@@ -41,16 +41,16 @@ Gtao::~Gtao() {
     }
 }
 
-void Gtao::createHistory(VkExtent2D extent) {
+void Gtao::createHistory(gfx::Extent2D extent) {
     renderExtent_ = extent;
-    const VkExtent2D working = workingExtent();
+    const gfx::Extent2D working = workingExtent();
     for (uint32_t i = 0; i < 2; ++i) {
         history_[i] = createImage(*ctx_, {.format = kGtaoHistoryFormat,
                                           .extent = {.width = working.width, .height = working.height, .depth = 1},
-                                          .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
-        historySampled_[i] = bindless_->addSampled(history_[i].view.get()).value_or(0);
-        historyStorage_[i] = bindless_->addStorage(history_[i].view.get()).value_or(0);
+                                          .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled |
+                                                   gfx::ImageUsage::TransferSrc});
+        historySampled_[i] = bindless_->addSampled(history_[i].view).value_or(0);
+        historyStorage_[i] = bindless_->addStorage(history_[i].view).value_or(0);
     }
 }
 
@@ -63,9 +63,9 @@ void Gtao::releaseSlots() {
     }
 }
 
-void Gtao::resize(VkExtent2D extent) {
+void Gtao::resize(gfx::Extent2D extent) {
     renderExtent_ = extent;
-    const VkExtent2D working = workingExtent();
+    const gfx::Extent2D working = workingExtent();
     mipCount_ = std::min(kGtaoDepthMipLevels, mipCount({.width = working.width, .height = working.height, .depth = 1}));
     if (bindless_ != nullptr) {
         releaseSlots();
@@ -79,7 +79,7 @@ auto Gtao::depthDesc() const -> rg::TextureDesc {
         .format = kGtaoDepthFormat,
         .mipLevels = mipCount_,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc,
     };
 }
 
@@ -89,7 +89,7 @@ auto Gtao::termDesc() const -> rg::TextureDesc {
         .format = kGtaoTermFormat,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc,
     };
 }
 
@@ -98,27 +98,27 @@ auto Gtao::edgesDesc() const -> rg::TextureDesc {
 }
 
 auto Gtao::historyDesc() const -> rg::TextureDesc {
-    const VkExtent2D work = workingExtent();
+    const gfx::Extent2D work = workingExtent();
     return rg::TextureDesc{
         .size = rg::SizeSpec::absolute(work.width, work.height),
         .format = kGtaoHistoryFormat,
         .mipLevels = 1,
         .arrayLayers = 1,
-        .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+        .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferSrc,
     };
 }
 
 auto Gtao::resourceSlot(const uint32_t index) const -> frame::ResourceSlot {
     const uint32_t i = index % 2U;
-    return {.image = history_[i].handle(),
-            .view = history_[i].view.get(),
+    return {.image = &history_[i],
+            .view = history_[i].view,
             .sampledSlot = historySampled_[i],
             .storageSlot = historyStorage_[i]};
 }
 
-auto Gtao::record(rg::RenderGraph& graph, const GtaoRgInputs& in, VkDeviceAddress globals,
+auto Gtao::record(rg::RenderGraph& graph, const GtaoRgInputs& in, DeviceRef<GlobalData> globals,
                   const GtaoSettings& settings, const std::function<void(uint32_t)>& stageDone) -> rg::TextureHandle {
-    const VkExtent2D size = workingExtent();
+    const gfx::Extent2D size = workingExtent();
     const GtaoQuality quality = gtaoQuality(settings.quality);
     const uint32_t denoisePasses = std::min(settings.denoise, kGtaoMaxDenoise);
 
@@ -157,30 +157,27 @@ auto Gtao::record(rg::RenderGraph& graph, const GtaoRgInputs& in, VkDeviceAddres
         return push;
     };
 
-    const auto addDispatch = [&](const char* name, rg::PassUsageVisitor usages, vkw::Pipeline& pipeline,
+    const auto addDispatch = [&](const char* name, rg::PassUsageVisitor usages, Pipeline& pipeline,
                                  const std::function<GtaoPush(const rg::PassContext&)>& makePush, uint32_t dispatchX,
                                  uint32_t dispatchY) {
         graph.addPass(name, std::move(usages),
-                      [this, pipe = pipeline.get(), dispatchX, dispatchY, makePush](VkCommandBuffer cmd,
+                      [this, pipe = pipeline, dispatchX, dispatchY, makePush](gfx::CommandEncoder& cmd,
                                                                                    const rg::PassContext& ctx) {
                           const GtaoPush push = makePush(ctx);
-                          const VkDescriptorSet set = bindless_->set();
-                          vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0,
-                                                  1, &set, 0, nullptr);
-                          vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
-                          vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push),
-                                             &push);
-                          vkCmdDispatch(cmd, dispatchX, dispatchY, 1);
+                          cmd.bindBindless(gfx::BindPoint::Compute);
+                          cmd.bindPipeline(pipe);
+                          cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+                          cmd.dispatch(dispatchX, dispatchY, 1);
                       });
     };
     const auto sampled = [&](rg::PassUsageVisitor& usages, rg::TextureHandle handle,
-                             VkImageSubresourceRange range) {
-        usages.texture(handle, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, range);
+                             gfx::SubresourceRange range) {
+        usages.texture(handle, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, range);
     };
     const auto storage = [&](rg::PassUsageVisitor& usages, rg::TextureHandle handle) {
-        usages.texture(handle, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                       VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+        usages.texture(handle, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
+                       gfx::ImageState::General, kColorAll);
     };
 
     // 1. prefilter: depth -> mips 0..4

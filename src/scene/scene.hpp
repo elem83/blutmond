@@ -9,6 +9,7 @@
 #include "scene/material_rules.hpp"
 #include "scene/runtime/arena_core.hpp"
 #include "scene/scene_limits.hpp"
+#include "shared/cull.inl"
 #include "shared/globals.inl"
 #include "shared/scene.inl"
 
@@ -32,7 +33,7 @@ auto mipChainBytes(uint32_t width, uint32_t height) -> uint64_t;
 
 // Result of Scene::buildInstances: the per-frame mesh instance list in a host-visible ring buffer.
 struct InstanceUpload {
-    VkDeviceAddress head = 0;         // MeshInstancesHead (count + pointer to the MeshInstance array right behind it)
+    DeviceRef<MeshInstancesHead> head{};
     uint32_t count = 0;               // MeshInstance entries
     uint32_t maxMeshletsPerMesh = 0;  // CullRgInputs::maxMeshletsPerMesh (0 when empty)
 };
@@ -73,11 +74,18 @@ class Scene {
               bool allowTextureEncode = false);
 
     // Device buffers (valid after load()). Index = mesh_group * MAX_LODS + lod / material / entity.
+    std::array<uint32_t, 2> instanceHeadSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    std::array<uint32_t, 2> instanceSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
     Buffer meshManifest;
     Buffer materialManifest;
     Buffer entityTransforms;
     Buffer entityMeshGroups;
     Buffer meshGroupLodCounts;  // uint per mesh group
+    uint32_t meshesSlot_ = 0xFFFFFFFFU;
+    uint32_t materialsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityMeshGroupsSlot_ = 0xFFFFFFFFU;
+    uint32_t meshGroupLodCountsSlot_ = 0xFFFFFFFFU;
 
     auto lodCounts() const -> const std::vector<uint8_t>& {
         return lodCounts_;
@@ -133,6 +141,6 @@ class Scene {
     std::vector<float> cpuEntityRadius_;  // worldRadiusScale of every entity
     std::array<Buffer, kFramesInFlight>
         instanceRing_;  // MeshInstancesHead + MeshInstance[entities], per frame in flight
-    std::array<vkw::Sampler, 3> samplers_;
+    std::array<Sampler, 3> samplers_;
     std::array<uint32_t, 3> samplerSlots_{};
 };

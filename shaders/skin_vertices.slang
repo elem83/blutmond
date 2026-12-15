@@ -1,9 +1,10 @@
+#include "common/buffer_heap.slang"
 #include "common/visbuffer.slang"
 #include "../src/shared/skinjob.inl"
 
 struct SkinPush {
-    BM_PTR(GlobalData) globals;
-    BM_PTR(SkinJob) jobs;
+    BM_REF(GlobalData) globals;
+    BM_REF(SkinJob) jobs;
 };
 
 [[vk::push_constant]] SkinPush pc;
@@ -33,24 +34,24 @@ float3 inverseAffinePoint(Transform3x4 xf, float3 p)
 [numthreads(64, 1, 1)]
 void skinMain(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
 {
-    SkinJob job = pc.jobs[gid.x];
+    SkinJob job = bmLoadSkinJob(pc.jobs, gid.x);
     const uint vi = gid.y * 64u + tid.x;
     if (vi >= job.vertex_count)
     {
         return;
     }
-    GlobalData* g = pc.globals;
-    const GPUMesh mesh = g->scene.meshes[job.mesh_index];
+    GlobalData g = bmLoadGlobals(pc.globals);
+    const GPUMesh mesh = bmLoadMesh(g.scene.meshes, job.mesh_index);
     const float3 localPos = morphedPosition(g, mesh, job.entity_index, vi);
     float3 pos = localPos;
-    float3 nrm = mesh.normals != nullptr ? morphedNormal(g, mesh, job.entity_index, vi) : float3(0.0, 0.0, 1.0);
+    float3 nrm = !bmIsNull(mesh.normals) ? morphedNormal(g, mesh, job.entity_index, vi) : float3(0.0, 0.0, 1.0);
     const uint skinBase = skinPaletteBase(g, mesh, job.entity_index);
     if (skinBase != INVALID_SKIN)
     {
         const float3 world = skinPoint(g, mesh, job.entity_index, skinBase, vi, localPos);
-        const Transform3x4 xf = g->scene.entity_transforms[job.entity_index];
+        const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, job.entity_index);
         pos = inverseAffinePoint(xf, world);
-        if (mesh.normals != nullptr)
+        if (!bmIsNull(mesh.normals))
         {
             const float3 worldNrm = skinNormal(g, mesh, skinBase, vi, nrm);
             const float3 r0 = xf.row[0].xyz;
@@ -70,6 +71,6 @@ void skinMain(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
         }
     }
     const float len = length(nrm);
-    job.verts[vi * 2u] = pos;
-    job.verts[vi * 2u + 1u] = len > 1e-12 ? nrm / len : float3(0.0, 0.0, 1.0);
+    bmStoreFloat3(job.verts, vi * 2u, pos);
+    bmStoreFloat3(job.verts, vi * 2u + 1u, len > 1e-12 ? nrm / len : float3(0.0, 0.0, 1.0));
 }

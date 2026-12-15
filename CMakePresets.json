@@ -1,0 +1,71 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "macos-metal",
+      "displayName": "macOS + Metal (MTL4 backend)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-metal",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "BLUTMOND_GPU_BACKEND": "metal",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "macos-vulkan",
+      "displayName": "macOS + Vulkan (KosmicKrisp ICD)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "environment": {
+        "VK_ICD_FILENAMES": "$env{HOME}/.local/share/kosmickrisp/kosmickrisp_mesa_icd.json"
+      },
+      "cacheVariables": {
+        "BLUTMOND_GPU_BACKEND": "vulkan",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-vulkan",
+      "displayName": "Linux + Vulkan",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "BLUTMOND_GPU_BACKEND": "vulkan",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "windows-vulkan",
+      "displayName": "Windows + Vulkan",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "BLUTMOND_GPU_BACKEND": "vulkan",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "windows-dx12",
+      "displayName": "Windows + DX12 (backend not implemented yet)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-dx12",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "BLUTMOND_GPU_BACKEND": "dx12",
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "macos-metal", "configurePreset": "macos-metal" },
+    { "name": "macos-vulkan", "configurePreset": "macos-vulkan" },
+    { "name": "linux-vulkan", "configurePreset": "linux-vulkan" },
+    { "name": "windows-vulkan", "configurePreset": "windows-vulkan" },
+    { "name": "windows-dx12", "configurePreset": "windows-dx12" }
+  ]
+}

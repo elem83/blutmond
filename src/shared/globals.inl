@@ -89,17 +89,17 @@ struct GlobalData {
     uint frame_index;
     uint debug_view;
     HizInfo hiz;
-    BM_PTR(Readback) readback;  // 0 when unused
+    BM_REF(Readback) readback;
     float sun_azimuth;          // radians; sun_direction = (cos el cos az, sin el, cos el sin az), +Y up
     float sun_elevation;        // radians above the horizon
     float exposure;             // manual exposure compensation: linear multiplier on top of the auto exposure (1 = none)
     float ambient;              // scale of the sky IBL ambient light of shade_opaque
-    BM_PTR(AutoExposureState) exposure_state;  // previous frame's auto exposure (0 = none: the tonemap uses exposure 1)
+    BM_REF(AutoExposureState) exposure_state;  // previous frame's auto exposure (0 = none: the tonemap uses exposure 1)
     uint shading_flags;  // SHADE_FLAG_* debug switches (--sun-only, --no-ambient)
     float shadow_bias;   // world units: base offset of a shadow ray's origin along the geometric normal (shaders add a distance term)
     uint enable_shadows; // 1: ray-query sun shadows (needs a TLAS in the bindless set), 0: the sun is unoccluded (--no-shadows, no TLAS)
     uint shadow_rays;
-    BM_PTR(PgiData) pgi; // probe GI data of this frame (render/pgi.hpp), 0 = no probe GI: shade_opaque falls back to the analytic ambient
+    BM_REF(PgiData) pgi; // probe GI data of this frame (render/pgi.hpp), 0 = no probe GI: shade_opaque falls back to the analytic ambient
     float4x4 view_proj_unjittered;       // this frame, no jitter
     float4x4 prev_view_proj_unjittered;  // previous frame (== this frame on the first frame), no jitter
     float2 taa_jitter;                   // this frame's sample offset from the pixel centre, pixels (x right, y down); 0 without TAA
@@ -113,11 +113,11 @@ struct GlobalData {
     uint shadow_filter_iterations;  // a-trous filter iterations after the temporal accumulation, 0..5 (--shadow-filter)
     uint shadow_flags;              // SHADOW_FLAG_*
     uint shadow_pad;
-    BM_PTR(GpuLight) lights;
-    BM_PTR(uint) lights_mask;
+    BM_REF(GpuLight) lights;
+    BM_REF(uint) lights_mask;
     uint light_count;
     uint lights_pad[3];  // reserve: no layout rule can disagree about the fields above
-    BM_PTR(RtInstance) rt_instances;
+    BM_REF(RtInstance) rt_instances;
     uint rt_instance_count;
     uint rt_pad;
 };
@@ -143,43 +143,43 @@ static_assert(offsetof(HizInfo, mip_count) == 4);
 static_assert(offsetof(HizInfo, size) == 8);
 
 static_assert(offsetof(GlobalData, scene) == 0);
-static_assert(offsetof(GlobalData, camera) == 120);
-static_assert(offsetof(GlobalData, camera_prev) == 472);
-static_assert(offsetof(GlobalData, sun_direction) == 824);
-static_assert(offsetof(GlobalData, sun_color) == 836);
-static_assert(offsetof(GlobalData, render_size) == 848);
-static_assert(offsetof(GlobalData, frame_index) == 856);
-static_assert(offsetof(GlobalData, debug_view) == 860);
-static_assert(offsetof(GlobalData, hiz) == 864);
-static_assert(offsetof(GlobalData, readback) == 880);
-static_assert(offsetof(GlobalData, sun_azimuth) == 888);
-static_assert(offsetof(GlobalData, sun_elevation) == 892);
-static_assert(offsetof(GlobalData, exposure) == 896);
-static_assert(offsetof(GlobalData, ambient) == 900);
-static_assert(offsetof(GlobalData, exposure_state) == 904);
-static_assert(offsetof(GlobalData, shading_flags) == 912);
-static_assert(offsetof(GlobalData, shadow_bias) == 916);
-static_assert(offsetof(GlobalData, enable_shadows) == 920);
-static_assert(offsetof(GlobalData, shadow_rays) == 924);
-static_assert(offsetof(GlobalData, pgi) == 928);
-static_assert(offsetof(GlobalData, view_proj_unjittered) == 936);
-static_assert(offsetof(GlobalData, prev_view_proj_unjittered) == 1000);
-static_assert(offsetof(GlobalData, taa_jitter) == 1064);
-static_assert(offsetof(GlobalData, taa_jitter_prev) == 1072);
-static_assert(offsetof(GlobalData, taa_enabled) == 1080);
-static_assert(offsetof(GlobalData, taa_debug) == 1084);
-static_assert(offsetof(GlobalData, taa_sharpen) == 1088);
-static_assert(offsetof(GlobalData, taa_pad) == 1092);
-static_assert(offsetof(GlobalData, sun_tan_radius) == 1096);
-static_assert(offsetof(GlobalData, shadow_filter_iterations) == 1100);
-static_assert(offsetof(GlobalData, shadow_flags) == 1104);
-static_assert(offsetof(GlobalData, shadow_pad) == 1108);
-static_assert(offsetof(GlobalData, lights) == 1112 && alignof(BM_PTR(GpuLight)) == 8);
-static_assert(offsetof(GlobalData, lights_mask) == 1120);
-static_assert(offsetof(GlobalData, light_count) == 1128);
-static_assert(offsetof(GlobalData, lights_pad) == 1132);
-static_assert(offsetof(GlobalData, rt_instances) == 1144);
-static_assert(offsetof(GlobalData, rt_instance_count) == 1152);
-static_assert(sizeof(GlobalData) == 1160 && alignof(GlobalData) == 8);
+static_assert(offsetof(GlobalData, camera) == 116);
+static_assert(offsetof(GlobalData, camera_prev) == 468);
+static_assert(offsetof(GlobalData, sun_direction) == 820);
+static_assert(offsetof(GlobalData, sun_color) == 832);
+static_assert(offsetof(GlobalData, render_size) == 844);
+static_assert(offsetof(GlobalData, frame_index) == 852);
+static_assert(offsetof(GlobalData, debug_view) == 856);
+static_assert(offsetof(GlobalData, hiz) == 860);
+static_assert(offsetof(GlobalData, readback) == 876);
+static_assert(offsetof(GlobalData, sun_azimuth) == 884);
+static_assert(offsetof(GlobalData, sun_elevation) == 888);
+static_assert(offsetof(GlobalData, exposure) == 892);
+static_assert(offsetof(GlobalData, ambient) == 896);
+static_assert(offsetof(GlobalData, exposure_state) == 900);
+static_assert(offsetof(GlobalData, shading_flags) == 908);
+static_assert(offsetof(GlobalData, shadow_bias) == 912);
+static_assert(offsetof(GlobalData, enable_shadows) == 916);
+static_assert(offsetof(GlobalData, shadow_rays) == 920);
+static_assert(offsetof(GlobalData, pgi) == 924);
+static_assert(offsetof(GlobalData, view_proj_unjittered) == 932);
+static_assert(offsetof(GlobalData, prev_view_proj_unjittered) == 996);
+static_assert(offsetof(GlobalData, taa_jitter) == 1060);
+static_assert(offsetof(GlobalData, taa_jitter_prev) == 1068);
+static_assert(offsetof(GlobalData, taa_enabled) == 1076);
+static_assert(offsetof(GlobalData, taa_debug) == 1080);
+static_assert(offsetof(GlobalData, taa_sharpen) == 1084);
+static_assert(offsetof(GlobalData, taa_pad) == 1088);
+static_assert(offsetof(GlobalData, sun_tan_radius) == 1092);
+static_assert(offsetof(GlobalData, shadow_filter_iterations) == 1096);
+static_assert(offsetof(GlobalData, shadow_flags) == 1100);
+static_assert(offsetof(GlobalData, shadow_pad) == 1104);
+static_assert(offsetof(GlobalData, lights) == 1108 && alignof(BM_REF(GpuLight)) == 4);
+static_assert(offsetof(GlobalData, lights_mask) == 1116);
+static_assert(offsetof(GlobalData, light_count) == 1124);
+static_assert(offsetof(GlobalData, lights_pad) == 1128);
+static_assert(offsetof(GlobalData, rt_instances) == 1140);
+static_assert(offsetof(GlobalData, rt_instance_count) == 1148);
+static_assert(sizeof(GlobalData) == 1156 && alignof(GlobalData) == 4);
 static_assert(sizeof(AutoExposureState) == 8 && offsetof(AutoExposureState, avg_luminance) == 4);
 #endif

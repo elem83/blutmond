@@ -1,9 +1,10 @@
-#include "gfx/host_device.hpp"
+#include "gfx/backend/vulkan/host_device.hpp"
 
 #include <cstdlib>
 
 #include "gfx/context.hpp"
-#include "gfx/device_creation.hpp"
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/device_creation.hpp"
 
 #include <algorithm>
 #include <format>
@@ -93,8 +94,8 @@ auto createHostDevice(const bool validationStrict, const bool disableRayTracing)
         if (p.apiVersion < VK_API_VERSION_1_3) {
             continue;
         }
-        const int64_t family = findQueueFamily(host.instance.get(), d, false);
-        if (family < 0 || !checkFeatures(d, false).empty()) {
+        const int64_t family = gfx::findQueueFamily(host.instance.get(), d, false);
+        if (family < 0 || !gfx::checkFeatures(d, false).empty()) {
             continue;
         }
         const bool discrete = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
@@ -110,8 +111,8 @@ auto createHostDevice(const bool validationStrict, const bool disableRayTracing)
     host.phys = chosen;
     host.queueFamily = static_cast<uint32_t>(chosenFamily);
 
-    const DeviceCaps caps = queryDeviceCaps(host.phys, false, disableRayTracing);
-    EnabledDevice created = createDeviceFromCaps(host.phys, host.queueFamily, caps, false);
+    const gfx::DeviceCaps caps = gfx::queryDeviceCaps(host.phys, false, disableRayTracing);
+    gfx::EnabledDevice created = gfx::createDeviceFromCaps(host.phys, host.queueFamily, caps, false);
     host.device = std::move(created.device);
     vkGetDeviceQueue(host.device.get(), host.queueFamily, 0, &host.queue);
     if (host.queue == VK_NULL_HANDLE) {

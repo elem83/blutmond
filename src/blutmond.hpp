@@ -32,12 +32,11 @@ using ::kLdrFormat;
 
 using ::allRequiredFeatures;
 using ::Bindless;
-using ::checkFeatures;
 using ::Context;
 using ::ContextConfig;
 using ::createContext;  // creating a Context without Device
 using ::Device;
-using ::FeatureSet;  // what a device must provide; checkFeatures() inspects a physical device
+using ::Caps;
 using ::FrameRing;
 using ::missingFeatures;
 using ::ScreenResources;
@@ -105,7 +104,7 @@ namespace scene = ::scene::runtime;
 
 struct Config {
     GLFWwindow* window = nullptr;                     // null: headless, the engine supplies every target
-    VkExtent2D extent{.width = 1280, .height = 720};  // initial LDR extent; ignored when `window` is set
+    gfx::Extent2D extent{.width = 1280, .height = 720};  // initial LDR extent; ignored when `window` is set
     bool validationLayers = false;
     bool disableRayTracing = false;
 };
@@ -116,7 +115,7 @@ auto envFor(Device& device) -> RendererEnv;
 
 void registerView(Device& device, Renderer& renderer, View& view);
 
-void resizeView(View& view, std::span<ScreenResources*> resources, VkExtent2D extent);
+void resizeView(View& view, std::span<ScreenResources*> resources, gfx::Extent2D extent);
 
 class ViewResources {
    public:
@@ -125,14 +124,14 @@ class ViewResources {
     void add(ScreenResources* resources);
     static void addScreen(void* user, ScreenResources* resources);
 
-    void resize(VkExtent2D extent);
+    void resize(gfx::Extent2D extent);
 
     auto resources() -> std::span<ScreenResources*>;
 
    private:
     View* view_ = nullptr;
     std::vector<ScreenResources*> resources_;
-    VkExtent2D extent_{};
+    gfx::Extent2D extent_{};
 };
 
 enum class FrameStatus : uint8_t {
@@ -152,8 +151,8 @@ class ImageReadback {
     auto operator=(ImageReadback&&) -> ImageReadback& = delete;
     ~ImageReadback();
 
-    auto read(UploadContext& upload, VkImage image, VkImageLayout layout, VkExtent2D extent, VkFormat format,
-              std::vector<uint8_t>& rgba) -> bool;
+    auto read(UploadContext& upload, const gfx::Image& image, gfx::ImageState layout, gfx::Extent2D extent,
+              gfx::Format format, std::vector<uint8_t>& rgba) -> bool;
 
    private:
     const Context* ctx_ = nullptr;
@@ -161,6 +160,6 @@ class ImageReadback {
     bool haveStaging_ = false;
 };
 
-auto writePng(const std::filesystem::path& path, VkExtent2D extent, std::span<const uint8_t> rgba) -> bool;
+auto writePng(const std::filesystem::path& path, gfx::Extent2D extent, std::span<const uint8_t> rgba) -> bool;
 
 }  // namespace blutmond

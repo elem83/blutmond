@@ -13,8 +13,8 @@ using vkw::chk;
 
 namespace {
 
-constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-constexpr VkAccessFlags2 kWrite = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
+constexpr gfx::Access kWrite = gfx::Access::ShaderStorageWrite;
 
 constexpr uint32_t kGroupsX = MASK_CELLS_X / 64;
 constexpr uint32_t kGroupsY = MASK_CELLS_Y;
@@ -27,11 +27,13 @@ LightsPool::LightsPool(frame::CreateMode mode) {
 }
 
 LightsPool::LightsPool(const Context& ctx, Bindless& bindless) : bindless_(&bindless) {
-    for (Buffer& b : buffers_) {
-        b = createBuffer(ctx, sizeof(LightsRegion), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, MemKind::HostSequential);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        buffers_[i] = createBuffer(ctx, sizeof(LightsRegion), gfx::BufferUsage::Storage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::GpuLight, buffers_[i], lightsSlots_[i]);
+        registerHeapBuffer(bindless_, BufferHeapKind::Uint, buffers_[i], maskSlots_[i], offsetof(LightsRegion, mask));
     }
-    const vkw::ShaderModule module = loadShader(ctx, "cull_lights");
-    cullPipeline_ = createComputePipeline(ctx, bindless, module.get(), "cullLights", false);
+    const ShaderModule module = loadShader(ctx, "cull_lights");
+    cullPipeline_ = createComputePipeline(ctx, bindless, module, "cullLights", false);
 }
 
 void LightsPool::upload(const Context& ctx, const std::span<const GpuLight> lights) {
@@ -51,26 +53,23 @@ auto LightsPool::prepare(const uint32_t ringSlot) -> LightsFrame {
         return {};
     }
     const Buffer& b = buffers_[ringSlot];
-    return {.lights = b.addr, .lightsMask = b.addr + offsetof(LightsRegion, mask), .count = count_, .valid = true};
+    return {.lights = {.slot = lightsSlots_[ringSlot], .elem = 0}, .lightsMask = {.slot = maskSlots_[ringSlot], .elem = 0}, .count = count_, .valid = true};
 }
 
-void LightsPool::recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, const VkDeviceAddress globals) {
+void LightsPool::recordCull(rg::RenderGraph& graph, rg::BufferHandle lights, const DeviceRef<GlobalData> globals) {
     const CullLightsPush push{.globals = {globals}};
     rg::PassUsageVisitor usages;
     usages.buffer(lights, rg::UsageMode::Write, kCompute, kWrite);
     graph.addPass("cull_lights", std::move(usages),
-                  [this, push](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+                  [this, push](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                       CullLightsPush p = push;
                       if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                           p.globals = {rt->lights.globals};
                       }
-                      const VkDescriptorSet set = bindless_->set();
-                      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1,
-                                              &set, 0, nullptr);
-                      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cullPipeline_.get());
-                      vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(p),
-                                         &p);
-                      vkCmdDispatch(cmd, kGroupsX, kGroupsY, kGroupsZ);
+                      cmd.bindBindless(gfx::BindPoint::Compute);
+                      cmd.bindPipeline(cullPipeline_);
+                      cmd.pushConstants({reinterpret_cast<const std::byte*>(&p), sizeof(p)});
+                      cmd.dispatch(kGroupsX, kGroupsY, kGroupsZ);
                   });
 }
 

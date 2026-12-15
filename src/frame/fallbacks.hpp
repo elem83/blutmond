@@ -31,12 +31,12 @@ class FrameFallbacks {
 
    private:
     void create(const Context& ctx, Bindless& bindless, UploadContext& upload, FallbackTexture which,
-                VkFormat format, const std::array<uint8_t, 4>& texel);
+                gfx::Format format, const std::array<uint8_t, 4>& texel);
 
     std::array<std::optional<Image>, 3> images_;
     std::array<uint32_t, 3> sampledSlots_{};
     std::array<rg::TextureDesc, 3> descs_{};
-    vkw::Sampler sampler_;
+    Sampler sampler_;
     uint32_t samplerSlot_ = 0;
 };
 

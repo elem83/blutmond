@@ -12,6 +12,7 @@
 // probe ray directions from a stratified octahedral grid jittered per probe and frame (the update pass reconstructs the same
 // directions), back face hits recorded with a negative distance, far hits are cheap. Rewritten for ray queries and this engine's
 // GPUMesh layout.
+#include "common/buffer_heap.slang"
 #include "common/pgi.slang"
 #include "common/raytracing.slang"
 #include "common/visbuffer.slang"
@@ -23,24 +24,24 @@
 [numthreads(64, 1, 1)]
 void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
 {
-    GlobalData* g = pc.globals;
-    PgiData* d = g->pgi;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    PgiData d = bmLoadPgiData(g.pgi);
     const uint slot = gid.x;
     uint cascadeIndex;
     int3 stable;
     pgiSlotToStable(d, slot, cascadeIndex, stable);
-    const PgiCascade cas = d->cascades[cascadeIndex];
+    const PgiCascade cas = d.cascades[cascadeIndex];
     const int3 lattice = pgiExpectedLattice(d, cas, stable);
-    const PgiProbeState st = d->probes[slot];
-    if (!pgiProbeScheduled(d, slot, st, lattice, g->frame_index)) {
+    const PgiProbeState st = bmLoadProbeState(d.probes, slot);
+    if (!pgiProbeScheduled(d, slot, st, lattice, g.frame_index)) {
         return;
     }
     const float3 origin = (float3(lattice) + PGI_LATTICE_OFFSET) * cas.spacing + (any(st.lattice != lattice) ? float3(0.0, 0.0, 0.0) : st.offset);  // a reset slot starts at its lattice position
-    const float2 jitter = pgiJitter(slot, g->frame_index);
-    const float traceRes = float(d->trace_res);
+    const float2 jitter = pgiJitter(slot, g.frame_index);
+    const float traceRes = float(d.trace_res);
 
-    for (uint r = tid; r < d->rays; r += PGI_GROUP_SIZE) {
-        const float2 cell = float2(float(r % d->trace_res), float(r / d->trace_res));
+    for (uint r = tid; r < d.rays; r += PGI_GROUP_SIZE) {
+        const float2 cell = float2(float(r % d.trace_res), float(r / d.trace_res));
         const float3 dir = pgiOctDecode((cell + jitter) / traceRes);
 
         RayDesc ray;
@@ -49,7 +50,7 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         ray.TMin = 0.0;
         ray.TMax = 1.0e4;
         RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(sceneTlas[g->frame_index & 1u], RAY_FLAG_NONE, 0xFF, ray);
+        q.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, 0xFF, ray);
         while (q.Proceed()) {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                 if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) {
@@ -68,20 +69,20 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             const uint meshIndex = q.CommittedInstanceID();
             const uint prim = q.CommittedPrimitiveIndex();
             const float2 bary = q.CommittedTriangleBarycentrics();
-            const GPUMesh mesh = g->scene.meshes[meshIndex];
-            const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, mesh.material_index)];
-            const uint i0 = mesh.primitive_indices[3 * prim + 0];
-            const uint i1 = mesh.primitive_indices[3 * prim + 1];
-            const uint i2 = mesh.primitive_indices[3 * prim + 2];
+            const GPUMesh mesh = bmLoadMesh(g.scene.meshes, meshIndex);
+            const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, mesh.material_index));
+            const uint i0 = bmLoadUint(mesh.primitive_indices, 3 * prim + 0);
+            const uint i1 = bmLoadUint(mesh.primitive_indices, 3 * prim + 1);
+            const uint i2 = bmLoadUint(mesh.primitive_indices, 3 * prim + 2);
             const float3 w = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
             const float3x4 o2w = q.CommittedObjectToWorld3x4();
-            const RtInstance rtInst = g->rt_instances != nullptr && q.CommittedInstanceIndex() < g->rt_instance_count
-                                          ? g->rt_instances[q.CommittedInstanceIndex()]
+            const RtInstance rtInst = !bmIsNull(g.rt_instances) && q.CommittedInstanceIndex() < g.rt_instance_count
+                                          ? bmLoadRtInstance(g.rt_instances, q.CommittedInstanceIndex())
                                           : RtInstance(0u, 0u, 0u, 0u);
-            float3* dynVerts = dynSkinVerts(g, rtInst.entity_index);
-            const float3 p0 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i0 * 2u] : mesh.positions[i0], 1.0));
-            const float3 p1 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i1 * 2u] : mesh.positions[i1], 1.0));
-            const float3 p2 = mul(o2w, float4(dynVerts != nullptr ? dynVerts[i2 * 2u] : mesh.positions[i2], 1.0));
+            BMRef dynVerts = dynSkinVerts(g, rtInst.entity_index);
+            const float3 p0 = mul(o2w, float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i0 * 2u) : bmLoadFloat3(mesh.positions, i0), 1.0));
+            const float3 p1 = mul(o2w, float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i1 * 2u) : bmLoadFloat3(mesh.positions, i1), 1.0));
+            const float3 p2 = mul(o2w, float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i2 * 2u) : bmLoadFloat3(mesh.positions, i2), 1.0));
             float3 Ng = normalize(cross(p1 - p0, p2 - p0));
             const bool doubleSided = (m.flags & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
             const bool backface = dot(Ng, dir) > 0.0;
@@ -94,17 +95,17 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             } else {
                 const float3 hitPos = origin + dir * t;
                 float3 Ns = Ng;
-                if (dynVerts != nullptr) {
-                    const float3 nObj = dynVerts[i0 * 2u + 1u] * w.x + dynVerts[i1 * 2u + 1u] * w.y +
-                                        dynVerts[i2 * 2u + 1u] * w.z;
+                if (!bmIsNull(dynVerts)) {
+                    const float3 nObj = bmLoadFloat3(dynVerts, i0 * 2u + 1u) * w.x + bmLoadFloat3(dynVerts, i1 * 2u + 1u) * w.y +
+                                        bmLoadFloat3(dynVerts, i2 * 2u + 1u) * w.z;
                     float3 n = mul(o2w, float4(nObj, 0.0));
                     if (dot(n, n) > 1e-12) {
                         n = normalize(n);
                         n = dot(n, dir) > 0.0 ? -n : n;
                         Ns = dot(n, Ng) > 0.0 ? n : Ng;
                     }
-                } else if (mesh.normals != nullptr) {
-                    const float3 nObj = mesh.normals[i0] * w.x + mesh.normals[i1] * w.y + mesh.normals[i2] * w.z;
+                } else if (!bmIsNull(mesh.normals)) {
+                    const float3 nObj = bmLoadFloat3(mesh.normals, i0) * w.x + bmLoadFloat3(mesh.normals, i1) * w.y + bmLoadFloat3(mesh.normals, i2) * w.z;
                     float3 n = mul(o2w, float4(nObj, 0.0));
                     if (dot(n, n) > 1e-12) {
                         n = normalize(n);
@@ -113,8 +114,8 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                     }
                 }
                 float2 uv = float2(0.0, 0.0);
-                if (mesh.uvs != nullptr) {
-                    uv = mesh.uvs[i0] * w.x + mesh.uvs[i1] * w.y + mesh.uvs[i2] * w.z;
+                if (!bmIsNull(mesh.uvs)) {
+                    uv = bmLoadFloat2(mesh.uvs, i0) * w.x + bmLoadFloat2(mesh.uvs, i1) * w.y + bmLoadFloat2(mesh.uvs, i2) * w.z;
                 }
                 const float mip = clamp(2.0 + log2(1.0 + t), 0.0, 10.0);
                 const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
@@ -131,24 +132,24 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                 }
 
                 // Sun: irradiance on the surface x shadow.
-                const float3 L = g->sun_direction;
+                const float3 L = g.sun_direction;
                 float3 irradianceSun = float3(0.0, 0.0, 0.0);
                 const float NoL = max(dot(Ns, L), 0.0);
                 const float guard = smoothstep(0.0, 0.1, dot(Ng, L));
                 if (NoL * guard > 0.0) {
-                    const bool shadowed = g->enable_shadows != 0u && rayShadow(g, hitPos, L, SHADOW_RAY_MAX_T, Ng);
+                    const bool shadowed = g.enable_shadows != 0u && rayShadow(g, hitPos, L, SHADOW_RAY_MAX_T, Ng);
                     if (!shadowed) {
-                        irradianceSun = g->sun_color * (NoL * guard);
+                        irradianceSun = g.sun_color * (NoL * guard);
                     }
                 }
                 float3 indirect = float3(0.0, 0.0, 0.0);
-                if ((d->flags & PGI_FLAG_MULTIBOUNCE) != 0u) {
+                if ((d.flags & PGI_FLAG_MULTIBOUNCE) != 0u) {
                     float3 spec;
                     float conf;
                     indirect = pgiSampleRadiance(g, hitPos, Ng, Ns, -dir, Ns, false, false, spec, conf);
                 }
                 radiance = albedo * (irradianceSun / PGI_PI + indirect) + emissive;
-                if ((g->shading_flags & SHADE_FLAG_TRANSPARENT_SHADOWS) != 0u && rtMaterialIsTransmissive(m)) {
+                if ((g.shading_flags & SHADE_FLAG_TRANSPARENT_SHADOWS) != 0u && rtMaterialIsTransmissive(m)) {
                     float3 tint = rtGlassTint(m);
                     const float segment = max(m.volume_thickness, 0.0);
                     if (m.attenuation_distance > 0.0 && segment > 0.0) {
@@ -161,7 +162,7 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             }
         }
         radiance = select(isnan(radiance) || isinf(radiance), float3(0.0, 0.0, 0.0), radiance);
-        radiance = min(radiance, float3(d->max_radiance, d->max_radiance, d->max_radiance));
-        d->trace[slot * d->rays + r] = float4(radiance, signedDist);
+        radiance = min(radiance, float3(d.max_radiance, d.max_radiance, d.max_radiance));
+        bmStoreFloat4(d.trace, slot * d.rays + r, float4(radiance, signedDist));
     }
 }

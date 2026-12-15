@@ -48,6 +48,7 @@ class SceneCollection {
     };
 
     SceneCollection(const Context& ctx, Bindless& bindless, UploadContext& upload);
+    auto meshArena() -> MeshArena& { return arena_; }
     ~SceneCollection();
     SceneCollection(const SceneCollection&) = delete;
     auto operator=(const SceneCollection&) -> SceneCollection& = delete;
@@ -97,11 +98,18 @@ class SceneCollection {
     std::vector<SceneEntry> scenes_;
 
     // Combined manifests + CPU copies (indices are scene-concatenated, see the header comment).
+    std::array<uint32_t, 2> instanceHeadSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
+    std::array<uint32_t, 2> instanceSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
     Buffer combinedMeshManifest_;
     Buffer combinedMaterialManifest_;
     Buffer combinedEntityTransforms_;
     Buffer combinedEntityMeshGroups_;
     Buffer combinedMeshGroupLodCounts_;
+    uint32_t meshesSlot_ = 0xFFFFFFFFU;
+    uint32_t materialsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityTransformsSlot_ = 0xFFFFFFFFU;
+    uint32_t entityMeshGroupsSlot_ = 0xFFFFFFFFU;
+    uint32_t meshGroupLodCountsSlot_ = 0xFFFFFFFFU;
     std::vector<GPUMesh> combinedMeshes_;  // groups * MAX_LODS, material indices remapped
     std::vector<GPUMaterial> combinedMaterials_;
     std::vector<uint32_t> combinedEntityGroups_;

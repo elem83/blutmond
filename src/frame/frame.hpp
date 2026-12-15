@@ -3,13 +3,14 @@
 #include <cstdint>
 
 #include "gfx/graph.hpp"
+#include "shared/globals.inl"
+#include "shared/csm.inl"
 
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include <volk.h>
 
 class View;
 class SceneRuntime;
@@ -39,15 +40,15 @@ struct SceneFrameCaps {
 using Scene = SceneRuntime;
 
 struct ShadingRuntime {
-    VkDeviceAddress globals = 0;  // this frame's GlobalData upload (GlobalsRing::upload)
-    VkExtent2D extent{};          // HDR / dispatch extent (falls back to the declared extent when 0)
+    DeviceRef<GlobalData> globals{};  // this frame's GlobalData upload (GlobalsRing::upload)
+    gfx::Extent2D extent{};          // HDR / dispatch extent (falls back to the declared extent when 0)
     uint32_t aoScale = 1;         // GTAO working-resolution divisor (--ao-scale)
     uint32_t shadowScale = 1;     // sun shadow resolution divisor (--shadow-scale)
 };
 
 struct GtaoRuntime {
-    VkDeviceAddress globals = 0;
-    VkExtent2D extent{};  // working extent (falls back to the declared extent when 0)
+    DeviceRef<GlobalData> globals{};
+    gfx::Extent2D extent{};  // working extent (falls back to the declared extent when 0)
     uint32_t scale = 2;
     float radius = 0.6F;
     float falloff = 0.615F;
@@ -56,89 +57,89 @@ struct GtaoRuntime {
 };
 
 struct ShadowRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t scale = 1;
 };
 
 struct CsmRuntime {
-    VkDeviceAddress globals = 0;
-    VkDeviceAddress data = 0;
+    DeviceRef<GlobalData> globals{};
+    DeviceRef<CsmData> data{};
     uint32_t frameSlot = 0;
 };
 
 struct PgiRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct TaaRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct ExposureRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     float dt = 1.0F / 60.0F;
 };
 
 struct BloomRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t samplerSlot = 0;
 };
 
 struct TonemapRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct DebugViewRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t view = 0;
     uint32_t hizMip = 0;
 };
 
 struct SceneChainRuntime {
-    VkDeviceAddress globals = 0;
-    VkDeviceAddress meshInstances = 0;
-    VkDeviceAddress meshletInstancesHead = 0;
-    VkDeviceAddress instanceMaterials = 0;
+    DeviceRef<GlobalData> globals{};
+    DeviceRef<MeshInstancesHead> meshInstances{};
+    DeviceRef<MeshletInstancesHead> meshletInstancesHead{};
+    DeviceRef<uint> instanceMaterials{};
     uint32_t meshInstanceCount = 0;
     uint32_t maxMeshletsPerMesh = 0;
     uint32_t cullSettings = 0;
     uint32_t drawCapacity = 0;
-    VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
-    VkDeviceAddress tlasScratch = 0;
-    VkDeviceAddress tlasInstances = 0;
+    gfx::AccelerationStructure tlas;
+    gfx::DeviceAddress tlasScratch = 0;
+    gfx::DeviceAddress tlasInstances = 0;
     uint32_t tlasInstanceCount = 0;
     bool tlasBuild = false;
     bool tlasUpdate = false;
-    VkDeviceAddress rtInstances = 0;
+    DeviceRef<RtInstance> rtInstances{};
     uint32_t rtInstanceCount = 0;
 };
 
 struct ReflectionRuntime {
-    VkDeviceAddress globals = 0;
-    VkExtent2D extent{};  // full render extent (the reflection working extent is render / reflectionScale)
+    DeviceRef<GlobalData> globals{};
+    gfx::Extent2D extent{};  // full render extent (the reflection working extent is render / reflectionScale)
 };
 
 struct TransparencyRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
     uint32_t drawCount = 0;
-    VkExtent2D extent{};
+    gfx::Extent2D extent{};
 };
 
 struct LightsRuntime {
-    VkDeviceAddress globals = 0;
+    DeviceRef<GlobalData> globals{};
 };
 
 struct ToolingRuntime {
-    VkQueryPool timestampPool = VK_NULL_HANDLE;
+    gfx::TimestampPool timestampPool;
     uint32_t timestampBase = 0;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    void (*overlayRecord)(VkCommandBuffer) = nullptr;
-    VkImage targetImage = VK_NULL_HANDLE;
-    VkFormat targetFormat = VK_FORMAT_UNDEFINED;
-    VkExtent2D targetExtent{};
-    VkImageLayout targetFinalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    VkPipelineStageFlags2 targetFinalStage = VK_PIPELINE_STAGE_2_NONE;
-    VkAccessFlags2 targetFinalAccess = 0;
+    gfx::CommandEncoder* cmd = nullptr;
+    void (*overlayRecord)(gfx::CommandEncoder&) = nullptr;
+    const gfx::Image* targetImage = nullptr;
+    gfx::Format targetFormat = gfx::Format::Undefined;
+    gfx::Extent2D targetExtent{};
+    gfx::ImageState targetFinalLayout = gfx::ImageState::Present;
+    gfx::Stage targetFinalStage = gfx::Stage::None;
+    gfx::Access targetFinalAccess = gfx::Access::None;
     bool targetPresent = false;
 };
 
@@ -211,7 +212,7 @@ class FrameBlackboard {
 
 class GraphBuilder {
    public:
-    GraphBuilder(rg::RenderGraph& graph, FrameBlackboard& blackboard, FrameRuntime& runtime, VkExtent2D extent);
+    GraphBuilder(rg::RenderGraph& graph, FrameBlackboard& blackboard, FrameRuntime& runtime, gfx::Extent2D extent);
 
     auto graph() -> rg::RenderGraph& {
         return *graph_;
@@ -228,21 +229,23 @@ class GraphBuilder {
     auto outputs() -> FrameOutputs& {
         return outputs_;
     }
-    auto extent() const -> VkExtent2D {
+    auto extent() const -> gfx::Extent2D {
         return extent_;
     }
 
     auto createTexture(const rg::TextureDesc& desc, std::string name = {}) -> rg::TextureHandle;
     auto createTransient(const rg::TransientDesc& desc) -> rg::TextureHandle;
     auto createBuffer(const rg::BufferDesc& desc, std::string name = {}) -> rg::BufferHandle;
-    auto importTexture(VkImage image, const rg::TextureDesc& desc, ResourceState init = {}, std::string name = {})
-        -> rg::TextureHandle;
-    auto importTexture(VkImage image, VkImageView view, const rg::TextureDesc& desc, ResourceState init = {},
+    auto importTexture(const gfx::Image& image, const rg::TextureDesc& desc, ResourceState init = {},
                        std::string name = {}) -> rg::TextureHandle;
-    auto importTexture(VkImage image, const rg::TextureDesc& desc, const rg::TextureImport& import,
+    auto importTexture(const gfx::Image& image, const gfx::ImageView& view, const rg::TextureDesc& desc,
                        ResourceState init = {}, std::string name = {}) -> rg::TextureHandle;
-    auto importBuffer(VkBuffer buffer, const rg::BufferDesc& desc, ResourceState init = {}, std::string name = {})
-        -> rg::BufferHandle;
+    auto importTexture(const gfx::Image& image, const rg::TextureDesc& desc, const rg::TextureImport& import,
+                       ResourceState init = {}, std::string name = {}) -> rg::TextureHandle;
+    auto importTexture(const rg::TextureDesc& desc, ResourceState init = {}, std::string name = {})
+        -> rg::TextureHandle;
+    auto importBuffer(const gfx::Buffer& buffer, const rg::BufferDesc& desc, ResourceState init = {},
+                      std::string name = {}) -> rg::BufferHandle;
 
     [[nodiscard]] auto imports() const -> const rg::ImportBindings& {
         return imports_;
@@ -255,7 +258,7 @@ class GraphBuilder {
     FrameBlackboard* blackboard_ = nullptr;
     FrameRuntime* runtime_ = nullptr;
     FrameOutputs outputs_;
-    VkExtent2D extent_{};
+    gfx::Extent2D extent_{};
     rg::ImportBindings imports_;
 };
 

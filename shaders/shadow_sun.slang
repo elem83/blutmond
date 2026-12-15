@@ -1,3 +1,4 @@
+#include "common/buffer_heap.slang"
 #include "common/bindless.slang"
 #include "common/raytracing.slang"
 #include "common/gbuffer_math.slang"
@@ -8,28 +9,28 @@
 
 [[vk::push_constant]] ShadowPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(0, 0)]] Texture2D<uint> normalTex[];  // R32_UINT geometric normals; also the R8_UINT group flags of the spatial mode
-[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> rawImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("r8ui")]] RWTexture2D<uint> flagsImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(0, 0)]] Texture2D<uint> normalTex[16384];  // R32_UINT geometric normals; also the R8_UINT group flags of the spatial mode
+[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> rawImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> outImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("r8ui")]] RWTexture2D<uint> flagsImg[4096];
 
-uint2 shadowImageSize(GlobalData* g)
+uint2 shadowImageSize(GlobalData g)
 {
-    return (g->render_size + (pc.scale - 1u)) / pc.scale;
+    return (g.render_size + (pc.scale - 1u)) / pc.scale;
 }
 
-uint2 fullPixelOf(GlobalData* g, uint2 shadowTexel)
+uint2 fullPixelOf(GlobalData g, uint2 shadowTexel)
 {
-    return min(shadowTexel * pc.scale, g->render_size - 1u);
+    return min(shadowTexel * pc.scale, g.render_size - 1u);
 }
 
 groupshared uint sVoteBlocked;
 groupshared uint sVoteLit;
 
-bool traceDiskRay(GlobalData* g, float3 worldPos, float3 Ng, uint k, uint rays, float rotation, out float hitT)
+bool traceDiskRay(GlobalData g, float3 worldPos, float3 Ng, uint k, uint rays, float rotation, out float hitT)
 {
-    const float3 dir = sunDiskDirection(g->sun_direction, g->sun_tan_radius, vogelDiskSample(k, rays, rotation));
+    const float3 dir = sunDiskDirection(g.sun_direction, g.sun_tan_radius, vogelDiskSample(k, rays, rotation));
     hitT = 0.0;
     if (dot(dir, Ng) <= 0.0) {
         return false;
@@ -41,7 +42,7 @@ bool traceDiskRay(GlobalData* g, float3 worldPos, float3 Ng, uint k, uint rays, 
 [numthreads(8, 8, 1)]
 void shadowTraceSpatial(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 size = shadowImageSize(g);
     const uint2 px = tid.xy;  // shadow texel
     const bool inside = all(px < size);
@@ -54,18 +55,18 @@ void shadowTraceSpatial(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
         const float depth = depthTex[pc.depth_slot].Load(int3(int2(fp), 0));
         if (depth > 0.0) {
             Ng = unpackOct(normalTex[pc.normal_slot].Load(int3(int2(fp), 0)));
-            if (dot(Ng, g->sun_direction) <= 0.0) {
+            if (dot(Ng, g.sun_direction) <= 0.0) {
                 result = float2(0.0, 0.0);  // facing away from the sun: the shading term is 0 anyway
             } else {
-                const float viewZ = g->camera.near_plane / depth;
+                const float viewZ = g.camera.near_plane / depth;
                 const float4 tanT = viewRayTanTransform(g);
                 const float3 viewPos = viewPositionFromDepth(tanT, pixelCenterToNdc(g, float2(fp) + 0.5), viewZ);
-                worldPos = g->camera.position + mul(viewPos, (float3x3)g->camera.view);  // v * R = R^T v
+                worldPos = g.camera.position + mul(viewPos, (float3x3)g.camera.view);  // v * R = R^T v
                 needRays = true;
             }
         }
     }
-    const uint rays = clamp(g->shadow_rays, 1u, SHADOW_MAX_RAYS);
+    const uint rays = clamp(g.shadow_rays, 1u, SHADOW_MAX_RAYS);
     const float rotation = shadowSpatialRotation(px);
     if (groupIndex == 0u) {
         sVoteBlocked = 0u;
@@ -109,7 +110,7 @@ void shadowTraceSpatial(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
 [numthreads(8, 8, 1)]
 void shadowTrace(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;  // shadow texel
     if (any(px >= shadowImageSize(g))) {
         return;
@@ -119,37 +120,37 @@ void shadowTrace(uint3 tid : SV_DispatchThreadID)
     const float depth = depthTex[pc.depth_slot].Load(int3(int2(fp), 0));
     if (depth > 0.0) {
         const float3 Ng = unpackOct(normalTex[pc.normal_slot].Load(int3(int2(fp), 0)));
-        const float3 L = g->sun_direction;
+        const float3 L = g.sun_direction;
         if (dot(Ng, L) <= 0.0) {
             result = float2(0.0, 0.0);  // facing away from the sun: the shading term is 0 anyway
         } else {
-            const float viewZ = g->camera.near_plane / depth;
+            const float viewZ = g.camera.near_plane / depth;
             const float4 tanT = viewRayTanTransform(g);
             const float3 viewPos = viewPositionFromDepth(tanT, pixelCenterToNdc(g, float2(fp) + 0.5), viewZ);
-            const float3 worldPos = g->camera.position + mul(viewPos, (float3x3)g->camera.view);  // v * R = R^T v
-            if ((pc.flags & SHADOW_PUSH_HISTORY_VALID) != 0u && (g->shadow_flags & (SHADOW_FLAG_NO_TEMPORAL | SHADOW_FLAG_NO_SKIP)) == 0u) {
+            const float3 worldPos = g.camera.position + mul(viewPos, (float3x3)g.camera.view);  // v * R = R^T v
+            if ((pc.flags & SHADOW_PUSH_HISTORY_VALID) != 0u && (g.shadow_flags & (SHADOW_FLAG_NO_TEMPORAL | SHADOW_FLAG_NO_SKIP)) == 0u) {
                 const float2 velocity = tex[pc.velocity_slot].Load(int3(int2(fp), 0)).xy;
                 if (all(abs(velocity) < TAA_INVALID_VELOCITY * 0.5)) {
                     const int2 q = int2(floor((float2(fp) - velocity) / float(pc.scale) + 0.5));  // nearest history texel
                     const int2 hiPx = int2(shadowImageSize(g)) - 1;
                     if (all(q >= int2(0, 0)) && all(q <= hiPx)) {
                         const float4 h = tex[pc.history_slot].Load(int3(q, 0));
-                        const float expectedPrevZ = -mul(g->camera_prev.view, float4(worldPos, 1.0)).z;
+                        const float expectedPrevZ = -mul(g.camera_prev.view, float4(worldPos, 1.0)).z;
                         const uint pixelHash = uint(interleavedGradientNoise(float2(px)) * 256.0);
                         if (shadowHistoryDepthMatches(h.z, expectedPrevZ) && shadowStableHistory(h.x, h.y, h.w) &&
-                            shadowSkipTrace(g->frame_index, pixelHash)) {
+                            shadowSkipTrace(g.frame_index, pixelHash)) {
                             rawImg[pc.out_slot][px] = float2(-1.0, 0.0);
                             return;
                         }
                     }
                 }
             }
-            const uint rays = clamp(g->shadow_rays, 1u, SHADOW_MAX_RAYS);
+            const uint rays = clamp(g.shadow_rays, 1u, SHADOW_MAX_RAYS);
             float blocked = 0.0;
             float distSum = 0.0;
             for (uint k = 0u; k < rays; ++k) {
-                const float2 u = shadowRayRandoms(px, g->frame_index, k, rays);
-                const float3 dir = sunConeDirection(L, g->sun_tan_radius, u.x, u.y);
+                const float2 u = shadowRayRandoms(px, g.frame_index, k, rays);
+                const float3 dir = sunConeDirection(L, g.sun_tan_radius, u.x, u.y);
                 if (dot(dir, Ng) <= 0.0) {
                     continue;
                 }
@@ -165,7 +166,7 @@ void shadowTrace(uint3 tid : SV_DispatchThreadID)
     rawImg[pc.out_slot][px] = result;
 }
 
-float shadowBlurTap(GlobalData* g, bool vertical, int2 q, uint2 fq, out float2 value)
+float shadowBlurTap(GlobalData g, bool vertical, int2 q, uint2 fq, out float2 value)
 {
     float z;
     if (vertical) {
@@ -175,7 +176,7 @@ float shadowBlurTap(GlobalData* g, bool vertical, int2 q, uint2 fq, out float2 v
     } else {
         value = tex[pc.in_slot].Load(int3(q, 0)).xy;
         const float d = depthTex[pc.depth_slot].Load(int3(int2(fq), 0));
-        z = d > 0.0 ? g->camera.near_plane / d : 0.0;
+        z = d > 0.0 ? g.camera.near_plane / d : 0.0;
     }
     return z;
 }
@@ -184,7 +185,7 @@ float shadowBlurTap(GlobalData* g, bool vertical, int2 q, uint2 fq, out float2 v
 [numthreads(8, 8, 1)]
 void shadowBlur(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;  // shadow texel
     const uint2 size = shadowImageSize(g);
     if (any(px >= size)) {
@@ -227,11 +228,11 @@ void shadowBlur(uint3 tid : SV_DispatchThreadID)
         }
     }
 
-    const float pixelsPerUnitAtOne = 0.5 * float(g->render_size.y) * abs(g->camera.proj[1][1]) / float(pc.scale);
-    const float sigma = shadowBlurSigma(penumbraRadiusPixels(blockerDist, g->sun_tan_radius, viewZ, pixelsPerUnitAtOne));
+    const float pixelsPerUnitAtOne = 0.5 * float(g.render_size.y) * abs(g.camera.proj[1][1]) / float(pc.scale);
+    const float sigma = shadowBlurSigma(penumbraRadiusPixels(blockerDist, g.sun_tan_radius, viewZ, pixelsPerUnitAtOne));
     const int radius = shadowBlurRadius(sigma);
     const float3 Ng = unpackOct(normalTex[pc.normal_slot].Load(int3(int2(fp), 0)));
-    const float3 Nv = mul((float3x3)g->camera.view, Ng);
+    const float3 Nv = mul((float3x3)g.camera.view, Ng);
     const float4 tanT = viewRayTanTransform(g);
     const float3 centreView = viewPositionFromDepth(tanT, pixelCenterToNdc(g, float2(fp) + 0.5), viewZ);
     const float planeTol = SHADOW_PLANE_TOLERANCE * viewZ;
@@ -272,7 +273,7 @@ void shadowBlur(uint3 tid : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void shadowTemporal(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;  // shadow texel
     const uint2 size = shadowImageSize(g);
     if (any(px >= size)) {
@@ -286,7 +287,7 @@ void shadowTemporal(uint3 tid : SV_DispatchThreadID)
         outImg[pc.out_slot][px] = float4(1.0, 0.0, 0.0, 0.0);
         return;
     }
-    const float viewZ = g->camera.near_plane / depth;
+    const float viewZ = g.camera.near_plane / depth;
     const float2 cur = tex[pc.in_slot].Load(int3(ip, 0)).xy;
 
     // Visibility range of the 3x3 neighbourhood of this frame's samples (the ghosting guard).
@@ -306,11 +307,11 @@ void shadowTemporal(uint3 tid : SV_DispatchThreadID)
 
     const float4 tanT = viewRayTanTransform(g);
     const float3 viewPos = viewPositionFromDepth(tanT, pixelCenterToNdc(g, float2(fp) + 0.5), viewZ);
-    const float3 worldPos = g->camera.position + mul(viewPos, (float3x3)g->camera.view);
-    const float expectedPrevZ = -mul(g->camera_prev.view, float4(worldPos, 1.0)).z;
+    const float3 worldPos = g.camera.position + mul(viewPos, (float3x3)g.camera.view);
+    const float expectedPrevZ = -mul(g.camera_prev.view, float4(worldPos, 1.0)).z;
 
     const float2 velocity = tex[pc.velocity_slot].Load(int3(int2(fp), 0)).xy;
-    const bool useHistory = (pc.flags & SHADOW_PUSH_HISTORY_VALID) != 0u && (g->shadow_flags & SHADOW_FLAG_NO_TEMPORAL) == 0u &&
+    const bool useHistory = (pc.flags & SHADOW_PUSH_HISTORY_VALID) != 0u && (g.shadow_flags & SHADOW_FLAG_NO_TEMPORAL) == 0u &&
                             all(abs(velocity) < TAA_INVALID_VELOCITY * 0.5);
     float4 history = float4(0.0, 0.0, 0.0, 0.0);
     float4 nearest = float4(1.0, 0.0, 0.0, 0.0);  // the texel the trace pass looked at when it skipped this pixel
@@ -370,7 +371,7 @@ void shadowTemporal(uint3 tid : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void shadowAtrous(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;  // shadow texel
     const uint2 size = shadowImageSize(g);
     if (any(px >= size)) {
@@ -380,14 +381,14 @@ void shadowAtrous(uint3 tid : SV_DispatchThreadID)
     const int2 hiPx = int2(size) - 1;
     const uint2 fp = fullPixelOf(g, px);
     const float4 c = tex[pc.in_slot].Load(int3(ip, 0));
-    const float pixelsPerUnitAtOne = 0.5 * float(g->render_size.y) * abs(g->camera.proj[1][1]) / float(pc.scale);
-    const float radius = penumbraRadiusPixels(c.y, g->sun_tan_radius, c.z, pixelsPerUnitAtOne);
+    const float pixelsPerUnitAtOne = 0.5 * float(g.render_size.y) * abs(g.camera.proj[1][1]) / float(pc.scale);
+    const float radius = penumbraRadiusPixels(c.y, g.sun_tan_radius, c.z, pixelsPerUnitAtOne);
     if (!(c.z > 0.0) || !(radius > float(pc.step)) || shadowStableHistory(c.x, c.y, c.w)) {  // stable (lit / umbra for many frames): already clean
         outImg[pc.out_slot][px] = c;
         return;
     }
     const float3 Ng = unpackOct(normalTex[pc.normal_slot].Load(int3(int2(fp), 0)));
-    const float3 Nv = mul((float3x3)g->camera.view, Ng);
+    const float3 Nv = mul((float3x3)g.camera.view, Ng);
     const float4 tanT = viewRayTanTransform(g);
     const float3 centreView = viewPositionFromDepth(tanT, pixelCenterToNdc(g, float2(fp) + 0.5), c.z);
     const float planeTol = SHADOW_PLANE_TOLERANCE * c.z;

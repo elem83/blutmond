@@ -11,7 +11,7 @@ constexpr uint BLOOM_GROUP_SIZE = 8U;
 #endif
 
 struct BloomPush {
-    BM_PTR(GlobalData) globals;
+    BM_REF(GlobalData) globals;
     uint src_slot;
     uint src_mip;
     uint2 src_size;

@@ -19,16 +19,16 @@ struct TriangleGeometry {
     bool teleport;
 };
 
-float2 visgeo_pixel_to_ndc(GlobalData* g, float2 pixelCenter)
+float2 visgeo_pixel_to_ndc(GlobalData g, float2 pixelCenter)
 {
-    return pixelCenter / float2(g->render_size) * 2.0 - 1.0;
+    return pixelCenter / float2(g.render_size) * 2.0 - 1.0;
 }
 
-float3 pixelRayDirection(GlobalData* g, float2 pixelCenter)
+float3 pixelRayDirection(GlobalData g, float2 pixelCenter)
 {
-    const float4 v = mul(g->camera.inv_proj, float4(visgeo_pixel_to_ndc(g, pixelCenter), 1.0, 1.0));
+    const float4 v = mul(g.camera.inv_proj, float4(visgeo_pixel_to_ndc(g, pixelCenter), 1.0, 1.0));
     const float3 viewDir = normalize(v.xyz / v.w);
-    return normalize(mul(viewDir, (float3x3)g->camera.view));  // v * R = R^T v: the view matrix is rigid
+    return normalize(mul(viewDir, (float3x3)g.camera.view));  // v * R = R^T v: the view matrix is rigid
 }
 
 static const float VISGEO_MAX_UV_GRADIENT = 1000.0;
@@ -61,7 +61,7 @@ float2 visgeo_blend2(float2 a, float2 b, float2 c, float3 w)
     return a * w.x + b * w.y + c * w.z;
 }
 
-TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData* g, MeshletInstancesHead* head, float2 pixelCenter, bool needSurface = true)
+TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData g, BMRef head, float2 pixelCenter, bool needSurface = true)
 {
     const VisTriangle t = loadVisTriangle(g, head, triangleId, needSurface);
     const float3 b = visgeo_barycentrics(t.clip[0], t.clip[1], t.clip[2], visgeo_pixel_to_ndc(g, pixelCenter), float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
@@ -84,7 +84,7 @@ TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData* g, MeshletIns
     float3 n = visgeo_blend3(t.normal[0], t.normal[1], t.normal[2], b);
     n = dot(n, n) > 1e-12 ? normalize(n) : t.geoNormal;
     float3 ng = t.geoNormal;
-    const float3 toCamera = g->camera.position - r.worldPos;
+    const float3 toCamera = g.camera.position - r.worldPos;
     r.backFacing = dot(ng, toCamera) < 0.0;
 
     // Tangent frame from the triangle's edges (see the header comment).
@@ -165,9 +165,9 @@ float4 bmSampleMaterial(uint texIndex, SamplerState s, TriangleGeometry geo, boo
     return useGradients ? t.SampleGrad(s, geo.uv, geo.uvDdx, geo.uvDdy) : t.SampleLevel(s, geo.uv, 0.0);
 }
 
-SurfaceSample evalSurfaceImpl(GlobalData* g, TriangleGeometry geo, bool useGradients)
+SurfaceSample evalSurfaceImpl(GlobalData g, TriangleGeometry geo, bool useGradients)
 {
-    const GPUMaterial m = g->scene.materials[bmMaterialRow(g->scene, geo.materialIndex)];
+    const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, geo.materialIndex));
     const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
 
     SurfaceSample r;
@@ -243,13 +243,13 @@ SurfaceSample evalSurfaceImpl(GlobalData* g, TriangleGeometry geo, bool useGradi
 }
 
 // Raster paths (gbuffer, shading, glass, debug view): filtered, screen-space derivatives available.
-SurfaceSample evalSurface(GlobalData* g, TriangleGeometry geo)
+SurfaceSample evalSurface(GlobalData g, TriangleGeometry geo)
 {
     return evalSurfaceImpl(g, geo, true);
 }
 
 // Ray-hit paths (reflection, GI, hit shading): mip 0, no derivatives.
-SurfaceSample evalSurfaceRT(GlobalData* g, TriangleGeometry geo)
+SurfaceSample evalSurfaceRT(GlobalData g, TriangleGeometry geo)
 {
     return evalSurfaceImpl(g, geo, false);
 }

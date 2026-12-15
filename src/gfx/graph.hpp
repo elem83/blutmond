@@ -14,7 +14,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <volk.h>
+#include "gfx/api/command_encoder.hpp"
+#include "gfx/api/types.hpp"
 
 
 using ResId = uint32_t;
@@ -23,68 +24,57 @@ struct TexRead;
 struct TexWrite;
 struct TexReadWrite;
 
-// Whole-image ranges for the common single-subresource-aspect cases.
-inline constexpr VkImageSubresourceRange kColorAll{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                                   .baseMipLevel = 0,
-                                                   .levelCount = VK_REMAINING_MIP_LEVELS,
-                                                   .baseArrayLayer = 0,
-                                                   .layerCount = VK_REMAINING_ARRAY_LAYERS};
-inline constexpr VkImageSubresourceRange kDepthAll{.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
-                                                   .baseMipLevel = 0,
-                                                   .levelCount = VK_REMAINING_MIP_LEVELS,
-                                                   .baseArrayLayer = 0,
-                                                   .layerCount = VK_REMAINING_ARRAY_LAYERS};
 
 struct BufferUse {
     ResId res = 0;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 };
 
 struct ImageUse {
     ResId res = 0;
-    VkImageSubresourceRange range{};  // aspectMask is overridden by the aspect given to importImage
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;  // UNDEFINED here means "keep the current layout"
+    gfx::SubresourceRange range{};  // aspectMask is overridden by the aspect given to importImage
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;  // UNDEFINED here means "keep the current layout"
 };
 
 struct PassDecl {
     std::string name;
     std::vector<BufferUse> buffers;
     std::vector<ImageUse> images;
-    std::function<void(VkCommandBuffer)> record;  // may be empty (barrier-only pass, e.g. the present transition)
+    std::function<void(gfx::CommandEncoder&)> record;  // may be empty (barrier-only pass, e.g. the present transition)
 };
 
 struct BufferBarrierDesc {
     ResId res = 0;
-    VkPipelineStageFlags2 srcStage = 0;
-    VkAccessFlags2 srcAccess = 0;
-    VkPipelineStageFlags2 dstStage = 0;
-    VkAccessFlags2 dstAccess = 0;
+    gfx::Stage srcStage = gfx::Stage::None;
+    gfx::Access srcAccess = gfx::Access::None;
+    gfx::Stage dstStage = gfx::Stage::None;
+    gfx::Access dstAccess = gfx::Access::None;
 };
 
 struct ImageBarrierDesc {
     ResId res = 0;
-    VkImageSubresourceRange range{};
-    VkPipelineStageFlags2 srcStage = 0;
-    VkAccessFlags2 srcAccess = 0;
-    VkPipelineStageFlags2 dstStage = 0;
-    VkAccessFlags2 dstAccess = 0;
-    VkImageLayout oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImageLayout newLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    gfx::SubresourceRange range{};
+    gfx::Stage srcStage = gfx::Stage::None;
+    gfx::Access srcAccess = gfx::Access::None;
+    gfx::Stage dstStage = gfx::Stage::None;
+    gfx::Access dstAccess = gfx::Access::None;
+    gfx::ImageState oldLayout = gfx::ImageState::Undefined;
+    gfx::ImageState newLayout = gfx::ImageState::Undefined;
 };
 
 struct PassBarriers {
-    std::vector<VkMemoryBarrier2> memory;  // reserved: the solver emits per-resource barriers only
+    std::vector<gfx::MemoryBarrier> memory;  // reserved: the solver emits per-resource barriers only
     std::vector<BufferBarrierDesc> buffers;
     std::vector<ImageBarrierDesc> images;
 };
 
 // A (stage, access) pair a write has already been made visible to by an emitted barrier.
 struct StateScope {
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
     auto operator==(const StateScope&) const -> bool = default;
 };
 
@@ -93,21 +83,21 @@ struct ImageRegionState {
     uint32_t mip1 = UINT32_MAX;
     uint32_t layer0 = 0;
     uint32_t layer1 = UINT32_MAX;
-    VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    gfx::Stage stage = gfx::Stage::TopOfPipe;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;
     bool written = false;
     std::vector<StateScope> visible;
-    VkPipelineStageFlags2 readStages = 0;
+    gfx::Stage readStages = gfx::Stage::None;
 };
 
 struct ResourceState {
-    VkPipelineStageFlags2 stage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    gfx::Stage stage = gfx::Stage::TopOfPipe;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;
     bool written = false;  // a write/transition happened that later accesses may need to synchronize with
     std::vector<StateScope> visible;
-    VkPipelineStageFlags2 readStages = 0;
+    gfx::Stage readStages = gfx::Stage::None;
     std::vector<ImageRegionState> regions;
     uint32_t mipLevels = 0;
     uint32_t arrayLayers = 0;
@@ -144,14 +134,14 @@ enum class ResourceKind : uint8_t { Texture, Buffer, AccelerationStructure };
 
 struct ImportBinding {
     ResourceKind kind = ResourceKind::Texture;
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
+    gfx::Image image;
+    gfx::ImageView view;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceAddress address = 0;
-    VkAccelerationStructureKHR accelerationStructure = VK_NULL_HANDLE;
-    VkExtent2D extent{};
+    gfx::Buffer buffer;
+    gfx::DeviceAddress address = 0;
+    gfx::AccelerationStructure accelerationStructure;
+    gfx::Extent2D extent{};
     ResourceState initialState;
 };
 using ImportBindings = std::unordered_map<ResId, ImportBinding>;
@@ -179,7 +169,7 @@ struct SizeSpec {
     static auto relative(float scale) -> SizeSpec;
     static auto divided(uint32_t d) -> SizeSpec;
 
-    [[nodiscard]] auto resolve(VkExtent2D reference) const -> VkExtent2D;
+    [[nodiscard]] auto resolve(gfx::Extent2D reference) const -> gfx::Extent2D;
 
     auto operator==(const SizeSpec&) const -> bool = default;
 };
@@ -197,15 +187,13 @@ inline auto Absolute(uint32_t width, uint32_t height) -> SizeSpec {
 
 struct TextureDesc {
     SizeSpec size;
-    VkFormat format = VK_FORMAT_UNDEFINED;
+    gfx::Format format = gfx::Format::Undefined;
     uint32_t mipLevels = 1;
     uint32_t arrayLayers = 1;
-    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-    VkImageUsageFlags usage = 0;
-    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    VkImageCreateFlags flags = 0;
-    VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
-    VkImageLayout initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    uint32_t samples = 1;
+    gfx::ImageUsage usage = gfx::ImageUsage::None;
+    gfx::Aspect aspect = gfx::Aspect::Color;
+    gfx::ImageState initialLayout = gfx::ImageState::Undefined;
     // Skip aliasing for this resource (also implied for imported resources).
     bool dedicated = false;
     // Optional overrides for the CPU-side alias planner. 0 = estimate.
@@ -217,7 +205,7 @@ struct TextureDesc {
 
 struct BufferDesc {
     uint64_t size = 0;
-    VkBufferUsageFlags usage = 0;
+    gfx::BufferUsage usage = gfx::BufferUsage::None;
     bool dedicated = false;
     uint64_t memoryAlignment = 0;
 
@@ -226,28 +214,26 @@ struct BufferDesc {
 
 // The ergonomic transient form: format + size + name, with usage/aspect inferred (0 = infer).
 struct TransientDesc {
-    VkFormat format = VK_FORMAT_UNDEFINED;
+    gfx::Format format = gfx::Format::Undefined;
     SizeSpec size;
     std::string name;
     uint32_t mipLevels = 1;
     uint32_t arrayLayers = 1;
-    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-    VkImageUsageFlags usage = 0;    // 0 = sampled + storage + colour attachment + transfer src
-    VkImageAspectFlags aspect = 0;  // 0 = depth for depth formats, colour otherwise
+    uint32_t samples = 1;
+    gfx::ImageUsage usage = gfx::ImageUsage::None;
+    gfx::Aspect aspect = gfx::Aspect::None;
 };
 
 struct TextureImport {
-    VkImageView view = VK_NULL_HANDLE;
+    gfx::ImageView view;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
 };
 
 struct AccelerationStructureDesc {
     uint64_t size = 0;
-    VkBuildAccelerationStructureFlagsKHR flags = 0;
-    VkAccelerationStructureTypeKHR type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    // Imported: backing storage buffer used to translate acceleration-structure barriers.
-    VkBuffer storageBuffer = VK_NULL_HANDLE;
+    gfx::AccelerationStructureType type = gfx::AccelerationStructureType::TopLevel;
+    const gfx::Buffer* storageBuffer = nullptr;
     bool dedicated = true;
 
     auto operator==(const AccelerationStructureDesc&) const -> bool = default;
@@ -258,29 +244,29 @@ enum class UsageMode : uint8_t { Read, Write, ReadWrite };
 enum class PassKind : uint8_t { Custom, Compute, Graphics, Mesh, Transfer };
 
 // The pipeline stage a pass kind runs in (used when a use declares no stage).
-auto passKindStage(PassKind kind) -> VkPipelineStageFlags2;
+auto passKindStage(PassKind kind) -> gfx::Stage;
 
 struct TextureUse {
     TextureHandle handle;
     UsageMode mode = UsageMode::Read;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImageSubresourceRange range = kColorAll;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;
+    gfx::SubresourceRange range = kColorAll;
 };
 
 struct BufferUse {
     BufferHandle handle;
     UsageMode mode = UsageMode::Read;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 };
 
 struct AccelerationStructureUse {
     AccelerationStructureHandle handle;
     UsageMode mode = UsageMode::Read;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 };
 
 struct PassUsageVisitor {
@@ -288,19 +274,19 @@ struct PassUsageVisitor {
     std::vector<BufferUse> buffers;
     std::vector<AccelerationStructureUse> accelerationStructures;
 
-    void texture(TextureHandle handle, UsageMode mode, VkPipelineStageFlags2 stage, VkAccessFlags2 access,
-                 VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED, VkImageSubresourceRange range = kColorAll);
-    void buffer(BufferHandle handle, UsageMode mode, VkPipelineStageFlags2 stage, VkAccessFlags2 access);
-    void accelerationStructure(AccelerationStructureHandle handle, UsageMode mode, VkPipelineStageFlags2 stage,
-                               VkAccessFlags2 access);
+    void texture(TextureHandle handle, UsageMode mode, gfx::Stage stage, gfx::Access access,
+                 gfx::ImageState layout = gfx::ImageState::Undefined, gfx::SubresourceRange range = kColorAll);
+    void buffer(BufferHandle handle, UsageMode mode, gfx::Stage stage, gfx::Access access);
+    void accelerationStructure(AccelerationStructureHandle handle, UsageMode mode, gfx::Stage stage,
+                               gfx::Access access);
 };
 
 struct TexRead {
     TextureHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImageSubresourceRange range = kColorAll;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;
+    gfx::SubresourceRange range = kColorAll;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.texture(handle, UsageMode::Read, stage, access, layout, range);
@@ -309,10 +295,10 @@ struct TexRead {
 
 struct TexWrite {
     TextureHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImageSubresourceRange range = kColorAll;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;
+    gfx::SubresourceRange range = kColorAll;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.texture(handle, UsageMode::Write, stage, access, layout, range);
@@ -321,10 +307,10 @@ struct TexWrite {
 
 struct TexReadWrite {
     TextureHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImageSubresourceRange range = kColorAll;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
+    gfx::ImageState layout = gfx::ImageState::Undefined;
+    gfx::SubresourceRange range = kColorAll;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.texture(handle, UsageMode::ReadWrite, stage, access, layout, range);
@@ -336,8 +322,8 @@ using StorageImage = TexReadWrite;
 
 struct BufRead {
     BufferHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.buffer(handle, UsageMode::Read, stage, access);
@@ -346,8 +332,8 @@ struct BufRead {
 
 struct BufWrite {
     BufferHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.buffer(handle, UsageMode::Write, stage, access);
@@ -356,8 +342,8 @@ struct BufWrite {
 
 struct BufReadWrite {
     BufferHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.buffer(handle, UsageMode::ReadWrite, stage, access);
@@ -366,8 +352,8 @@ struct BufReadWrite {
 
 struct ASRead {
     AccelerationStructureHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.accelerationStructure(handle, UsageMode::Read, stage, access);
@@ -377,89 +363,89 @@ struct ASRead {
 
 
 // Sampled read (SHADER_READ_ONLY_OPTIMAL).
-inline auto sampled(TextureHandle handle, VkPipelineStageFlags2 stage, VkImageSubresourceRange range = kColorAll)
+inline auto sampled(TextureHandle handle, gfx::Stage stage, gfx::SubresourceRange range = kColorAll)
     -> TexRead {
     return {.handle = handle,
             .stage = stage,
-            .access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-            .layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .access = gfx::Access::ShaderSampledRead,
+            .layout = gfx::ImageState::ShaderReadOnly,
             .range = range};
 }
 
 // Storage read (GENERAL): a sampled/lookup path that needs the general layout.
-inline auto storageRead(TextureHandle handle, VkPipelineStageFlags2 stage, VkImageSubresourceRange range = kColorAll)
+inline auto storageRead(TextureHandle handle, gfx::Stage stage, gfx::SubresourceRange range = kColorAll)
     -> TexRead {
     return {.handle = handle,
             .stage = stage,
-            .access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
-            .layout = VK_IMAGE_LAYOUT_GENERAL,
+            .access = gfx::Access::ShaderStorageRead,
+            .layout = gfx::ImageState::General,
             .range = range};
 }
 
 // Storage image write (GENERAL).
-inline auto storageWrite(TextureHandle handle, VkPipelineStageFlags2 stage, VkImageSubresourceRange range = kColorAll)
+inline auto storageWrite(TextureHandle handle, gfx::Stage stage, gfx::SubresourceRange range = kColorAll)
     -> TexWrite {
     return {.handle = handle,
             .stage = stage,
-            .access = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-            .layout = VK_IMAGE_LAYOUT_GENERAL,
+            .access = gfx::Access::ShaderStorageWrite,
+            .layout = gfx::ImageState::General,
             .range = range};
 }
 
 // Storage read + write (GENERAL).
-inline auto readWrite(TextureHandle handle, VkPipelineStageFlags2 stage, VkImageSubresourceRange range = kColorAll)
+inline auto readWrite(TextureHandle handle, gfx::Stage stage, gfx::SubresourceRange range = kColorAll)
     -> TexReadWrite {
     return {.handle = handle,
             .stage = stage,
-            .access = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-            .layout = VK_IMAGE_LAYOUT_GENERAL,
+            .access = gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite,
+            .layout = gfx::ImageState::General,
             .range = range};
 }
 
-inline auto colorAttachment(TextureHandle handle, VkPipelineStageFlags2 stage,
-                            VkAttachmentLoadOp loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
-                            VkImageSubresourceRange range = kColorAll) -> TexReadWrite {
-    VkAccessFlags2 access = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-    if (loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) {
-        access |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+inline auto colorAttachment(TextureHandle handle, gfx::Stage stage,
+                            gfx::LoadOp loadOp = gfx::LoadOp::Load,
+                            gfx::SubresourceRange range = kColorAll) -> TexReadWrite {
+    gfx::Access access = gfx::Access::ColorAttachmentWrite;
+    if (loadOp == gfx::LoadOp::Load) {
+        access |= gfx::Access::ColorAttachmentRead;
     }
     return {.handle = handle,
             .stage = stage,
             .access = access,
-            .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .layout = gfx::ImageState::ColorAttachment,
             .range = range};
 }
 
 // Depth attachment (DEPTH_STENCIL_ATTACHMENT_OPTIMAL, whole depth range).
-inline auto depthAttachment(TextureHandle handle, VkPipelineStageFlags2 stage,
-                            VkImageSubresourceRange range = kDepthAll) -> TexWrite {
+inline auto depthAttachment(TextureHandle handle, gfx::Stage stage,
+                            gfx::SubresourceRange range = kDepthAll) -> TexWrite {
     return {.handle = handle,
             .stage = stage,
-            .access = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-            .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            .access = gfx::Access::DepthStencilAttachmentWrite,
+            .layout = gfx::ImageState::DepthStencilAttachment,
             .range = range};
 }
 
-inline auto sampled(TextureHandle handle, VkImageSubresourceRange range = kColorAll) -> TexRead {
-    return sampled(handle, 0, range);
+inline auto sampled(TextureHandle handle, gfx::SubresourceRange range = kColorAll) -> TexRead {
+    return sampled(handle, gfx::Stage::None, range);
 }
 
-inline auto storageRead(TextureHandle handle, VkImageSubresourceRange range = kColorAll) -> TexRead {
-    return storageRead(handle, 0, range);
+inline auto storageRead(TextureHandle handle, gfx::SubresourceRange range = kColorAll) -> TexRead {
+    return storageRead(handle, gfx::Stage::None, range);
 }
 
-inline auto storageWrite(TextureHandle handle, VkImageSubresourceRange range = kColorAll) -> TexWrite {
-    return storageWrite(handle, 0, range);
+inline auto storageWrite(TextureHandle handle, gfx::SubresourceRange range = kColorAll) -> TexWrite {
+    return storageWrite(handle, gfx::Stage::None, range);
 }
 
-inline auto readWrite(TextureHandle handle, VkImageSubresourceRange range = kColorAll) -> TexReadWrite {
-    return readWrite(handle, 0, range);
+inline auto readWrite(TextureHandle handle, gfx::SubresourceRange range = kColorAll) -> TexReadWrite {
+    return readWrite(handle, gfx::Stage::None, range);
 }
 
 struct ASWrite {
     AccelerationStructureHandle handle;
-    VkPipelineStageFlags2 stage = 0;
-    VkAccessFlags2 access = 0;
+    gfx::Stage stage = gfx::Stage::None;
+    gfx::Access access = gfx::Access::None;
 
     void visit(PassUsageVisitor& visitor) const {
         visitor.accelerationStructure(handle, UsageMode::Write, stage, access);
@@ -473,13 +459,13 @@ struct ExecutedResource {
     uint32_t version = 0;
     ResourceKind kind = ResourceKind::Texture;
     bool imported = false;
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkImageAspectFlags aspect = 0;
-    VkExtent2D extent{};
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VkDeviceAddress address = 0;
-    VkAccelerationStructureKHR accelerationStructure = VK_NULL_HANDLE;
+    gfx::Image image;
+    gfx::ImageView view;
+    gfx::Aspect aspect = gfx::Aspect::None;
+    gfx::Extent2D extent{};
+    gfx::Buffer buffer;
+    gfx::DeviceAddress address = 0;
+    gfx::AccelerationStructure accelerationStructure;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
     // Single-mip storage views of a multi-mip transient (empty otherwise).
@@ -489,10 +475,10 @@ struct ExecutedResource {
 class PassContext {
    public:
     PassContext() = default;
-    PassContext(VkCommandBuffer cmd, uint64_t frameIndex, uint32_t frameSlot,
+    PassContext(gfx::CommandEncoder& cmd, uint64_t frameIndex, uint32_t frameSlot,
                 const std::unordered_map<uint32_t, ExecutedResource>* resources, const void* runtime = nullptr,
                 const void* tooling = nullptr)
-        : cmd_(cmd), frameIndex_(frameIndex), frameSlot_(frameSlot), resources_(resources), runtime_(runtime),
+        : cmd_(&cmd), frameIndex_(frameIndex), frameSlot_(frameSlot), resources_(resources), runtime_(runtime),
           tooling_(tooling) {}
 
     [[nodiscard]] auto runtime() const -> const void* {
@@ -512,8 +498,8 @@ class PassContext {
         return typed;
     }
 
-    [[nodiscard]] auto cmd() const -> VkCommandBuffer {
-        return cmd_;
+    [[nodiscard]] auto cmd() const -> gfx::CommandEncoder& {
+        return *cmd_;
     }
     [[nodiscard]] auto frameIndex() const -> uint64_t {
         return frameIndex_;
@@ -532,17 +518,18 @@ class PassContext {
         return find(handle.id, handle.version);
     }
 
-    [[nodiscard]] auto image(TextureHandle handle) const -> VkImage {
+    [[nodiscard]] auto image(TextureHandle handle) const -> const gfx::Image& {
         const ExecutedResource* resource = texture(handle);
-        return resource != nullptr ? resource->image : VK_NULL_HANDLE;
+        static const gfx::Image empty;
+        return resource != nullptr ? resource->image : empty;
     }
-    [[nodiscard]] auto view(TextureHandle handle) const -> VkImageView {
+    [[nodiscard]] auto view(TextureHandle handle) const -> gfx::ImageView {
         const ExecutedResource* resource = texture(handle);
-        return resource != nullptr ? resource->view : VK_NULL_HANDLE;
+        return resource != nullptr ? resource->view : gfx::ImageView{};
     }
-    [[nodiscard]] auto extent(TextureHandle handle) const -> VkExtent2D {
+    [[nodiscard]] auto extent(TextureHandle handle) const -> gfx::Extent2D {
         const ExecutedResource* resource = texture(handle);
-        return resource != nullptr ? resource->extent : VkExtent2D{};
+        return resource != nullptr ? resource->extent : gfx::Extent2D{};
     }
     [[nodiscard]] auto sampledSlot(TextureHandle handle) const -> uint32_t {
         const ExecutedResource* resource = texture(handle);
@@ -559,18 +546,20 @@ class PassContext {
         }
         return mip < resource->mipStorageSlots.size() ? resource->mipStorageSlots[mip] : resource->storageSlot;
     }
-    [[nodiscard]] auto bufferHandle(BufferHandle handle) const -> VkBuffer {
+    [[nodiscard]] auto bufferObject(BufferHandle handle) const -> const gfx::Buffer& {
         const ExecutedResource* resource = buffer(handle);
-        return resource != nullptr ? resource->buffer : VK_NULL_HANDLE;
+        static const gfx::Buffer empty;
+        return resource != nullptr ? resource->buffer : empty;
     }
-    [[nodiscard]] auto bufferAddress(BufferHandle handle) const -> VkDeviceAddress {
+    [[nodiscard]] auto bufferAddress(BufferHandle handle) const -> gfx::DeviceAddress {
         const ExecutedResource* resource = buffer(handle);
         return resource != nullptr ? resource->address : 0;
     }
-    [[nodiscard]] auto accelerationStructureHandle(AccelerationStructureHandle handle) const
-        -> VkAccelerationStructureKHR {
+    [[nodiscard]] auto accelerationStructureObject(AccelerationStructureHandle handle) const
+        -> const gfx::AccelerationStructure& {
         const ExecutedResource* resource = accelerationStructure(handle);
-        return resource != nullptr ? resource->accelerationStructure : VK_NULL_HANDLE;
+        static const gfx::AccelerationStructure empty;
+        return resource != nullptr ? resource->accelerationStructure : empty;
     }
 
    private:
@@ -585,7 +574,7 @@ class PassContext {
         return &it->second;
     }
 
-    VkCommandBuffer cmd_ = VK_NULL_HANDLE;
+    gfx::CommandEncoder* cmd_ = nullptr;
     uint64_t frameIndex_ = 0;
     uint32_t frameSlot_ = 0;
     const std::unordered_map<uint32_t, ExecutedResource>* resources_ = nullptr;
@@ -593,7 +582,7 @@ class PassContext {
     const void* tooling_ = nullptr;
 };
 
-using RecordFn = std::function<void(VkCommandBuffer, const PassContext&)>;
+using RecordFn = std::function<void(gfx::CommandEncoder&, const PassContext&)>;
 
 struct PassOptions {
     std::vector<std::string> after;
@@ -669,10 +658,10 @@ struct CompiledResource {
     TextureDesc texture;
     BufferDesc buffer;
     AccelerationStructureDesc accelerationStructure;
-    VkImage image = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkBuffer vkBuffer = VK_NULL_HANDLE;
-    VkAccelerationStructureKHR vkAccelerationStructure = VK_NULL_HANDLE;
+    gfx::Image image;
+    gfx::ImageView view;
+    gfx::Buffer bufferObject;
+    gfx::AccelerationStructure accelerationStructureObject;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
     ResourceState initialState;
@@ -710,7 +699,7 @@ class CompiledGraph {
     [[nodiscard]] auto culledPasses() const -> std::span<const std::string> {
         return culledPasses_;
     }
-    [[nodiscard]] auto referenceExtent() const -> VkExtent2D {
+    [[nodiscard]] auto referenceExtent() const -> gfx::Extent2D {
         return referenceExtent_;
     }
     [[nodiscard]] auto finalState(uint32_t resourceId) const -> const ResourceState*;
@@ -736,7 +725,7 @@ class CompiledGraph {
     AliasPlan alias_;
     GraphStats stats_;
     std::vector<std::string> culledPasses_;
-    VkExtent2D referenceExtent_{};
+    gfx::Extent2D referenceExtent_{};
 };
 
 auto solveFrameBarriers(const CompiledGraph& graph, const ImportBindings& imports,
@@ -755,8 +744,8 @@ class RenderGraph {
     void reset();
 
     // Reference extent used to resolve relative SizeSpecs (normally the swapchain).
-    void setReferenceExtent(VkExtent2D extent);
-    [[nodiscard]] auto referenceExtent() const -> VkExtent2D;
+    void setReferenceExtent(gfx::Extent2D extent);
+    [[nodiscard]] auto referenceExtent() const -> gfx::Extent2D;
 
     [[nodiscard]] auto createTexture(const TextureDesc& desc, std::string name = {}) -> TextureHandle;
     // Transient from the ergonomic description (name travels in the desc).
@@ -765,15 +754,15 @@ class RenderGraph {
     [[nodiscard]] auto createAccelerationStructure(const AccelerationStructureDesc& desc, std::string name = {})
         -> AccelerationStructureHandle;
 
-    [[nodiscard]] auto importTexture(VkImage image, const TextureDesc& desc, ResourceState init = {},
+    [[nodiscard]] auto importTexture(const gfx::Image& image, const TextureDesc& desc, ResourceState init = {},
                                      std::string name = {}) -> TextureHandle;
-    [[nodiscard]] auto importTexture(VkImage image, VkImageView view, const TextureDesc& desc, ResourceState init = {},
-                                     std::string name = {}) -> TextureHandle;
-    [[nodiscard]] auto importTexture(VkImage image, const TextureDesc& desc, const TextureImport& import,
+    [[nodiscard]] auto importTexture(const gfx::Image& image, const gfx::ImageView& view, const TextureDesc& desc,
                                      ResourceState init = {}, std::string name = {}) -> TextureHandle;
-    [[nodiscard]] auto importBuffer(VkBuffer buffer, const BufferDesc& desc, ResourceState init = {},
+    [[nodiscard]] auto importTexture(const gfx::Image& image, const TextureDesc& desc, const TextureImport& import,
+                                     ResourceState init = {}, std::string name = {}) -> TextureHandle;
+    [[nodiscard]] auto importBuffer(const gfx::Buffer& buffer, const BufferDesc& desc, ResourceState init = {},
                                     std::string name = {}) -> BufferHandle;
-    [[nodiscard]] auto importAccelerationStructure(VkAccelerationStructureKHR accelerationStructure,
+    [[nodiscard]] auto importAccelerationStructure(const gfx::AccelerationStructure& accelerationStructure,
                                                    const AccelerationStructureDesc& desc, std::string name = {})
         -> AccelerationStructureHandle;
 
@@ -801,7 +790,7 @@ class RenderGraph {
     template <typename Params, typename Fn>
         requires(requires(const Params& params, PassUsageVisitor& visitor) { params.visit(visitor); } &&
                  (std::is_invocable_v<Fn&, PassContext&, const Params&> ||
-                  std::is_invocable_v<Fn&, VkCommandBuffer, PassContext&, const Params&>))
+                  std::is_invocable_v<Fn&, gfx::CommandEncoder&, PassContext&, const Params&>))
     auto addPass(std::string name, Params params, Fn record, PassOptions options = {}) -> PassId {
         return addPass<Params, Fn>(std::move(name), PassKind::Custom, std::move(params), std::move(record),
                                    std::move(options));
@@ -810,18 +799,18 @@ class RenderGraph {
     template <typename Params, typename Fn>
         requires(requires(const Params& params, PassUsageVisitor& visitor) { params.visit(visitor); } &&
                  (std::is_invocable_v<Fn&, PassContext&, const Params&> ||
-                  std::is_invocable_v<Fn&, VkCommandBuffer, PassContext&, const Params&>))
+                  std::is_invocable_v<Fn&, gfx::CommandEncoder&, PassContext&, const Params&>))
     auto addPass(std::string name, PassKind kind, Params params, Fn record, PassOptions options = {}) -> PassId {
         static_assert(std::is_trivially_copyable_v<Params>,
                       "addPass<Params>: Params is copied into the record callback; keep it trivially copyable "
                       "(handles and declaration-time values only, no per-frame state)");
         PassUsageVisitor visitor;
         params.visit(visitor);
-        RecordFn callback = [params, record = std::move(record)](VkCommandBuffer cmd,
+        RecordFn callback = [params, record = std::move(record)](gfx::CommandEncoder& cmd,
                                                                 const PassContext& declared) mutable {
             // A mutable copy lets a callback take `PassContext&` or `const PassContext&`.
             PassContext ctx = declared;
-            if constexpr (std::is_invocable_v<Fn&, VkCommandBuffer, PassContext&, const Params&>) {
+            if constexpr (std::is_invocable_v<Fn&, gfx::CommandEncoder&, PassContext&, const Params&>) {
                 record(cmd, ctx, params);
             } else {
                 record(ctx, params);

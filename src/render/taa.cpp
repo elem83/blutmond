@@ -4,30 +4,30 @@
 
 #include <cassert>
 
-Taa::Taa(frame::CreateMode mode, VkExtent2D extent) : ctx_(nullptr), bindless_(nullptr) {
+Taa::Taa(frame::CreateMode mode, gfx::Extent2D extent) : ctx_(nullptr), bindless_(nullptr) {
     assert(mode == frame::CreateMode::Declare);
     for (uint32_t i = 0; i < 2; ++i) {
         images_[i].desc = {.format = kTaaHistoryFormat,
                            .extent = {.width = extent.width, .height = extent.height, .depth = 1},
-                           .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+                           .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled |
+                                    gfx::ImageUsage::TransferSrc};
     }
 }
 
-Taa::Taa(const Context& ctx, Bindless& bindless, VkExtent2D extent) : ctx_(&ctx), bindless_(&bindless) {
-    const vkw::ShaderModule module = loadShader(ctx, "taa");
-    pipeline_ = createComputePipeline(ctx, bindless, module.get(), "taaResolve", false);
+Taa::Taa(const Context& ctx, Bindless& bindless, gfx::Extent2D extent) : ctx_(&ctx), bindless_(&bindless) {
+    const ShaderModule module = loadShader(ctx, "taa");
+    pipeline_ = createComputePipeline(ctx, bindless, module, "taaResolve", false);
     // Linear, clamp to edge: the Catmull-Rom history taps are bilinear fetches.
-    const VkSamplerCreateInfo sci{.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                  .magFilter = VK_FILTER_LINEAR,
-                                  .minFilter = VK_FILTER_LINEAR,
-                                  .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-                                  .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                  .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                  .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+    const SamplerDesc sci{
+                                  .magFilter = gfx::Filter::Linear,
+                                  .minFilter = gfx::Filter::Linear,
+                                  .mipmapMode = gfx::MipmapMode::Nearest,
+                                  .addressU = gfx::AddressMode::ClampToEdge,
+                                  .addressV = gfx::AddressMode::ClampToEdge,
+                                  .addressW = gfx::AddressMode::ClampToEdge,
                                   .maxLod = 0.0F};
-    sampler_ = vkw::create<vkw::Sampler>(ctx.device.get(), sci, vkCreateSampler);
-    samplerSlot_ = bindless.addSampler(sampler_.get());
+    sampler_ = createSampler(ctx, sci);
+    samplerSlot_ = bindless.addSampler(sampler_);
     createImages(extent);
 }
 
@@ -37,14 +37,14 @@ Taa::~Taa() {
     }
 }
 
-void Taa::createImages(VkExtent2D extent) {
+void Taa::createImages(gfx::Extent2D extent) {
     for (uint32_t i = 0; i < 2; ++i) {
         images_[i] = createImage(*ctx_, {.format = kTaaHistoryFormat,
                                          .extent = {.width = extent.width, .height = extent.height, .depth = 1},
-                                         .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
-        storage_[i] = bindless_->addStorage(images_[i].view.get()).value_or(0);
-        sampled_[i] = bindless_->addSampled(images_[i].view.get()).value_or(0);
+                                         .usage = gfx::ImageUsage::Storage | gfx::ImageUsage::Sampled |
+                                                  gfx::ImageUsage::TransferSrc});
+        storage_[i] = bindless_->addStorage(images_[i].view).value_or(0);
+        sampled_[i] = bindless_->addSampled(images_[i].view).value_or(0);
     }
 }
 
@@ -57,7 +57,7 @@ void Taa::releaseSlots() {
     }
 }
 
-void Taa::resize(VkExtent2D extent) {
+void Taa::resize(gfx::Extent2D extent) {
     releaseSlots();
     createImages(extent);
 }
@@ -72,42 +72,42 @@ auto Taa::historyDesc() const -> rg::TextureDesc {
 
 auto Taa::resourceSlot(const uint32_t index) const -> frame::ResourceSlot {
     const uint32_t i = index % 2U;
-    return {.image = images_[i].handle(),
-            .view = images_[i].view.get(),
+    return {.image = &images_[i],
+            .view = images_[i].view,
             .sampledSlot = sampled_[i],
             .storageSlot = storage_[i]};
 }
 
 void Taa::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandle velocity, rg::TextureHandle depth,
-                 const frame::HistoryFrame history, VkDeviceAddress globals,
+                 const frame::HistoryFrame history, DeviceRef<GlobalData> globals,
                  rg::TextureHandle glassVelocity, rg::TextureHandle glassReactive) {
-    const VkExtent2D extent = graph.referenceExtent();
+    const gfx::Extent2D extent = graph.referenceExtent();
     const uint32_t groupsX = (extent.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
     const uint32_t groupsY = (extent.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
 
-    constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
     rg::PassUsageVisitor usages;
-    usages.texture(hdr, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-    usages.texture(velocity, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-    usages.texture(depth, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kDepthAll);
+    usages.texture(hdr, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                   gfx::ImageState::ShaderReadOnly, kColorAll);
+    usages.texture(velocity, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                   gfx::ImageState::ShaderReadOnly, kColorAll);
+    usages.texture(depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                   gfx::ImageState::ShaderReadOnly, kDepthAll);
     const bool transparentInputs = static_cast<bool>(glassVelocity) && static_cast<bool>(glassReactive);
     if (transparentInputs) {
-        usages.texture(glassVelocity, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-        usages.texture(glassReactive, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
+        usages.texture(glassVelocity, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
+        usages.texture(glassReactive, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kColorAll);
     }
-    usages.texture(history.read, rg::UsageMode::Read, kCompute, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kColorAll);
-    usages.texture(history.write, rg::UsageMode::Write, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                   VK_IMAGE_LAYOUT_GENERAL, kColorAll);
+    usages.texture(history.read, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                   gfx::ImageState::ShaderReadOnly, kColorAll);
+    usages.texture(history.write, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
+                   gfx::ImageState::General, kColorAll);
     graph.addPass(
         "taa_resolve", std::move(usages),
         [this, hdr, velocity, depth, history, globals, groupsX, groupsY, glassVelocity, glassReactive,
-         transparentInputs](VkCommandBuffer cmd, const rg::PassContext& ctx) {
+         transparentInputs](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
             TaaPush push{};
             push.globals = {globals};
             push.hdr_slot = ctx.sampledSlot(hdr);
@@ -129,11 +129,9 @@ void Taa::record(rg::RenderGraph& graph, rg::TextureHandle hdr, rg::TextureHandl
                     push.flags |= TAA_FLAG_HISTORY_VALID;
                 }
             }
-            const VkDescriptorSet set = bindless_->set();
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bindless_->pipelineLayout(), 0, 1, &set, 0,
-                                    nullptr);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.get());
-            vkCmdPushConstants(cmd, bindless_->pipelineLayout(), VK_SHADER_STAGE_ALL, 0, sizeof(push), &push);
-            vkCmdDispatch(cmd, groupsX, groupsY, 1);
+            cmd.bindBindless(gfx::BindPoint::Compute);
+            cmd.bindPipeline(pipeline_);
+            cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+            cmd.dispatch(groupsX, groupsY, 1);
         });
 }

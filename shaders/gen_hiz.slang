@@ -1,9 +1,10 @@
+#include "common/buffer_heap.slang"
 #include "../src/shared/hiz.inl"
 
 [[vk::push_constant]] GenHizPush pc;
 
-[[vk::binding(0, 0)]] Texture2D<float> depthTex[];
-[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> hizImg[];
+[[vk::binding(0, 0)]] Texture2D<float> depthTex[16384];
+[[vk::binding(2, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> hizImg[4096];
 
 groupshared float sTile[16][16];
 groupshared uint sIsLast;
@@ -81,8 +82,7 @@ void reduceTile(uint2 lid, uint2 tileOrigin, uint baseMip, float v[16], bool wri
             storeTexel(baseMip + k, (tileOrigin >> k) + lid, r);
             if (publish && k == 6) {
                 const uint2 t = (tileOrigin >> k) + lid;
-                uint ignored;
-                InterlockedExchange(pc.counter[1u + t.y * HIZ_TILE + t.x], asuint(r), ignored);
+                bmAtomicExchangeUint(pc.counter, 1u + t.y * HIZ_TILE + t.x, asuint(r));
             }
         }
         GroupMemoryBarrierWithGroupSync();
@@ -113,8 +113,7 @@ void genHiz(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID, uint l
     DeviceMemoryBarrier();  // release: this workgroup's published mip 6 texel is visible before the ticket
     GroupMemoryBarrierWithGroupSync();
     if (localIndex == 0) {
-        uint ticket;
-        InterlockedAdd(pc.counter[0], 1u, ticket);
+        const uint ticket = bmAtomicAddUint(pc.counter, 0u, 1u);
         sIsLast = ticket + 1u == pc.group_count ? 1u : 0u;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -131,8 +130,7 @@ void genHiz(uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID, uint l
             const uint2 texel = lid * 4u + uint2(i, j);
             float value = kInf;
             if (all(texel < dim6)) {
-                uint bits;
-                InterlockedOr(pc.counter[1u + texel.y * HIZ_TILE + texel.x], 0u, bits);  // atomic load
+                const uint bits = bmAtomicOrUint(pc.counter, 1u + texel.y * HIZ_TILE + texel.x, 0u);  // atomic load
                 value = asfloat(bits);
             }
             v[j * 4 + i] = value;

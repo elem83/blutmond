@@ -9,6 +9,7 @@
 // Timberdoodle (https://github.com/Timberdoodle-Engine/Timberdoodle, Apache-2.0), src/rendering/tasks/write_swapchain.hlsl, which
 // follows Filament's / Three.js' AgX implementation of Troy Sobotka's AgX. The exposed colour 1.0 lands on middle grey (the
 // 0.18 pre-scale), which is what the exposure policy targets (kExposureKey in render/exposure_math.hpp).
+#include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
 #include "common/color.slang"
@@ -17,7 +18,7 @@
 
 [[vk::push_constant]] TonemapPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> ldrImg[4096];
 
 float luminanceFromColor(float3 color)
 {
@@ -125,35 +126,35 @@ float3 casSharpen(uint2 px, float3 exposedCenter, float amount, float exposure, 
 [numthreads(8, 8, 1)]
 void tonemap(uint3 tid : SV_DispatchThreadID)
 {
-    GlobalData* g = pc.globals;
+    GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;
-    if (any(px >= g->render_size)) {
+    if (any(px >= g.render_size)) {
         return;
     }
     const float4 hdrSample = tex[pc.hdr_slot].Load(int3(int2(px), 0));
     const float exposure = frameExposure(g);
-    if (g->taa_debug == TAA_DEBUG_VELOCITY) {
+    if (g.taa_debug == TAA_DEBUG_VELOCITY) {
         const float2 v = tex[pc.velocity_slot].Load(int3(int2(px), 0)).xy;
         ldrImg[pc.ldr_slot][px] = float4(saturate(0.5 + v / 16.0), 0.5, 1.0);
         return;
     }
-    if ((g->shading_flags & SHADE_FLAG_AO_ONLY) != 0u) {
+    if ((g.shading_flags & SHADE_FLAG_AO_ONLY) != 0u) {
         ldrImg[pc.ldr_slot][px] = float4(saturate(hdrSample.rgb), 1.0);
         return;
     }
     float3 bloomRgb = float3(0.0, 0.0, 0.0);
     float bloomK = 0.0;
     if (pc.bloom_slot != 0u && pc.bloom_strength > 0.0) {
-        const float2 uv = (float2(px) + 0.5) * 0.5 / float2((g->render_size + 1u) / 2u);
+        const float2 uv = (float2(px) + 0.5) * 0.5 / float2((g.render_size + 1u) / 2u);
         bloomRgb = tex[pc.bloom_slot].SampleLevel(smp[pc.bloom_sampler_slot], uv, 0.0).rgb;
         bloomK = saturate(pc.bloom_strength);
     }
     float3 exposed = lerp(hdrSample.rgb, bloomRgb, bloomK) * exposure;
-    if (g->taa_sharpen > 0.0) {
-        exposed = casSharpen(px, exposed, g->taa_sharpen, exposure, g->render_size, bloomRgb, bloomK);
+    if (g.taa_sharpen > 0.0) {
+        exposed = casSharpen(px, exposed, g.taa_sharpen, exposure, g.render_size, bloomRgb, bloomK);
     }
     const float3 display = srgbEncode(agxTonemap(exposed));
-    if (g->taa_debug == TAA_DEBUG_REJECTION) {
+    if (g.taa_debug == TAA_DEBUG_REJECTION) {
         const float grey = dot(display, float3(0.3333, 0.3333, 0.3333)) * 0.5;
         const float3 shown = hdrSample.a < 0.0 ? float3(0.0, 0.0, 1.0) : lerp(float3(grey, grey, grey), float3(1.0, 0.0, 0.0), saturate(hdrSample.a * 4.0));
         ldrImg[pc.ldr_slot][px] = float4(shown, 1.0);

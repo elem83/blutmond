@@ -11,13 +11,14 @@
 //  * the probe state: lattice coordinate, age + 1, and the "inside geometry" flag (more than 25% of the rays hit back faces).
 // After the probe GI of Timberdoodle (pgi_update.hlsl: perceptual lerp, firefly suppression relative to the previous irradiance,
 // octahedral texel border; Copyright 2023 Patrick Ahrens, Matej Sakmary, Apache License 2.0) and DDGI.
+#include "common/buffer_heap.slang"
 #include "common/pgi.slang"
 #include "../src/shared/shading.inl"
 
 [[vk::push_constant]] PgiPush pc;
 
-[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> irrImg[];
-[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> visImg[];
+[[vk::binding(2, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> irrImg[4096];
+[[vk::binding(2, 0)]] [[vk::image_format("rg16f")]] RWTexture2D<float2> visImg[4096];
 
 static const float VIS_COS_POWER = 20.0;
 
@@ -63,23 +64,23 @@ int2 gutterSource(int2 t, int res)
 [numthreads(64, 1, 1)]
 void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
 {
-    GlobalData* g = pc.globals;
-    PgiData* d = g->pgi;
+    GlobalData g = bmLoadGlobals(pc.globals);
+    PgiData d = bmLoadPgiData(g.pgi);
     const uint slot = gid.x;
     uint cascadeIndex;
     int3 stable;
     pgiSlotToStable(d, slot, cascadeIndex, stable);
-    const PgiCascade cas = d->cascades[cascadeIndex];
+    const PgiCascade cas = d.cascades[cascadeIndex];
     const int3 lattice = pgiExpectedLattice(d, cas, stable);
-    const PgiProbeState st = d->probes[slot];
-    if (!pgiProbeScheduled(d, slot, st, lattice, g->frame_index)) {
+    const PgiProbeState st = bmLoadProbeState(d.probes, slot);
+    if (!pgiProbeScheduled(d, slot, st, lattice, g.frame_index)) {
         return;
     }
     const bool fresh = any(st.lattice != lattice);
     const uint age = fresh ? 0u : (st.info & PGI_AGE_MASK);
     const float ageBlend = float(age) / float(age + 1u);
-    const float hyst = age == 0u ? 0.0 : min(d->hysteresis, ageBlend);
-    const float visHyst = age == 0u ? 0.0 : min(d->vis_hysteresis, ageBlend);
+    const float hyst = age == 0u ? 0.0 : min(d.hysteresis, ageBlend);
+    const float visHyst = age == 0u ? 0.0 : min(d.vis_hysteresis, ageBlend);
 
     if (tid == 0u) {
         sBackfaces = 0u;
@@ -87,11 +88,11 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     // Rays of this probe: directions as the trace pass generated them.
-    const float2 jitter = pgiJitter(slot, g->frame_index);
-    const float traceRes = float(d->trace_res);
-    for (uint r = tid; r < d->rays; r += PGI_GROUP_SIZE) {
-        const float4 tr = d->trace[slot * d->rays + r];
-        const float2 cell = float2(float(r % d->trace_res), float(r / d->trace_res));
+    const float2 jitter = pgiJitter(slot, g.frame_index);
+    const float traceRes = float(d.trace_res);
+    for (uint r = tid; r < d.rays; r += PGI_GROUP_SIZE) {
+        const float4 tr = bmLoadFloat4(d.trace, slot * d.rays + r);
+        const float2 cell = float2(float(r % d.trace_res), float(r / d.trace_res));
         sDir[r] = float4(pgiOctDecode((cell + jitter) / traceRes), 0.0);
         sSigned[r] = tr.w;
         sRay[r] = float4(tr.rgb, min(abs(tr.w), cas.max_dist));
@@ -101,11 +102,11 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
     }
     GroupMemoryBarrierWithGroupSync();
 
-    const uint2 tileIdx = uint2(slot % d->tiles_x, slot / d->tiles_x);
+    const uint2 tileIdx = uint2(slot % d.tiles_x, slot / d.tiles_x);
     const uint2 irrBase = tileIdx * PGI_IRR_TILE;
     const uint2 visBase = tileIdx * PGI_VIS_TILE;
-    const uint irrSlot = d->irr_storage;
-    const uint visSlot = d->vis_storage;
+    const uint irrSlot = d.irr_storage;
+    const uint visSlot = d.vis_storage;
 
     // Irradiance interior texels.
     for (uint i = tid; i < PGI_IRR_RES * PGI_IRR_RES; i += PGI_GROUP_SIZE) {
@@ -119,7 +120,7 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         const float maxLum = age > 0u ? 32.0 * lumaOf(prev) + 2.0 : 20.0;  // firefly clamp
         float3 sum = float3(0.0, 0.0, 0.0);
         float wsum = 0.0;
-        for (uint r = 0u; r < d->rays; ++r) {
+        for (uint r = 0u; r < d.rays; ++r) {
             const float w = max(dot(texDir, sDir[r].xyz), 0.0);
             float3 L = sRay[r].rgb;
             L *= min(1.0, maxLum / (lumaOf(L) + 1e-4));
@@ -144,7 +145,7 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         }
         float2 sum = float2(0.0, 0.0);
         float wsum = 0.0;
-        for (uint r = 0u; r < d->rays; ++r) {
+        for (uint r = 0u; r < d.rays; ++r) {
             const float w = pow(max(dot(texDir, sDir[r].xyz), 0.0), VIS_COS_POWER);
             const float dist = sRay[r].a;
             sum += float2(dist, dist * dist) * w;
@@ -171,11 +172,11 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
 
     if (tid == 0u) {
         PgiRayStats stats = pgiRayStatsInit();
-        for (uint r = 0u; r < d->rays; ++r) {
+        for (uint r = 0u; r < d.rays; ++r) {
             pgiAccumulateRay(stats, sDir[r].xyz, sSigned[r]);
         }
         const float raw = pgiBadFraction(stats, cas.spacing);
-        const bool relocateOn = (d->flags & PGI_FLAG_RELOCATE) != 0u;
+        const bool relocateOn = (d.flags & PGI_FLAG_RELOCATE) != 0u;
         PgiProbeState ns;
         ns.lattice = lattice;
         ns.offset = fresh ? float3(0.0, 0.0, 0.0) : st.offset;
@@ -185,7 +186,7 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         if (relocateOn) {
             ns.bad = age == 0u ? raw : lerp(st.bad, raw, PGI_BAD_SMOOTHING);
             const bool wasOff = age != 0u && (st.info & PGI_INFO_INSIDE) != 0u;
-            off = age == 0u ? ns.bad > d->off_above : (wasOff ? !(ns.bad < d->on_below) : ns.bad > d->off_above);
+            off = age == 0u ? ns.bad > d.off_above : (wasOff ? !(ns.bad < d.on_below) : ns.bad > d.off_above);
             bool moved;
             ns.offset = pgiRelocate(d, ns.offset, stats, cas.spacing, moves, moved);
             if (moved) {
@@ -194,10 +195,10 @@ void pgiUpdate(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
             }
         } else {
             ns.bad = raw;
-            off = sBackfaces * 4u > d->rays;  // the legacy rule: this update alone decides
+            off = sBackfaces * 4u > d.rays;  // the legacy rule: this update alone decides
         }
         const uint front = uint(clamp(stats.closestFront / cas.spacing * 128.0, 0.0, 255.0));
         ns.info = newAge | (off ? PGI_INFO_INSIDE : 0u) | (front << PGI_INFO_FRONT_SHIFT) | (min(moves, 15u) << PGI_INFO_MOVES_SHIFT);
-        d->probes[slot] = ns;
+        bmStoreProbeState(d.probes, slot, ns);
     }
 }

@@ -1,55 +1,69 @@
 #pragma once
 
+#include "gfx/api/types.hpp"
 #include "gfx/bindless.hpp"
 #include "gfx/context.hpp"
-#include "vkwrapper.hpp"
 
 #include <array>
 #include <filesystem>
 #include <string_view>
-#include <volk.h>
+
+namespace gfx {
 
 auto shaderDir() -> std::filesystem::path;
 void setShaderDir(std::filesystem::path dir);
 
-auto loadShader(const Context& ctx, std::string_view name) -> vkw::ShaderModule;
+auto loadShader(const Context& ctx, std::string_view name) -> ShaderModule;
 
-auto createComputePipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* entry,
-                           bool subgroup32) -> vkw::Pipeline;
+auto createComputePipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module, const char* entry,
+                           bool subgroup32) -> Pipeline;
 
 struct BlendDesc {
     bool enable = false;
-    VkBlendFactor srcColor = VK_BLEND_FACTOR_ONE;
-    VkBlendFactor dstColor = VK_BLEND_FACTOR_ZERO;
-    VkBlendFactor srcAlpha = VK_BLEND_FACTOR_ONE;
-    VkBlendFactor dstAlpha = VK_BLEND_FACTOR_ZERO;
-    VkBlendOp colorOp = VK_BLEND_OP_ADD;
-    VkBlendOp alphaOp = VK_BLEND_OP_ADD;
-    VkColorComponentFlags writeMask =
-        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    BlendFactor srcColor = BlendFactor::One;
+    BlendFactor dstColor = BlendFactor::Zero;
+    BlendFactor srcAlpha = BlendFactor::One;
+    BlendFactor dstAlpha = BlendFactor::Zero;
+    BlendOp colorOp = BlendOp::Add;
+    BlendOp alphaOp = BlendOp::Add;
+    ColorComponent writeMask = ColorComponent::R | ColorComponent::G | ColorComponent::B | ColorComponent::A;
 };
 
 struct ColorAttachmentDesc {
-    VkFormat format = VK_FORMAT_UNDEFINED;  // undefined for slot 0 = use MeshPipelineDesc::colorFormat
+    Format format = Format::Undefined;
     BlendDesc blend{};
 };
 
 inline constexpr uint32_t kMaxMeshColorAttachments = 4;
 
 struct MeshPipelineDesc {
-    VkFormat colorFormat = VK_FORMAT_R32_UINT;
-    VkFormat depthFormat = VK_FORMAT_D32_SFLOAT;
+    Format colorFormat = Format::R32Uint;
+    Format depthFormat = Format::D32Sfloat;
     const char* taskEntry = nullptr;
     bool depthWrite = true;
     uint32_t colorAttachmentCount = 1;
     std::array<ColorAttachmentDesc, kMaxMeshColorAttachments> colorAttachments{};
 };
-auto createMeshPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* meshEntry,
-                        const char* fragEntry, const MeshPipelineDesc& desc = {}) -> vkw::Pipeline;
 
-auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module,
-                              const char* vertEntry, const char* fragEntry, VkFormat colorFormat) -> vkw::Pipeline;
+auto createMeshPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module, const char* meshEntry,
+                        const char* fragEntry, const MeshPipelineDesc& desc = {}) -> Pipeline;
+auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                              const char* vertEntry, const char* fragEntry, Format colorFormat) -> Pipeline;
+auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module, const char* vertEntry,
+                          const char* fragEntry, Format colorFormat, Format depthFormat, bool depthWrite = true,
+                          const BlendDesc& blend = {}) -> Pipeline;
 
-auto createRasterPipeline(const Context& ctx, const Bindless& bindless, VkShaderModule module, const char* vertEntry,
-                          const char* fragEntry, VkFormat colorFormat, VkFormat depthFormat, bool depthWrite = true)
-    -> vkw::Pipeline;
+}
+
+using BlendDesc = gfx::BlendDesc;
+using ColorAttachmentDesc = gfx::ColorAttachmentDesc;
+using MeshPipelineDesc = gfx::MeshPipelineDesc;
+inline constexpr uint32_t kMaxMeshColorAttachments = gfx::kMaxMeshColorAttachments;
+
+using gfx::createComputePipeline;
+using gfx::createFullscreenPipeline;
+using gfx::createMeshPipeline;
+using gfx::createRasterPipeline;
+using gfx::loadShader;
+using gfx::setShaderDir;
+using gfx::shaderDir;

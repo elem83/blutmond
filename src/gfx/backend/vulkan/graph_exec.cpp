@@ -2,8 +2,12 @@
 
 #include <cassert>
 
+#include "gfx/backend/vulkan/context_vulkan.hpp"
+#include "gfx/backend/vulkan/mapping.hpp"
 #include "gfx/resources.hpp"
 #include "vkwrapper.hpp"
+
+#include <volk.h>
 
 #include <algorithm>
 #include <array>
@@ -69,10 +73,10 @@ struct CachedResource {
     Image image;
     Buffer buffer;
     Buffer asStorage;
-    vkw::AccelerationStructure accelerationStructure;
+    gfx::AccelerationStructure accelerationStructure;
     uint32_t sampledSlot = kInvalidHandle;
     uint32_t storageSlot = kInvalidHandle;
-    std::vector<vkw::ImageView> mipViews;
+    std::vector<gfx::ImageView> mipViews;
     std::vector<uint32_t> mipStorageSlots;
     uint64_t bytes = 0;
 
@@ -118,7 +122,7 @@ struct GroupMember {
 };
 
 struct AliasGroupCache {
-    VkExtent2D reference{};
+    gfx::Extent2D reference{};
     std::vector<GroupMember> members;
     std::shared_ptr<AliasBlock> block;
     std::unordered_map<std::string, CachedResource> entries;
@@ -130,34 +134,36 @@ struct AliasGroupInfo {
     std::vector<GroupMember> members;
 };
 
-auto createMipView(const Context& ctx, VkImage image, const ImageDesc& desc, uint32_t mip) -> vkw::ImageView {
-    VkImageAspectFlags viewAspect = aspectOf(desc.format);
-    if ((viewAspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0) {
-        viewAspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+auto createMipView(const Context& ctx, const gfx::Image& image, const ImageDesc& desc, uint32_t mip)
+    -> gfx::ImageView {
+    gfx::Aspect viewAspect = aspectOf(desc.format);
+    if ((viewAspect & gfx::Aspect::Depth) != gfx::Aspect::None) {
+        viewAspect = gfx::Aspect::Depth;
     }
     const VkImageViewCreateInfo ci{
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image = image,
-        .viewType = desc.viewType,
-        .format = desc.format,
-        .subresourceRange = {.aspectMask = viewAspect,
+        .image = gfx::backend::vulkan::vkImage(image),
+        .viewType = gfx::backend::vulkan::toVkViewType(desc.viewType),
+        .format = gfx::backend::vulkan::toVkFormat(desc.format),
+        .subresourceRange = {.aspectMask = gfx::backend::vulkan::toVkAspect(viewAspect),
                              .baseMipLevel = mip,
                              .levelCount = 1,
                              .baseArrayLayer = 0,
                              .layerCount = desc.layers},
     };
-    return vkw::create<vkw::ImageView>(ctx.device.get(), ci, vkCreateImageView);
+    return gfx::backend::vulkan::makeImageViewHandle(
+        vkw::create<vkw::ImageView>(gfx::vulkanImpl(ctx).device.get(), ci, vkCreateImageView));
 }
 
 auto registerMipSlots(CachedResource& cached, const Context& ctx, Bindless& bindless) -> void {
     const ImageDesc& desc = cached.image.desc;
-    if ((desc.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0 || desc.mips <= 1) {
+    if ((desc.usage & gfx::ImageUsage::Storage) == gfx::ImageUsage::None || desc.mips <= 1) {
         return;
     }
     cached.mipStorageSlots.resize(desc.mips);
     for (uint32_t mip = 0; mip < desc.mips; ++mip) {
-        cached.mipViews.push_back(createMipView(ctx, cached.image.handle(), desc, mip));
-        cached.mipStorageSlots[mip] = bindless.addStorage(cached.mipViews.back().get()).value_or(kInvalidHandle);
+        cached.mipViews.push_back(createMipView(ctx, cached.image, desc, mip));
+        cached.mipStorageSlots[mip] = bindless.addStorage(cached.mipViews.back()).value_or(kInvalidHandle);
     }
 }
 
@@ -191,42 +197,40 @@ auto textureBytes(const Image& image) -> uint64_t {
     return total;
 }
 
-auto resolvedExtent(const TextureDesc& desc, VkExtent2D reference) -> VkExtent2D {
+auto resolvedExtent(const TextureDesc& desc, gfx::Extent2D reference) -> gfx::Extent2D {
     return desc.size.resolve(reference);
 }
 
-auto imageDescFor(const TextureDesc& desc, VkExtent2D reference) -> ImageDesc {
-    const VkExtent2D extent = resolvedExtent(desc, reference);
+auto imageDescFor(const TextureDesc& desc, gfx::Extent2D reference) -> ImageDesc {
+    const gfx::Extent2D extent = resolvedExtent(desc, reference);
     ImageDesc out{
         .format = desc.format,
         .extent = {.width = std::max(extent.width, 1u), .height = std::max(extent.height, 1u), .depth = 1},
         .mips = desc.mipLevels == 0 ? 1 : desc.mipLevels,
         .layers = desc.arrayLayers == 0 ? 1 : desc.arrayLayers,
         .samples = desc.samples,
-        .tiling = desc.tiling,
         .usage = desc.usage,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .flags = desc.flags | VK_IMAGE_CREATE_ALIAS_BIT,
+        .viewType = gfx::ViewType::View2D,
     };
     if (out.mips > 1) {
-        out.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        out.usage |= gfx::ImageUsage::TransferSrc | gfx::ImageUsage::TransferDst;
     }
     return out;
 }
 
 auto imageCreateInfo(const ImageDesc& desc) -> VkImageCreateInfo {
-    const bool is3d = desc.viewType == VK_IMAGE_VIEW_TYPE_3D;
+    const bool is3d = desc.viewType == gfx::ViewType::View3D;
     return {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .flags = desc.flags,
+        .flags = VK_IMAGE_CREATE_ALIAS_BIT,
         .imageType = is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D,
-        .format = desc.format,
-        .extent = desc.extent,
+        .format = gfx::backend::vulkan::toVkFormat(desc.format),
+        .extent = {.width = desc.extent.width, .height = desc.extent.height, .depth = desc.extent.depth},
         .mipLevels = desc.mips,
         .arrayLayers = desc.layers,
-        .samples = desc.samples,
-        .tiling = desc.tiling,
-        .usage = desc.usage,
+        .samples = gfx::backend::vulkan::toVkSampleCount(desc.samples),
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = gfx::backend::vulkan::toVkImageUsage(desc.usage),
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
 }
@@ -234,9 +238,9 @@ auto imageCreateInfo(const ImageDesc& desc) -> VkImageCreateInfo {
 auto bufferCreateInfo(const BufferDesc& desc) -> VkBufferCreateInfo {
     return {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = std::max<VkDeviceSize>(desc.size, 1),
-        .usage = desc.usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        .size = std::max<gfx::DeviceSize>(desc.size, 1),
+        .usage = gfx::backend::vulkan::toVkBufferUsage(desc.usage) | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                 VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
     };
 }
 
@@ -255,7 +259,7 @@ auto groupMembers(const std::vector<const CompiledResource*>& resources) -> std:
     return members;
 }
 
-auto groupMatches(const AliasGroupCache& group, const std::vector<GroupMember>& members, VkExtent2D reference) -> bool {
+auto groupMatches(const AliasGroupCache& group, const std::vector<GroupMember>& members, gfx::Extent2D reference) -> bool {
     if (group.reference.width != reference.width || group.reference.height != reference.height) {
         return false;
     }
@@ -265,7 +269,7 @@ auto groupMatches(const AliasGroupCache& group, const std::vector<GroupMember>& 
     return group.entries.size() == members.size();
 }
 
-auto matches(const CachedResource& cached, const CompiledResource& resource, VkExtent2D reference) -> bool {
+auto matches(const CachedResource& cached, const CompiledResource& resource, gfx::Extent2D reference) -> bool {
     if (cached.kind != resource.kind) {
         return false;
     }
@@ -274,7 +278,7 @@ auto matches(const CachedResource& cached, const CompiledResource& resource, VkE
             if (!(cached.textureDesc == resource.texture)) {
                 return false;
             }
-            const VkExtent2D extent = resolvedExtent(resource.texture, reference);
+            const gfx::Extent2D extent = resolvedExtent(resource.texture, reference);
             return cached.image.desc.extent.width == extent.width && cached.image.desc.extent.height == extent.height;
         }
         case ResourceKind::Buffer:
@@ -293,8 +297,8 @@ auto makeExecuted(const CompiledResource& resource, const CachedResource& cached
     out.imported = false;
     switch (resource.kind) {
         case ResourceKind::Texture:
-            out.image = cached.image.handle();
-            out.view = cached.image.view.get();
+            out.image = cached.image;
+            out.view = cached.image.view;
             out.aspect = aspectOf(cached.image.desc.format);
             out.extent = {.width = cached.image.desc.extent.width, .height = cached.image.desc.extent.height};
             out.sampledSlot = cached.sampledSlot;
@@ -302,19 +306,19 @@ auto makeExecuted(const CompiledResource& resource, const CachedResource& cached
             out.mipStorageSlots = cached.mipStorageSlots;
             break;
         case ResourceKind::Buffer:
-            out.buffer = cached.buffer.handle();
+            out.buffer = cached.buffer;
             out.address = cached.buffer.addr;
             break;
         case ResourceKind::AccelerationStructure:
-            out.accelerationStructure = cached.accelerationStructure.get();
-            out.buffer = cached.asStorage.handle();
+            out.accelerationStructure = cached.accelerationStructure;
+            out.buffer = cached.asStorage;
             out.address = cached.asStorage.addr;
             break;
     }
     return out;
 }
 
-auto makeImported(const CompiledResource& resource, const ImportBinding* binding, VkExtent2D reference, VkDevice device)
+auto makeImported(const CompiledResource& resource, const ImportBinding* binding, gfx::Extent2D reference)
     -> ExecutedResource {
     ExecutedResource out;
     out.id = resource.id;
@@ -333,19 +337,16 @@ auto makeImported(const CompiledResource& resource, const ImportBinding* binding
             out.storageSlot = binding != nullptr ? binding->storageSlot : resource.storageSlot;
             break;
         case ResourceKind::Buffer:
-            out.buffer = binding != nullptr ? binding->buffer : resource.vkBuffer;
+            out.buffer = binding != nullptr ? binding->buffer : resource.bufferObject;
             out.address = binding != nullptr ? binding->address : 0;
-            if (out.address == 0 && out.buffer != VK_NULL_HANDLE &&
-                (resource.buffer.usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0) {
-                const VkBufferDeviceAddressInfo info{.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
-                                                     .buffer = out.buffer};
-                out.address = vkGetBufferDeviceAddress(device, &info);
+            if (out.address == 0 && out.buffer) {
+                out.address = out.buffer.addr;
             }
             break;
         case ResourceKind::AccelerationStructure:
             out.accelerationStructure =
-                binding != nullptr ? binding->accelerationStructure : resource.vkAccelerationStructure;
-            out.buffer = binding != nullptr ? binding->buffer : resource.vkBuffer;
+                binding != nullptr ? binding->accelerationStructure : resource.accelerationStructureObject;
+            out.buffer = binding != nullptr ? binding->buffer : resource.bufferObject;
             break;
     }
     return out;
@@ -363,81 +364,59 @@ auto bakedImportBindings(const CompiledGraph& graph) -> ImportBindings {
         binding.view = resource.view;
         binding.sampledSlot = resource.sampledSlot;
         binding.storageSlot = resource.storageSlot;
-        binding.buffer = resource.vkBuffer;
-        binding.accelerationStructure = resource.vkAccelerationStructure;
+        binding.buffer = resource.bufferObject;
+        binding.accelerationStructure = resource.accelerationStructureObject;
         binding.extent = resource.kind == ResourceKind::Texture
                              ? resolvedExtent(resource.texture, graph.referenceExtent())
-                             : VkExtent2D{};
+                             : gfx::Extent2D{};
         binding.initialState = resource.initialState;
         bindings.emplace(resource.id, std::move(binding));
     }
     return bindings;
 }
 
-void emitBarriers(VkCommandBuffer cmd, const PassBarriers& barriers,
+void emitBarriers(gfx::CommandEncoder& encoder, const PassBarriers& barriers,
                   const std::unordered_map<uint32_t, ExecutedResource>& resources) {
-    std::vector<VkMemoryBarrier2> memory = barriers.memory;
-    std::vector<VkBufferMemoryBarrier2> buffers;
-    std::vector<VkImageMemoryBarrier2> images;
+    std::vector<gfx::BufferBarrier> buffers;
+    std::vector<gfx::ImageBarrier> images;
     buffers.reserve(barriers.buffers.size());
     images.reserve(barriers.images.size());
 
     for (const BufferBarrierDesc& barrier : barriers.buffers) {
         const auto it = resources.find(barrier.res);
-        if (it == resources.end()) {
+        if (it == resources.end() || !it->second.buffer) {
             continue;
         }
-        const VkBuffer handle = it->second.buffer;
-        if (handle == VK_NULL_HANDLE) {
-            continue;
-        }
-        buffers.push_back({.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
-                           .srcStageMask = barrier.srcStage,
-                           .srcAccessMask = barrier.srcAccess,
-                           .dstStageMask = barrier.dstStage,
-                           .dstAccessMask = barrier.dstAccess,
-                           .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                           .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                           .buffer = handle,
-                           .offset = 0,
-                           .size = VK_WHOLE_SIZE});
+        buffers.push_back(gfx::BufferBarrier{.buffer = &it->second.buffer,
+                                             .offset = 0,
+                                             .size = gfx::kWholeSize,
+                                             .srcStage = barrier.srcStage,
+                                             .srcAccess = barrier.srcAccess,
+                                             .dstStage = barrier.dstStage,
+                                             .dstAccess = barrier.dstAccess});
     }
 
     for (const ImageBarrierDesc& barrier : barriers.images) {
         const auto it = resources.find(barrier.res);
-        if (it == resources.end()) {
+        if (it == resources.end() || !it->second.image) {
             continue;
         }
-        const ExecutedResource& resource = it->second;
-        if (resource.image == VK_NULL_HANDLE) {
-            continue;
-        }
-        VkImageSubresourceRange range = barrier.range;
-        range.aspectMask = resource.aspect;
-        images.push_back({.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                          .srcStageMask = barrier.srcStage,
-                          .srcAccessMask = barrier.srcAccess,
-                          .dstStageMask = barrier.dstStage,
-                          .dstAccessMask = barrier.dstAccess,
-                          .oldLayout = barrier.oldLayout,
-                          .newLayout = barrier.newLayout,
-                          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                          .image = resource.image,
-                          .subresourceRange = range});
+        gfx::SubresourceRange range = barrier.range;
+        range.aspect = it->second.aspect;
+        images.push_back(gfx::ImageBarrier{.image = &it->second.image,
+                                           .range = range,
+                                           .srcStage = barrier.srcStage,
+                                           .srcAccess = barrier.srcAccess,
+                                           .dstStage = barrier.dstStage,
+                                           .dstAccess = barrier.dstAccess,
+                                           .oldState = barrier.oldLayout,
+                                           .newState = barrier.newLayout});
     }
 
-    if (memory.empty() && buffers.empty() && images.empty()) {
+    if (barriers.memory.empty() && buffers.empty() && images.empty()) {
         return;
     }
-    const VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                                      .memoryBarrierCount = static_cast<uint32_t>(memory.size()),
-                                      .pMemoryBarriers = memory.data(),
-                                      .bufferMemoryBarrierCount = static_cast<uint32_t>(buffers.size()),
-                                      .pBufferMemoryBarriers = buffers.data(),
-                                      .imageMemoryBarrierCount = static_cast<uint32_t>(images.size()),
-                                      .pImageMemoryBarriers = images.data()};
-    vkCmdPipelineBarrier2(cmd, &dependency);
+    encoder.pipelineBarriers(buffers, images, barriers.memory);
 }
 
 }  // namespace
@@ -445,7 +424,7 @@ void emitBarriers(VkCommandBuffer cmd, const PassBarriers& barriers,
 struct GraphExecutor::Impl {
     const Context* ctx = nullptr;
     Bindless* bindless = nullptr;
-    std::array<FrameSlot, kFramesInFlight> slots;
+    std::array<FrameSlot, gfx::kFramesInFlight> slots;
     std::vector<RetiredResource> retired;
     uint64_t transientBytes = 0;
     bool aliasing = false;
@@ -501,30 +480,28 @@ struct GraphExecutor::Impl {
         group = AliasGroupCache{};
     }
 
-    auto createTransient(const CompiledResource& resource, VkExtent2D reference) -> CachedResource {
+    auto createTransient(const CompiledResource& resource, gfx::Extent2D reference) -> CachedResource {
         CachedResource cached;
         cached.kind = resource.kind;
         switch (resource.kind) {
             case ResourceKind::Texture: {
                 cached.textureDesc = resource.texture;
-                const VkExtent2D extent = resolvedExtent(resource.texture, reference);
+                const gfx::Extent2D extent = resolvedExtent(resource.texture, reference);
                 const ImageDesc desc{
                     .format = resource.texture.format,
                     .extent = {.width = extent.width, .height = extent.height, .depth = 1},
                     .mips = resource.texture.mipLevels,
                     .layers = resource.texture.arrayLayers,
                     .samples = resource.texture.samples,
-                    .tiling = resource.texture.tiling,
                     .usage = resource.texture.usage,
-                    .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                    .flags = resource.texture.flags,
+                    .viewType = gfx::ViewType::View2D,
                 };
                 cached.image = createImage(*ctx, desc);
-                if ((resource.texture.usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0) {
-                    cached.sampledSlot = bindless->addSampled(cached.image.view.get()).value_or(kInvalidHandle);
+                if ((resource.texture.usage & gfx::ImageUsage::Sampled) != gfx::ImageUsage::None) {
+                    cached.sampledSlot = bindless->addSampled(cached.image.view).value_or(kInvalidHandle);
                 }
-                if ((resource.texture.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 && desc.mips <= 1) {
-                    cached.storageSlot = bindless->addStorage(cached.image.view.get()).value_or(kInvalidHandle);
+                if ((resource.texture.usage & gfx::ImageUsage::Storage) != gfx::ImageUsage::None && desc.mips <= 1) {
+                    cached.storageSlot = bindless->addStorage(cached.image.view).value_or(kInvalidHandle);
                 }
                 registerMipSlots(cached, *ctx, *bindless);
                 cached.bytes = textureBytes(cached.image);
@@ -533,7 +510,7 @@ struct GraphExecutor::Impl {
             case ResourceKind::Buffer: {
                 cached.bufferDesc = resource.buffer;
                 assert(resource.buffer.size > 0 && "transient buffer has no size");
-                cached.buffer = createBuffer(*ctx, std::max<VkDeviceSize>(resource.buffer.size, 1),
+                cached.buffer = createBuffer(*ctx, std::max<gfx::DeviceSize>(resource.buffer.size, 1),
                                              resource.buffer.usage, MemKind::Device);
                 cached.bytes = resource.buffer.size;
                 break;
@@ -541,20 +518,11 @@ struct GraphExecutor::Impl {
             case ResourceKind::AccelerationStructure: {
                 cached.accelerationStructureDesc = resource.accelerationStructure;
                 assert(resource.accelerationStructure.size > 0 && "transient acceleration structure has no size");
-                const VkDeviceSize size = std::max<VkDeviceSize>(resource.accelerationStructure.size, 1);
-                cached.asStorage =
-                    createBuffer(*ctx, size, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, MemKind::Device);
-                const VkAccelerationStructureCreateInfoKHR create{
-                    .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
-                    .buffer = cached.asStorage.handle(),
-                    .offset = 0,
-                    .size = size,
-                    .type = resource.accelerationStructure.type,
-                };
-                VkAccelerationStructureKHR raw = VK_NULL_HANDLE;
-                vkw::chk(vkCreateAccelerationStructureKHR(ctx->device.get(), &create, nullptr, &raw));
-                cached.accelerationStructure =
-                    vkw::AccelerationStructure{raw, vkw::AccelerationStructureDeleter{ctx->device.get()}};
+                const gfx::DeviceSize size = std::max<gfx::DeviceSize>(resource.accelerationStructure.size, 1);
+                cached.asStorage = createBuffer(*ctx, size, gfx::BufferUsage::AccelerationStructureStorage,
+                                                MemKind::Device);
+                cached.accelerationStructure = createAccelerationStructure(
+                    *ctx, cached.asStorage, 0, size, resource.accelerationStructure.type);
                 cached.bytes = size;
                 break;
             }
@@ -563,8 +531,8 @@ struct GraphExecutor::Impl {
     }
 
     auto dedicatedTransient(const CompiledResource& resource, uint32_t partition, uint32_t frameSlot,
-                            uint64_t frameIndex, VkExtent2D reference) -> ExecutedResource {
-        FrameSlot& slot = slots[frameSlot % kFramesInFlight];
+                            uint64_t frameIndex, gfx::Extent2D reference) -> ExecutedResource {
+        FrameSlot& slot = slots[frameSlot % gfx::kFramesInFlight];
         const std::string key = resourceKey(resource, partition);
         auto it = slot.entries.find(key);
         if (it != slot.entries.end()) {
@@ -581,7 +549,7 @@ struct GraphExecutor::Impl {
         return executed;
     }
 
-    auto createAliasGroup(const AliasGroupInfo& info, VkExtent2D reference) -> AliasGroupCache {
+    auto createAliasGroup(const AliasGroupInfo& info, gfx::Extent2D reference) -> AliasGroupCache {
         struct Pending {
             const CompiledResource* resource = nullptr;
             std::string key;
@@ -603,15 +571,15 @@ struct GraphExecutor::Impl {
                 case ResourceKind::Texture: {
                     item.imageDesc = imageDescFor(resource->texture, reference);
                     const VkImageCreateInfo create = imageCreateInfo(item.imageDesc);
-                    vkw::chk(vkCreateImage(ctx->device.get(), &create, nullptr, &item.image));
-                    vkGetImageMemoryRequirements(ctx->device.get(), item.image, &item.requirements);
+                    vkw::chk(vkCreateImage(gfx::vulkanImpl(*ctx).device.get(), &create, nullptr, &item.image));
+                    vkGetImageMemoryRequirements(gfx::vulkanImpl(*ctx).device.get(), item.image, &item.requirements);
                     break;
                 }
                 case ResourceKind::Buffer: {
                     item.bufferDesc = resource->buffer;
                     const VkBufferCreateInfo create = bufferCreateInfo(resource->buffer);
-                    vkw::chk(vkCreateBuffer(ctx->device.get(), &create, nullptr, &item.buffer));
-                    vkGetBufferMemoryRequirements(ctx->device.get(), item.buffer, &item.requirements);
+                    vkw::chk(vkCreateBuffer(gfx::vulkanImpl(*ctx).device.get(), &create, nullptr, &item.buffer));
+                    vkGetBufferMemoryRequirements(gfx::vulkanImpl(*ctx).device.get(), item.buffer, &item.requirements);
                     break;
                 }
                 case ResourceKind::AccelerationStructure:
@@ -674,8 +642,8 @@ struct GraphExecutor::Impl {
             .preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
         };
         VmaAllocation allocation = nullptr;
-        vkw::chk(vmaAllocateMemory(ctx->vma.get(), &blockRequirements, &allocationInfo, &allocation, nullptr));
-        auto block = std::make_shared<AliasBlock>(ctx->vma.get(), allocation, blockRequirements.size);
+        vkw::chk(vmaAllocateMemory(gfx::vulkanImpl(*ctx).vma.get(), &blockRequirements, &allocationInfo, &allocation, nullptr));
+        auto block = std::make_shared<AliasBlock>(gfx::vulkanImpl(*ctx).vma.get(), allocation, blockRequirements.size);
 
         AliasGroupCache group;
         group.reference = reference;
@@ -689,33 +657,33 @@ struct GraphExecutor::Impl {
             cached.kind = item.resource->kind;
             switch (item.resource->kind) {
                 case ResourceKind::Texture: {
-                    vkw::chk(vmaBindImageMemory2(ctx->vma.get(), block->allocation, item.offset, item.image, nullptr));
+                    vkw::chk(vmaBindImageMemory2(gfx::vulkanImpl(*ctx).vma.get(), block->allocation, item.offset, item.image, nullptr));
                     cached.textureDesc = item.resource->texture;
-                    cached.image.img =
-                        vkw::VmaImage{item.image, block->allocation, ctx->vma.get(), ctx->device.get(), false};
+                    cached.image = gfx::backend::vulkan::makeImageHandle(vkw::VmaImage{
+                        item.image, block->allocation, gfx::vulkanImpl(*ctx).vma.get(), gfx::vulkanImpl(*ctx).device.get(), false});
                     cached.image.desc = item.imageDesc;
-                    cached.image.view = createImageView(*ctx, item.image, item.imageDesc);
-                    if ((item.imageDesc.usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0) {
-                        cached.sampledSlot = bindless->addSampled(cached.image.view.get()).value_or(kInvalidHandle);
+                    cached.image.view = createImageView(*ctx, cached.image, item.imageDesc);
+                    if ((item.imageDesc.usage & gfx::ImageUsage::Sampled) != gfx::ImageUsage::None) {
+                        cached.sampledSlot = bindless->addSampled(cached.image.view).value_or(kInvalidHandle);
                     }
-                    if ((item.imageDesc.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 && item.imageDesc.mips <= 1) {
-                        cached.storageSlot = bindless->addStorage(cached.image.view.get()).value_or(kInvalidHandle);
+                    if ((item.imageDesc.usage & gfx::ImageUsage::Storage) != gfx::ImageUsage::None && item.imageDesc.mips <= 1) {
+                        cached.storageSlot = bindless->addStorage(cached.image.view).value_or(kInvalidHandle);
                     }
                     registerMipSlots(cached, *ctx, *bindless);
                     break;
                 }
                 case ResourceKind::Buffer: {
                     vkw::chk(
-                        vmaBindBufferMemory2(ctx->vma.get(), block->allocation, item.offset, item.buffer, nullptr));
+                        vmaBindBufferMemory2(gfx::vulkanImpl(*ctx).vma.get(), block->allocation, item.offset, item.buffer, nullptr));
                     cached.bufferDesc = item.bufferDesc;
-                    cached.buffer.buf =
-                        vkw::VmaBuffer{item.buffer, block->allocation, ctx->vma.get(), ctx->device.get(), false};
-                    cached.buffer.size = std::max<VkDeviceSize>(item.bufferDesc.size, 1);
+                    cached.buffer = gfx::backend::vulkan::makeBufferHandle(vkw::VmaBuffer{
+                        item.buffer, block->allocation, gfx::vulkanImpl(*ctx).vma.get(), gfx::vulkanImpl(*ctx).device.get(), false});
+                    cached.buffer.size = std::max<gfx::DeviceSize>(item.bufferDesc.size, 1);
                     const VkBufferDeviceAddressInfo addressInfo{
                         .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
                         .buffer = item.buffer,
                     };
-                    cached.buffer.addr = vkGetBufferDeviceAddress(ctx->device.get(), &addressInfo);
+                    cached.buffer.addr = vkGetBufferDeviceAddress(gfx::vulkanImpl(*ctx).device.get(), &addressInfo);
                     break;
                 }
                 case ResourceKind::AccelerationStructure:
@@ -731,8 +699,8 @@ struct GraphExecutor::Impl {
     }
 
     auto aliasedTransient(const CompiledResource& resource, const AliasGroupInfo& info, uint32_t groupId,
-                          uint32_t frameSlot, uint64_t frameIndex, VkExtent2D reference) -> ExecutedResource {
-        FrameSlot& slot = slots[frameSlot % kFramesInFlight];
+                          uint32_t frameSlot, uint64_t frameIndex, gfx::Extent2D reference) -> ExecutedResource {
+        FrameSlot& slot = slots[frameSlot % gfx::kFramesInFlight];
         const std::string key = resourceKey(resource);
 
         auto groupIt = slot.aliasGroups.find(groupId);
@@ -796,11 +764,13 @@ auto GraphExecutor::operator=(GraphExecutor&& other) noexcept -> GraphExecutor& 
     return *this;
 }
 
-void GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uint32_t frameSlot, uint64_t frameIndex) {
+void GraphExecutor::execute(const CompiledGraph& graph, gfx::CommandEncoder& cmd, uint32_t frameSlot,
+                            uint64_t frameIndex) {
     (void)execute(graph, cmd, frameSlot, frameIndex, bakedImportBindings(graph), nullptr);
 }
 
-auto GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uint32_t frameSlot, uint64_t frameIndex,
+auto GraphExecutor::execute(const CompiledGraph& graph, gfx::CommandEncoder& cmd, uint32_t frameSlot,
+                            uint64_t frameIndex,
                             const ImportBindings& imports, const void* runtime, const void* tooling, uint32_t partition)
     -> ExecuteResult {
     Impl& impl = *impl_;
@@ -808,7 +778,7 @@ auto GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uin
     ExecuteResult result;
     const std::vector<PassBarriers> barriers = solveFrameBarriers(graph, imports, result.finalStates);
 
-    const VkExtent2D reference = graph.referenceExtent();
+    const gfx::Extent2D reference = graph.referenceExtent();
     std::unordered_map<uint32_t, AliasGroupInfo> aliasGroups;
     if (impl.aliasing) {
         for (const CompiledResource& resource : graph.resources()) {
@@ -835,8 +805,7 @@ auto GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uin
         if (resource.imported) {
             const auto binding = imports.find(resource.id);
             assert(binding != imports.end() && "a used imported resource has no per-frame binding");
-            executed = makeImported(resource, binding != imports.end() ? &binding->second : nullptr, reference,
-                                    impl.ctx->device.get());
+            executed = makeImported(resource, binding != imports.end() ? &binding->second : nullptr, reference);
         } else if (impl.aliasing && resource.hasAlias && !resource.alias.dedicated) {
             const auto groupIt = aliasGroups.find(resource.alias.group);
             assert(groupIt != aliasGroups.end());
@@ -850,7 +819,7 @@ auto GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uin
     }
 
     if (!impl.aliasing) {
-        FrameSlot& slot = impl.slots[frameSlot % kFramesInFlight];
+        FrameSlot& slot = impl.slots[frameSlot % gfx::kFramesInFlight];
         for (auto it = slot.entries.begin(); it != slot.entries.end();) {
             if (liveTransients.contains(it->first)) {
                 ++it;
@@ -862,7 +831,7 @@ auto GraphExecutor::execute(const CompiledGraph& graph, VkCommandBuffer cmd, uin
     }
 
     if (impl.aliasing) {
-        FrameSlot& slot = impl.slots[frameSlot % kFramesInFlight];
+        FrameSlot& slot = impl.slots[frameSlot % gfx::kFramesInFlight];
         std::vector<uint32_t> stale;
         for (const auto& [groupId, group] : slot.aliasGroups) {
             (void)group;

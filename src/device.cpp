@@ -14,9 +14,13 @@ constexpr uint32_t kDefaultWidth = 1280;
 constexpr uint32_t kDefaultHeight = 720;
 
 auto initGlfw(const RenderSettings& settings) -> std::unique_ptr<vkw::GlfwGuard> {
+#if !defined(__APPLE__)
     if (settings.headless) {
         return nullptr;
     }
+#else
+    (void)settings;
+#endif
     if (glfwInit() == GLFW_FALSE) {
         std::println(stderr, "GLFW initialization failed");
         std::exit(1);
@@ -26,7 +30,19 @@ auto initGlfw(const RenderSettings& settings) -> std::unique_ptr<vkw::GlfwGuard>
 
 auto createWindow(const RenderSettings& settings) -> vkw::Window {
     if (settings.headless) {
+#if defined(__APPLE__)
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_ICONIFIED, GLFW_TRUE);
+        vkw::Window window{glfwCreateWindow(static_cast<int>(kDefaultWidth), static_cast<int>(kDefaultHeight),
+                                            "blutmond", nullptr, nullptr)};
+        if (!window) {
+            std::println(stderr, "Window creation failed");
+            std::exit(1);
+        }
+        return window;
+#else
         return {};
+#endif
     }
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
@@ -40,10 +56,10 @@ auto createWindow(const RenderSettings& settings) -> vkw::Window {
     return window;
 }
 
-auto initialSize(GLFWwindow* window, const RenderSettings& settings) -> VkExtent2D {
+auto initialSize(GLFWwindow* window, const RenderSettings& settings) -> gfx::Extent2D {
     if (window == nullptr) {
-        return settings.size ? VkExtent2D{.width = (*settings.size)[0], .height = (*settings.size)[1]}
-                             : VkExtent2D{.width = kDefaultWidth, .height = kDefaultHeight};
+        return settings.size ? gfx::Extent2D{.width = (*settings.size)[0], .height = (*settings.size)[1]}
+                             : gfx::Extent2D{.width = kDefaultWidth, .height = kDefaultHeight};
     }
     int w = 0;
     int h = 0;
@@ -76,6 +92,7 @@ Device::Device(const RenderSettings& settings, const std::optional<ContextConfig
       frames_(ctx_),
       upload_(ctx_),
       bindless_(ctx_, upload_) {
+    frames_.setBindless(&bindless_);
     headlessExtent_ = initialSize(nullptr, settings);
     if (window_) {
         glfwSetWindowUserPointer(window_.get(), this);
@@ -84,15 +101,15 @@ Device::Device(const RenderSettings& settings, const std::optional<ContextConfig
 }
 
 Device::~Device() {
-    if (ctx_.device) {
+    if (ctx_) {
         waitIdle();
         bindless_.flushRetired();
     }
 }
 
 void Device::waitIdle() {
-    if (ctx_.device) {
-        chk(vkDeviceWaitIdle(ctx_.device.get()));
+    if (ctx_) {
+        gfx::waitIdle(ctx_);
     }
 }
 
@@ -110,7 +127,7 @@ void Device::registerScreenResources(ScreenResources* resources) {
     screenResources_.push_back(resources);
 }
 
-void Device::requestResize(VkExtent2D extent) {
+void Device::requestResize(gfx::Extent2D extent) {
     if (window_) {
         // extent is in framebuffer pixels; glfwSetWindowSize takes window (screen) coordinates.
         int windowW = 0, windowH = 0, fbW = 0, fbH = 0;

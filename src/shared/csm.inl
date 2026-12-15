@@ -31,35 +31,35 @@ struct CsmData {
 };
 
 struct CsmCullMeshesPush {
-    BM_PTR(GlobalData) globals;
-    BM_PTR(MeshInstancesHead) mesh_instances;
-    BM_PTR(WorkExpansionHead) work;
-    BM_PTR(MeshletInstancesHead) meshlet_head;
-    BM_PTR(CsmData) csm;
+    BM_REF(GlobalData) globals;
+    BM_REF(MeshInstancesHead) mesh_instances;
+    BM_REF(WorkExpansionHead) work;
+    BM_REF(MeshletInstancesHead) meshlet_head;
+    BM_REF(CsmData) csm;
     uint cascade;
     uint settings;
     uint args_capacity;
-    uint pad;
+    uint owners_capacity;
 };
 
 struct CsmCullMeshletsPush {
-    BM_PTR(GlobalData) globals;
-    BM_PTR(MeshInstancesHead) mesh_instances;
-    BM_PTR(WorkExpansionHead) work;
-    BM_PTR(MeshletInstancesHead) meshlet_head;
-    BM_PTR(CsmData) csm;
+    BM_REF(GlobalData) globals;
+    BM_REF(MeshInstancesHead) mesh_instances;
+    BM_REF(WorkExpansionHead) work;
+    BM_REF(MeshletInstancesHead) meshlet_head;
+    BM_REF(CsmData) csm;
     uint cascade;
     uint settings;
     uint capacity;
     uint args_capacity;
     uint pad;
-    BM_PTR(uint) instance_materials;
+    BM_REF(uint) instance_materials;
 };
 
 struct CsmDrawPush {
-    BM_PTR(GlobalData) globals;
-    BM_PTR(MeshletInstancesHead) head;
-    BM_PTR(CsmData) csm;
+    BM_REF(GlobalData) globals;
+    BM_REF(MeshletInstancesHead) head;
+    BM_REF(CsmData) csm;
     uint list;
     uint cascade;
     uint pass;
@@ -86,7 +86,7 @@ static_assert(offsetof(CsmData, size) == 972);
 static_assert(sizeof(CsmData) == 988 && alignof(CsmData) == 4);
 
 static_assert(sizeof(CsmCullMeshesPush) == 56 && offsetof(CsmCullMeshesPush, csm) == 32 && offsetof(CsmCullMeshesPush, cascade) == 40 && offsetof(CsmCullMeshesPush, args_capacity) == 48);
-static_assert(sizeof(CsmCullMeshletsPush) == 72 && offsetof(CsmCullMeshletsPush, csm) == 32 && offsetof(CsmCullMeshletsPush, cascade) == 40 && offsetof(CsmCullMeshletsPush, settings) == 44 && offsetof(CsmCullMeshletsPush, capacity) == 48 && offsetof(CsmCullMeshletsPush, args_capacity) == 52 && offsetof(CsmCullMeshletsPush, instance_materials) == 64);
+static_assert(sizeof(CsmCullMeshletsPush) == 68 && offsetof(CsmCullMeshletsPush, csm) == 32 && offsetof(CsmCullMeshletsPush, cascade) == 40 && offsetof(CsmCullMeshletsPush, settings) == 44 && offsetof(CsmCullMeshletsPush, capacity) == 48 && offsetof(CsmCullMeshletsPush, args_capacity) == 52 && offsetof(CsmCullMeshletsPush, instance_materials) == 60);
 static_assert(sizeof(CsmDrawPush) == 40 && offsetof(CsmDrawPush, csm) == 16 && offsetof(CsmDrawPush, list) == 24 && offsetof(CsmDrawPush, cascade) == 28);
 static_assert(sizeof(CsmCullMeshesPush) <= 128 && sizeof(CsmCullMeshletsPush) <= 128 && sizeof(CsmDrawPush) <= 128);
 #endif

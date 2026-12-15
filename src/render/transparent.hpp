@@ -17,7 +17,6 @@
 #include <array>
 #include <cstdint>
 #include <vector>
-#include <volk.h>
 
 class SceneCollection;
 
@@ -29,7 +28,7 @@ struct TransparentRgInputs {
     rg::BufferHandle draws{};
     uint32_t shadowSlot = 0;
     uint32_t shadowScale = 1;
-    VkDeviceAddress csmAddress = 0;
+    DeviceRef<CsmData> csmAddress{};
     std::array<rg::TextureHandle, 4> csmDepth{};
     std::optional<rg::BufferHandle> csmData;
     uint32_t drawCount = 0;
@@ -50,43 +49,52 @@ struct TransparentRgInputs {
 class Transparent final {
    public:
     explicit Transparent(frame::CreateMode mode);
-    Transparent(const Context& ctx, Bindless& bindless, VkFormat hdrFormat);
+    Transparent(const Context& ctx, Bindless& bindless, gfx::Format hdrFormat);
     ~Transparent();
     Transparent(const Transparent&) = delete;
     auto operator=(const Transparent&) -> Transparent& = delete;
     Transparent(Transparent&&) = delete;
     auto operator=(Transparent&&) -> Transparent& = delete;
 
-    static constexpr auto drawListBytes() -> VkDeviceSize {
-        return static_cast<VkDeviceSize>(kMaxTransparentDraws) * sizeof(TransparentDraw);
+    static constexpr auto drawListBytes() -> gfx::DeviceSize {
+        return static_cast<gfx::DeviceSize>(kMaxTransparentDraws) * sizeof(TransparentDraw);
     }
-    static constexpr VkBufferUsageFlags kDrawUsage =
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    static constexpr gfx::BufferUsage kDrawUsage =
+        gfx::BufferUsage::Storage;
 
     auto drawDesc() const -> rg::BufferDesc;
     auto drawSlot(uint32_t index) const -> frame::ResourceSlot;
+    auto drawsRef(const Buffer& buffer) const -> DeviceRef<TransparentDraw> {
+        for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+            if (buffer.impl == draws_[i].impl) {
+                return {.slot = drawsSlots_[i], .elem = 0};
+            }
+        }
+        return {};
+    }
 
     auto prepare(const SceneCollection& collection, const CameraInfo& camera, uint32_t slot, float lodThreshold,
                  float viewportHeight) -> uint32_t;
     auto prepare(const InstanceSource& source, const CameraInfo& camera, uint32_t slot, float lodThreshold,
                  float viewportHeight) -> uint32_t;
 
-    void record(rg::RenderGraph& graph, const TransparentRgInputs& in, VkDeviceAddress globals, VkExtent2D extent);
+    void record(rg::RenderGraph& graph, const TransparentRgInputs& in, DeviceRef<GlobalData> globals, gfx::Extent2D extent);
 
    private:
-    void createPipelines(const Context& ctx, Bindless& bindless, VkFormat hdrFormat);
+    void createPipelines(const Context& ctx, Bindless& bindless, gfx::Format hdrFormat);
 
     const Context* ctx_ = nullptr;
     Bindless* bindless_ = nullptr;
     std::array<Buffer, kFramesInFlight> draws_{};
+    std::array<uint32_t, kFramesInFlight> drawsSlots_{0xFFFFFFFFU, 0xFFFFFFFFU};
     std::array<std::vector<uint8_t>, kFramesInFlight> blendModes_{};
     std::array<uint32_t, kFramesInFlight> maxMeshlets_{};
-    vkw::Pipeline copyPipeline_;
-    vkw::Pipeline downsamplePipeline_;
-    std::array<vkw::Pipeline, 6> glassPipelines_{};
+    Pipeline copyPipeline_;
+    Pipeline downsamplePipeline_;
+    std::array<Pipeline, 6> glassPipelines_{};
     // Same fragment body, plus the velocity / reactive attachments.
-    std::array<vkw::Pipeline, 6> glassPipelinesTaa_{};
+    std::array<Pipeline, 6> glassPipelinesTaa_{};
     bool meshShaders_ = false;
-    vkw::Sampler sampler_;
+    Sampler sampler_;
     uint32_t samplerSlot_ = 0;
 };

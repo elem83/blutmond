@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.28)
 project(blutmond VERSION 0.1.0 LANGUAGES CXX)
+if(APPLE)
+    enable_language(OBJC)
+    enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,7 +15,9 @@ if(CCACHE_PROGRAM)
     set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
 endif()
 
-find_program(MOLD_PROGRAM mold)
+if(NOT APPLE)
+    find_program(MOLD_PROGRAM mold)
+endif()
 if(MOLD_PROGRAM)
     include(CheckLinkerFlag)
     check_linker_flag(CXX "-fuse-ld=mold" HAS_MOLD)
@@ -114,30 +120,65 @@ set(BLUTMOND_BC7ENC_SOURCES
     ${bc7enc_rdo_SOURCE_DIR}/bc7enc.cpp
     ${bc7enc_rdo_SOURCE_DIR}/rgbcx.cpp)
 
+set(BLUTMOND_GPU_BACKEND "auto" CACHE STRING "GPU backend: auto|vulkan|metal|dx12")
+if(BLUTMOND_GPU_BACKEND STREQUAL "metal")
+    set(_blutmond_backend metal)
+elseif(BLUTMOND_GPU_BACKEND STREQUAL "dx12")
+    if(NOT WIN32)
+        message(FATAL_ERROR "BLUTMOND_GPU_BACKEND=dx12 requires Windows")
+    endif()
+    message(FATAL_ERROR "BLUTMOND_GPU_BACKEND=dx12 is not implemented yet (see docs/superpowers/plans/2026-12-14-pointer-free-backend.md Task 6)")
+elseif(BLUTMOND_GPU_BACKEND STREQUAL "vulkan" OR BLUTMOND_GPU_BACKEND STREQUAL "auto")
+    set(_blutmond_backend vulkan)
+else()
+    message(FATAL_ERROR "unknown BLUTMOND_GPU_BACKEND '${BLUTMOND_GPU_BACKEND}' (auto|vulkan|metal|dx12)")
+endif()
+if(_blutmond_backend STREQUAL "metal")
+    if(NOT APPLE)
+        message(FATAL_ERROR "BLUTMOND_GPU_BACKEND=metal requires macOS")
+    endif()
+    enable_language(OBJCXX)
+    set(_imgui_backend_src ${imgui_SOURCE_DIR}/backends/imgui_impl_metal.mm)
+else()
+    set(_imgui_backend_src ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+endif()
+
 add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+    ${_imgui_backend_src}
 )
 target_include_directories(imgui SYSTEM PUBLIC
     ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
-target_compile_definitions(imgui PUBLIC
-    VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
-target_link_libraries(imgui PUBLIC glfw volk::volk)
+if(_blutmond_backend STREQUAL "metal")
+    find_library(_metal_framework Metal REQUIRED)
+    target_link_libraries(imgui PUBLIC glfw ${_metal_framework})
+else()
+    target_compile_definitions(imgui PUBLIC
+        VK_NO_PROTOTYPES IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
+    target_link_libraries(imgui PUBLIC glfw volk::volk)
+endif()
 
 function(blutmond_pch target)
-    target_precompile_headers(${target} PRIVATE
-        <volk.h> <vk_mem_alloc.h> <glm/glm.hpp>
-        <vector> <string_view> <string> <memory>)
+    if(_blutmond_backend STREQUAL "metal")
+        target_precompile_headers(${target} PRIVATE
+            <glm/glm.hpp>
+            <vector> <iterator> <string_view> <string> <memory>)
+    else()
+        target_precompile_headers(${target} PRIVATE
+            <volk.h> <vk_mem_alloc.h> <glm/glm.hpp>
+            <vector> <iterator> <string_view> <string> <memory>)
+    endif()
 endfunction()
 
 # core: shader-shared data layouts and CPU scene data, no Vulkan.
 file(GLOB_RECURSE BLUTMOND_CORE_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/shared/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/api/*.cpp)
 add_library(blutmond_core STATIC ${BLUTMOND_CORE_SOURCES})
 blutmond_warnings(blutmond_core)
 target_include_directories(blutmond_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -152,18 +193,34 @@ target_compile_definitions(blutmond_core PUBLIC
     SHADER_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 
 # gfx: Vulkan device context, resources, swapchain, bindless and pipelines.
-file(GLOB BLUTMOND_GFX_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/*.cpp)
-list(FILTER BLUTMOND_GFX_SOURCES EXCLUDE REGEX "/src/gfx/(graph|graph_exec)\\.cpp$")
+file(GLOB BLUTMOND_GFX_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backend/${_blutmond_backend}/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backend/${_blutmond_backend}/*.mm)
+list(FILTER BLUTMOND_GFX_SOURCES EXCLUDE REGEX "/(graph|graph_exec)\\.(cpp|mm)$")
 add_library(blutmond_gfx STATIC ${BLUTMOND_GFX_SOURCES})
 blutmond_warnings(blutmond_gfx)
 blutmond_pch(blutmond_gfx)
 target_include_directories(blutmond_gfx SYSTEM PUBLIC ${stb_SOURCE_DIR})
-target_link_libraries(blutmond_gfx PUBLIC
-    blutmond_core glfw volk::volk GPUOpen::VulkanMemoryAllocator)
+if(_blutmond_backend STREQUAL "metal")
+    find_library(_quartzcore_framework QuartzCore REQUIRED)
+    target_include_directories(blutmond_gfx PRIVATE ${CMAKE_BINARY_DIR}/shaders)
+    target_link_libraries(blutmond_gfx PUBLIC
+        blutmond_core glfw volk::volk GPUOpen::VulkanMemoryAllocator ${_metal_framework} ${_quartzcore_framework})
+    target_compile_definitions(blutmond_gfx PUBLIC BLUTMOND_BACKEND_METAL=1)
+else()
+    target_link_libraries(blutmond_gfx PUBLIC
+        blutmond_core glfw volk::volk GPUOpen::VulkanMemoryAllocator)
+    target_compile_definitions(blutmond_gfx PUBLIC BLUTMOND_BACKEND_VULKAN=1)
+endif()
 
+set(_graph_exec_ext cpp)
+if(_blutmond_backend STREQUAL "metal")
+    set(_graph_exec_ext mm)
+endif()
 add_library(blutmond_rendergraph STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/graph.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/graph_exec.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/gfx/backend/${_blutmond_backend}/graph_exec.${_graph_exec_ext})
 blutmond_warnings(blutmond_rendergraph)
 blutmond_pch(blutmond_rendergraph)
 target_link_libraries(blutmond_rendergraph PUBLIC blutmond_gfx)
@@ -218,11 +275,15 @@ target_link_libraries(blutmond_lib PUBLIC blutmond_scene blutmond_frames imgui)
 option(BLUTMOND_BUILD_APP "Build the standalone blutmond executable" ${PROJECT_IS_TOP_LEVEL})
 if(BLUTMOND_BUILD_APP)
     # app: the CLI, the frame loop and the diagnostics of the standalone binary.
+    set(_host_device_src "")
+    if(_blutmond_backend STREQUAL "vulkan")
+        set(_host_device_src src/gfx/backend/vulkan/host_device.cpp)
+    endif()
     add_executable(blutmond
         src/main.cpp
         src/app.cpp
         src/app_flicker.cpp
-        src/host_device.cpp)
+        ${_host_device_src})
     blutmond_warnings(blutmond)
     target_include_directories(blutmond SYSTEM PRIVATE ${stb_SOURCE_DIR})
     target_link_libraries(blutmond PRIVATE blutmond_lib)
@@ -353,6 +414,37 @@ add_custom_command(
     VERBATIM)
 list(APPEND BLUTMOND_SHADER_SPVS ${CMAKE_BINARY_DIR}/shaders/draw_shadow_depth_raster.spv)
 
+if(_blutmond_backend STREQUAL "metal")
+    find_program(SPIRV_CROSS_EXECUTABLE spirv-cross REQUIRED HINTS /opt/homebrew/bin /usr/local/bin)
+    find_program(XCRUN_EXECUTABLE xcrun REQUIRED)
+    set(_metal_stamps "")
+    foreach(spv IN LISTS BLUTMOND_SHADER_SPVS)
+        get_filename_component(_stem ${spv} NAME)
+        string(REGEX REPLACE "\\.spv$" "" _stem ${_stem})
+        set(_stamp ${CMAKE_BINARY_DIR}/shaders/${_stem}.metal.stamp)
+        add_custom_command(
+            OUTPUT ${_stamp}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/metal_shaders.py
+                    --spv ${spv} --outdir ${CMAKE_BINARY_DIR}/shaders
+                    --spirv-cross ${SPIRV_CROSS_EXECUTABLE} --xcrun ${XCRUN_EXECUTABLE}
+            COMMAND ${CMAKE_COMMAND} -E touch ${_stamp}
+            DEPENDS ${spv} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/metal_shaders.py
+            COMMENT "spirv-cross(metal) ${_stem}"
+            VERBATIM)
+        list(APPEND _metal_stamps ${_stamp})
+    endforeach()
+    add_custom_command(
+        OUTPUT ${CMAKE_BINARY_DIR}/shaders/metal_layouts.hpp
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/metal_layout.py
+                --shaders-dir ${CMAKE_BINARY_DIR}/shaders
+                --shader-src ${CMAKE_CURRENT_SOURCE_DIR}/shaders
+                --output ${CMAKE_BINARY_DIR}/shaders/metal_layouts.hpp
+        DEPENDS ${_metal_stamps} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/metal_layout.py
+        COMMENT "metal_layouts.hpp"
+        VERBATIM)
+    add_custom_target(blutmond_metal_shaders DEPENDS ${CMAKE_BINARY_DIR}/shaders/metal_layouts.hpp)
+    add_dependencies(blutmond_gfx blutmond_metal_shaders)
+endif()
 add_custom_target(blutmond_shaders DEPENDS ${BLUTMOND_SHADER_SPVS})
 if(BLUTMOND_BUILD_APP)
     add_dependencies(blutmond blutmond_shaders)

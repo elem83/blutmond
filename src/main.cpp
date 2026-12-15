@@ -30,7 +30,7 @@ auto runDryRun(const RenderSettings& settings) -> int {
         std::println(stderr, "error: unknown frame builder '{}'", *resolved);
         return 2;
     }
-    const VkExtent2D extent{.width = settings.size ? (*settings.size)[0] : 960U,
+    const gfx::Extent2D extent{.width = settings.size ? (*settings.size)[0] : 960U,
                             .height = settings.size ? (*settings.size)[1] : 540U};
     const frame::SceneFrameCaps caps{.hasTlas = false, .hasScene = !settings.scene.empty(), .hasLights = false};
     SceneRuntime scene(frame::CreateMode::Declare, caps);
@@ -40,10 +40,10 @@ auto runDryRun(const RenderSettings& settings) -> int {
     rg::RenderGraph graph;
     frame::FrameRuntime runtime;
     runtime.frameIndex = 0;
-    runtime.tooling.targetFormat = VK_FORMAT_B8G8R8A8_SRGB;
+    runtime.tooling.targetFormat = gfx::Format::B8G8R8A8Srgb;
     runtime.tooling.targetExtent = extent;
     runtime.tooling.targetPresent = true;
-    runtime.tooling.targetFinalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    runtime.tooling.targetFinalLayout = gfx::ImageState::Present;
     frame::FrameBlackboard blackboard;
     blackboard.setFallbacks(&view.fallbacks());
     frame::GraphBuilder graphBuilder(graph, blackboard, runtime, extent);
@@ -89,7 +89,7 @@ auto runBcCook(const RenderSettings& settings) -> int {
     const scene::CookStats stats =
         scene::cookTextures(paths, settings.maxTextureSize, settings.textureCacheDir, /*pruneDays=*/30);
     std::println("bc-cook: {} encoded, {} skipped, {} failed, {} pruned, {:.1f}s, cache '{}'", stats.encoded,
-                 stats.skipped, stats.failed, stats.pruned, stats.seconds, settings.textureCacheDir);
+                 stats.skipped, stats.failed, stats.pruned, stats.seconds, settings.textureCacheDir.string());
     return stats.failed == 0 ? 0 : 1;
 }
 
