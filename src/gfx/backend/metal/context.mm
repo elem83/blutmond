@@ -15,7 +15,9 @@ auto metalCaps() -> Caps {
     caps.descriptorBindingPartiallyBound = true;
     caps.descriptorBindingSampledImageUpdateAfterBind = true;
     caps.descriptorBindingStorageImageUpdateAfterBind = true;
+    caps.descriptorBindingStorageBufferUpdateAfterBind = true;
     caps.descriptorBindingUpdateUnusedWhilePending = true;
+    caps.fragmentStoresAndAtomics = true;
     caps.shaderSampledImageArrayNonUniformIndexing = true;
     caps.shaderStorageImageArrayNonUniformIndexing = true;
     caps.dynamicRendering = true;

@@ -19,7 +19,9 @@ struct Caps {
     bool descriptorBindingPartiallyBound = false;
     bool descriptorBindingSampledImageUpdateAfterBind = false;
     bool descriptorBindingStorageImageUpdateAfterBind = false;
+    bool descriptorBindingStorageBufferUpdateAfterBind = false;
     bool descriptorBindingUpdateUnusedWhilePending = false;
+    bool fragmentStoresAndAtomics = false;
     bool shaderSampledImageArrayNonUniformIndexing = false;
     bool shaderStorageImageArrayNonUniformIndexing = false;
     bool dynamicRendering = false;
