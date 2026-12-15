@@ -31,7 +31,7 @@ set(_slang_asset "slang-${SLANG_VERSION}-${_slang_os}-${_slang_arch}.tar.gz")
 set(_slang_url "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/${_slang_asset}")
 set(_slang_cache "${CMAKE_BINARY_DIR}/_tools/slang-${SLANG_VERSION}-${_slang_os}-${_slang_arch}")
 
-if(_slang_os STREQUAL "macos" or _slang_os STREQUAL "linux")
+if(_slang_os STREQUAL "macos" OR _slang_os STREQUAL "linux")
     set(_slangc "slangc")
 elseif(_slang_os STREQUAL "windows")
     set(_slangc "slangc.exe")
