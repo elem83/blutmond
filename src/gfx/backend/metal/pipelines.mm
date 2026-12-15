@@ -444,6 +444,7 @@ auto fillArgumentBuffer(const Context& ctx, MetalPipelineImpl& pipeline, Bindles
         }
     }
     if (pipeline.argumentBuffers[slot] != nil) {
+        enqueueResidencyRemoval(pipeline.argumentBuffers[slot]);
         [pipeline.argumentBuffers[slot] release];
     }
     pipeline.argumentBuffers[slot] = [buffer retain];

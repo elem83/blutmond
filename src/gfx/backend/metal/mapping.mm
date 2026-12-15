@@ -1,7 +1,9 @@
 #include "gfx/backend/metal/mapping.hpp"
 
 #include <cassert>
+#include <mutex>
 #include <print>
+#include <vector>
 
 namespace gfx::backend::metal {
 
@@ -28,6 +30,66 @@ void registerResident(const Context& ctx, id object) {
     }
     [impl.residency addAllocation:object];
     [impl.residency commit];
+}
+
+namespace {
+
+id<MTLResidencySet> gResidencySet = nil;
+std::mutex gPendingMutex;
+std::vector<void*> gPendingRemovals;
+
+void enqueueRemoval(void* p) {
+    if (gResidencySet == nil) {
+        return;
+    }
+    std::lock_guard lock(gPendingMutex);
+    CFRetain(p);
+    gPendingRemovals.push_back(p);
+}
+
+auto retainObjResident(id object) -> std::shared_ptr<void> {
+    if (object == nil) {
+        return nullptr;
+    }
+    return std::shared_ptr<void>(const_cast<void*>(CFBridgingRetain(object)), [](void* p) {
+        enqueueRemoval(p);
+        CFRelease(p);
+    });
+}
+
+}  // namespace
+
+void setResidencySet(id<MTLResidencySet> set) {
+    gResidencySet = set;
+}
+
+void enqueueResidencyRemoval(id object) {
+    if (object != nil) {
+        enqueueRemoval(const_cast<void*>((__bridge void*)object));
+    }
+}
+
+void drainResidencyRemovals() {
+    std::vector<void*> pending;
+    {
+        std::lock_guard lock(gPendingMutex);
+        pending.swap(gPendingRemovals);
+    }
+    if (pending.empty()) {
+        return;
+    }
+    if (gResidencySet != nil) {
+        for (void* p : pending) {
+            id object = (__bridge id)p;
+            if ([gResidencySet containsAllocation:object]) {
+                [gResidencySet removeAllocation:object];
+            }
+        }
+        [gResidencySet commit];
+    }
+    for (void* p : pending) {
+        CFRelease(p);
+    }
 }
 
 auto retainObj(id object) -> std::shared_ptr<void> {
@@ -67,7 +129,7 @@ auto mtSampler(const Sampler& sampler) -> id<MTLSamplerState> {
 
 auto makeBufferHandle(MetalBufferImpl impl) -> Buffer {
     Buffer out;
-    out.impl = retainObj(impl.buffer);
+    out.impl = retainObjResident(impl.buffer);
     out.size = impl.buffer != nil ? [impl.buffer length] : 0;
     if (impl.buffer != nil && [impl.buffer storageMode] == MTLStorageModeShared) {
         out.mapped = [impl.buffer contents];
@@ -80,15 +142,15 @@ auto makeBufferHandle(MetalBufferImpl impl) -> Buffer {
 
 auto makeImageHandle(MetalImageImpl impl, const ImageDesc& desc) -> Image {
     Image out;
-    out.impl = retainObj(impl.texture);
+    out.impl = retainObjResident(impl.texture);
     out.desc = desc;
-    out.view.impl = retainObj(impl.texture);
+    out.view.impl = retainObjResident(impl.texture);
     return out;
 }
 
 auto makeViewHandle(MetalViewImpl impl) -> ImageView {
     ImageView out;
-    out.impl = retainObj(impl.texture);
+    out.impl = retainObjResident(impl.texture);
     return out;
 }
 

@@ -59,6 +59,7 @@ auto createContext(const ContextConfig& config, GLFWwindow* windowOrNull) -> Con
         std::exit(1);
     }
     [impl->queue4 addResidencySet:impl->residency];
+    backend::metal::setResidencySet(impl->residency);
     Context ctx;
     ctx.impl = std::shared_ptr<void>(impl.release(), [](void* p) { delete static_cast<backend::metal::MetalContextImpl*>(p); });
     ctx.features = metalCaps();
@@ -127,8 +128,14 @@ auto waitMTL4Idle(backend::metal::MetalContextImpl& impl, bool blocking) -> bool
     [opts addFeedbackHandler:^(id<MTL4CommitFeedback>) { signalSemaphore(done); }];
     id<MTL4CommandBuffer> buffers[1] = {buffer};
     [impl.queue4 commit:buffers count:1 options:opts];
-    const long rc = blocking ? dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER)
-                             : dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 0));
+    long rc = 1;
+    if (blocking) {
+        rc = dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    } else {
+        for (int i = 0; i < 50 && rc != 0; ++i) {
+            rc = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_MSEC));
+        }
+    }
     dispatch_release(done);
     return rc == 0;
 }
@@ -144,6 +151,7 @@ void waitIdle(const Context& ctx) {
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
     dispatch_release(done);
     waitMTL4Idle(impl, true);
+    backend::metal::drainResidencyRemovals();
 }
 
 auto tryWaitIdle(const Context& ctx) -> bool {
@@ -152,7 +160,10 @@ auto tryWaitIdle(const Context& ctx) -> bool {
     id<MTLCommandBuffer> buffer = [impl.queue commandBuffer];
     [buffer addCompletedHandler:^(id<MTLCommandBuffer>) { signalSemaphore(done); }];
     [buffer commit];
-    const long rc = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 0));
+    long rc = 1;
+    for (int i = 0; i < 50 && rc != 0; ++i) {
+        rc = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_MSEC));
+    }
     dispatch_release(done);
     if (rc != 0) {
         return false;
