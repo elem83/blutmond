@@ -106,7 +106,10 @@ struct FeatureChain {
         s.descriptorBindingPartiallyBound = v12.descriptorBindingPartiallyBound != VK_FALSE;
         s.descriptorBindingSampledImageUpdateAfterBind = v12.descriptorBindingSampledImageUpdateAfterBind != VK_FALSE;
         s.descriptorBindingStorageImageUpdateAfterBind = v12.descriptorBindingStorageImageUpdateAfterBind != VK_FALSE;
+        s.descriptorBindingStorageBufferUpdateAfterBind =
+            v12.descriptorBindingStorageBufferUpdateAfterBind != VK_FALSE;
         s.descriptorBindingUpdateUnusedWhilePending = v12.descriptorBindingUpdateUnusedWhilePending != VK_FALSE;
+        s.fragmentStoresAndAtomics = f2.features.fragmentStoresAndAtomics != VK_FALSE;
         s.shaderSampledImageArrayNonUniformIndexing = v12.shaderSampledImageArrayNonUniformIndexing != VK_FALSE;
         s.shaderStorageImageArrayNonUniformIndexing = v12.shaderStorageImageArrayNonUniformIndexing != VK_FALSE;
         s.dynamicRendering = v13.dynamicRendering != VK_FALSE;
@@ -138,7 +141,9 @@ struct FeatureChain {
         v12.descriptorBindingPartiallyBound = b(s.descriptorBindingPartiallyBound);
         v12.descriptorBindingSampledImageUpdateAfterBind = b(s.descriptorBindingSampledImageUpdateAfterBind);
         v12.descriptorBindingStorageImageUpdateAfterBind = b(s.descriptorBindingStorageImageUpdateAfterBind);
+        v12.descriptorBindingStorageBufferUpdateAfterBind = b(s.descriptorBindingStorageBufferUpdateAfterBind);
         v12.descriptorBindingUpdateUnusedWhilePending = b(s.descriptorBindingUpdateUnusedWhilePending);
+        f2.features.fragmentStoresAndAtomics = b(s.fragmentStoresAndAtomics);
         v12.shaderSampledImageArrayNonUniformIndexing = b(s.shaderSampledImageArrayNonUniformIndexing);
         v12.shaderStorageImageArrayNonUniformIndexing = b(s.shaderStorageImageArrayNonUniformIndexing);
         v13.dynamicRendering = b(s.dynamicRendering);
@@ -336,7 +341,9 @@ auto allRequiredFeatures() -> Caps {
     s.descriptorBindingPartiallyBound = true;
     s.descriptorBindingSampledImageUpdateAfterBind = true;
     s.descriptorBindingStorageImageUpdateAfterBind = true;
+    s.descriptorBindingStorageBufferUpdateAfterBind = true;
     s.descriptorBindingUpdateUnusedWhilePending = true;
+    s.fragmentStoresAndAtomics = true;
     s.shaderSampledImageArrayNonUniformIndexing = true;
     s.shaderStorageImageArrayNonUniformIndexing = true;
     s.dynamicRendering = true;
@@ -363,7 +370,9 @@ auto missingFeatures(const Caps& f) -> std::vector<std::string> {
     need(f.descriptorBindingPartiallyBound, "descriptorBindingPartiallyBound");
     need(f.descriptorBindingSampledImageUpdateAfterBind, "descriptorBindingSampledImageUpdateAfterBind");
     need(f.descriptorBindingStorageImageUpdateAfterBind, "descriptorBindingStorageImageUpdateAfterBind");
+    need(f.descriptorBindingStorageBufferUpdateAfterBind, "descriptorBindingStorageBufferUpdateAfterBind");
     need(f.descriptorBindingUpdateUnusedWhilePending, "descriptorBindingUpdateUnusedWhilePending");
+    need(f.fragmentStoresAndAtomics, "fragmentStoresAndAtomics");
     need(f.shaderSampledImageArrayNonUniformIndexing, "shaderSampledImageArrayNonUniformIndexing");
     need(f.shaderStorageImageArrayNonUniformIndexing, "shaderStorageImageArrayNonUniformIndexing");
     need(f.dynamicRendering, "dynamicRendering");
@@ -702,6 +711,7 @@ auto adoptContext(const ContextConfig& config) -> Context {
                         "group (runtimeDescriptorArray, descriptorBindingPartiallyBound, "
                         "descriptorBindingSampledImageUpdateAfterBind, "
                         "descriptorBindingStorageImageUpdateAfterBind, "
+                        "descriptorBindingStorageBufferUpdateAfterBind, "
                         "descriptorBindingUpdateUnusedWhilePending); vkCreateDescriptorSetLayout returned "
                         "{}. Enable allRequiredFeatures() at vkCreateDevice.",
                         static_cast<int>(probed)));

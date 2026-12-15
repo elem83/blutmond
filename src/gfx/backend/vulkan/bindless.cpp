@@ -50,6 +50,7 @@ auto clampedLimits(const gfx::Context& ctx) -> Limits {
                  "bindless: {} failed (VkResult {}): the device was not created with the descriptor-indexing "
                  "feature group (runtimeDescriptorArray, descriptorBindingPartiallyBound, "
                  "descriptorBindingSampledImageUpdateAfterBind, descriptorBindingStorageImageUpdateAfterBind, "
+                 "descriptorBindingStorageBufferUpdateAfterBind, "
                  "descriptorBindingUpdateUnusedWhilePending). Enable allRequiredFeatures() at vkCreateDevice.",
                  what, static_cast<int>(result));
     std::exit(static_cast<int>(result));
