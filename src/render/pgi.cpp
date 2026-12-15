@@ -235,8 +235,8 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<Global
         graph.addPass("pgi_clear", std::move(usages), [this](gfx::CommandEncoder& cmd, const rg::PassContext&) {
             const gfx::SubresourceRange range{
                 .aspect = gfx::Aspect::Color, .mipLevelCount = 1, .layerCount = 1};
-            cmd.clearColorImage(irradiance, gfx::ImageState::TransferDst, {0.0F, 0.0F, 0.0F, 0.0F}, {range});
-            cmd.clearColorImage(visibility, gfx::ImageState::TransferDst, {0.0F, 0.0F, 0.0F, 0.0F}, {range});
+            cmd.clearColorImage(irradiance, gfx::ImageState::TransferDst, {0.0F, 0.0F, 0.0F, 0.0F}, std::array{range});
+            cmd.clearColorImage(visibility, gfx::ImageState::TransferDst, {0.0F, 0.0F, 0.0F, 0.0F}, std::array{range});
             cmd.fillBuffer(probes_, 0, gfx::kWholeSize, 0);
         });
     }
@@ -374,13 +374,13 @@ void Pgi::dumpStats(UploadContext& upload, const glm::vec3& focus, float radius,
         "pgi_dump", std::move(usages),
         [&](gfx::CommandEncoder& cmd, const rg::PassContext&) {
             cmd.copyImageToBuffer(irradiance, gfx::ImageState::TransferSrc, irrBuf,
-                                  {gfx::BufferImageCopy{.aspect = gfx::Aspect::Color,
+                                  std::array{gfx::BufferImageCopy{.aspect = gfx::Aspect::Color,
                                                         .layerCount = 1,
                                                         .extent = irradiance.desc.extent}});
-            cmd.copyBuffer(stateBuf, probes_, {gfx::BufferCopy{.size = probes_.size}});
-            cmd.copyBuffer(traceBuf, trace_, {gfx::BufferCopy{.size = trace_.size}});
+            cmd.copyBuffer(stateBuf, probes_, std::array{gfx::BufferCopy{.size = probes_.size}});
+            cmd.copyBuffer(traceBuf, trace_, std::array{gfx::BufferCopy{.size = trace_.size}});
             cmd.pipelineBarriers({}, {},
-                                 {gfx::MemoryBarrier{.srcStage = gfx::Stage::AllTransfer,
+                                 std::array{gfx::MemoryBarrier{.srcStage = gfx::Stage::AllTransfer,
                                                      .srcAccess = gfx::Access::TransferWrite,
                                                      .dstStage = gfx::Stage::Host,
                                                      .dstAccess = gfx::Access::HostRead}});

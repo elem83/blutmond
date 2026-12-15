@@ -91,7 +91,7 @@ class StoragePool {
 void asBuildBarrier(gfx::CommandEncoder& cmd) {
     cmd.pipelineBarriers(
         {}, {},
-        {gfx::MemoryBarrier{.srcStage = gfx::Stage::AccelerationStructureBuild,
+        std::array{gfx::MemoryBarrier{.srcStage = gfx::Stage::AccelerationStructureBuild,
                             .srcAccess = kAsWrite,
                             .dstStage = gfx::Stage::AccelerationStructureBuild,
                             .dstAccess = kAsRead | kAsWrite}});
@@ -370,7 +370,7 @@ void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const 
     dyn.blas = gfx::createAccelerationStructure(*ctx_, dyn.storage, 0, sizes.accelerationStructureSize,
                                                 gfx::AccelerationStructureType::BottomLevel);
     upload_->immediateSubmit([&](gfx::CommandEncoder& cmd) {
-        cmd.buildAccelerationStructures({gfx::AccelerationStructureBuildDesc{
+        cmd.buildAccelerationStructures(std::array{gfx::AccelerationStructureBuildDesc{
             .dst = dyn.blas,
             .scratch = alignUp(dynScratch_.addr, scratchAlign),
             .update = true,
@@ -488,7 +488,7 @@ void RtScene::recordSkinCompute(rg::RenderGraph& graph) {
                       cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
                       cmd.dispatch(jobCount, groupsY, 1);
 cmd.pipelineBarriers({}, {},
-                                 {gfx::MemoryBarrier{.srcStage = gfx::Stage::ComputeShader,
+                                 std::array{gfx::MemoryBarrier{.srcStage = gfx::Stage::ComputeShader,
                                                      .srcAccess = gfx::Access::ShaderWrite,
                                                      .dstStage = gfx::Stage::AccelerationStructureBuild,
                                                      .dstAccess = gfx::Access::AccelerationStructureRead}});
@@ -565,7 +565,7 @@ auto RtScene::recordBlasRefit(rg::RenderGraph& graph) -> std::vector<rg::BufferH
                       }
                       cmd.buildAccelerationStructures(builds);
 cmd.pipelineBarriers({}, {},
-                                 {gfx::MemoryBarrier{.srcStage = gfx::Stage::AccelerationStructureBuild,
+                                 std::array{gfx::MemoryBarrier{.srcStage = gfx::Stage::AccelerationStructureBuild,
                                                      .srcAccess = gfx::Access::AccelerationStructureWrite,
                                                      .dstStage = gfx::Stage::AccelerationStructureBuild,
                                                      .dstAccess = gfx::Access::AccelerationStructureRead | gfx::Access::AccelerationStructureWrite}});

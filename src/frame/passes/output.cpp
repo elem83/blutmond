@@ -86,7 +86,7 @@ void presentPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSe
             };
             c.blitImage(ctx.image(ldr), gfx::ImageState::TransferSrc, *targetImage, gfx::ImageState::TransferDst,
                         scaled && filterableColorFormat(targetFormat) ? gfx::Filter::Linear : gfx::Filter::Nearest,
-                        {region});
+                        std::array{region});
         },
         {.sideEffect = true});
 

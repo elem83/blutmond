@@ -572,9 +572,9 @@ auto Renderer::readExposureState(const uint64_t frameIndex) -> AutoExposureState
         view_->resources().temporalBuffer(frame::view_keys::kExposureState, frame::TemporalRole::Read);
     gfx::waitIdle(ctx);
     upload_->immediateSubmit([&](gfx::CommandEncoder& cmd) {
-        cmd.copyBuffer(readback, *source, {gfx::BufferCopy{.size = sizeof(AutoExposureState)}});
+        cmd.copyBuffer(readback, *source, std::array{gfx::BufferCopy{.size = sizeof(AutoExposureState)}});
         cmd.pipelineBarriers({}, {},
-                             {gfx::MemoryBarrier{.srcStage = gfx::Stage::Transfer,
+                             std::array{gfx::MemoryBarrier{.srcStage = gfx::Stage::Transfer,
                                                  .srcAccess = gfx::Access::TransferWrite,
                                                  .dstStage = gfx::Stage::Host,
                                                  .dstAccess = gfx::Access::HostRead}});
