@@ -5,6 +5,7 @@
 #include "../../src/shared/transparent.inl"
 #include "../../src/shared/skinjob.inl"
 #include "../../src/shared/exposure.inl"
+#include "../../src/shared/imgui_vertex.inl"
 
 [[vk::binding(4, 0)]] RWStructuredBuffer<Readback> bmReadbacks[64];
 [[vk::binding(5, 0)]] RWStructuredBuffer<GlobalData> bmGlobalsHeap[64];
@@ -52,6 +53,7 @@ GlobalData bmLoadGlobalsElem(BMRef r, uint i)
 [[vk::binding(38, 0)]] StructuredBuffer<CsmCullMeshesPush> bmCsmCullMeshes[64];
 [[vk::binding(39, 0)]] StructuredBuffer<CsmCullMeshletsPush> bmCsmCullMeshlets[64];
 [[vk::binding(40, 0)]] StructuredBuffer<CsmDrawPush> bmCsmDraws[64];
+[[vk::binding(41, 0)]] StructuredBuffer<ImGuiVertex> bmImguiVerts[64];
 
 GPUMesh bmLoadMesh(BMRef r, uint i)
 {
@@ -407,4 +409,9 @@ void bmStoreMeshInstance(BMRef r, uint i, MeshInstance v)
 void bmStoreProbeState(BMRef r, uint i, PgiProbeState v)
 {
     bmProbes[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+}
+
+ImGuiVertex bmLoadImguiVertex(BMRef r, uint i)
+{
+    return bmImguiVerts[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
