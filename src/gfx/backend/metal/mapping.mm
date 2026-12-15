@@ -57,7 +57,7 @@ auto retainObjResident(id object) -> std::shared_ptr<void> {
     });
 }
 
-}  // namespace
+}
 
 void setResidencySet(id<MTLResidencySet> set) {
     gResidencySet = set;

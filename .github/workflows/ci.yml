@@ -15,8 +15,6 @@ jobs:
         run: cmake --preset macos-metal
       - name: Build
         run: cmake --build --preset macos-metal -j 4 --target blutmond
-      # Screenshot runs need the cube asset from the sibling onora repo;
-      # onora's CI (which checks out both) owns the runtime gate.
 
   macos-vulkan:
     runs-on: macos-14
@@ -54,7 +52,3 @@ jobs:
         run: cmake --preset windows-vulkan
       - name: Build
         run: cmake --build --preset windows-vulkan -j 4 --target blutmond
-
-  # windows-dx12: preset exists (windows-dx12) but the DX12 backend is not
-  # implemented yet (plan Task 6); configure intentionally fails with a
-  # clear diagnostic. Add the job here once src/gfx/backend/dx12/ lands.
