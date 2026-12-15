@@ -26,7 +26,7 @@ auto metalCaps() -> Caps {
     caps.maxSubgroupSize = 32;
     caps.requiredSubgroupSizeStages = Stage::ComputeShader;
     caps.shaderDemoteToHelperInvocation = true;
-    caps.csmShadow = false;
+    caps.csmShadow = true;
     return caps;
 }
 
