@@ -44,6 +44,11 @@ struct MetalFenceImpl {
     dispatch_semaphore_t semaphore = nullptr;
 };
 
+struct MetalAdopted {
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+};
+
 struct MetalTimestampPoolImpl {
     uint32_t count = 0;
     std::vector<uint64_t> values;
@@ -73,5 +78,7 @@ auto makeBufferHandle(MetalBufferImpl impl) -> Buffer;
 auto makeImageHandle(MetalImageImpl impl, const ImageDesc& desc) -> Image;
 auto makeViewHandle(MetalViewImpl impl) -> ImageView;
 auto makeSamplerHandle(MetalSamplerImpl impl) -> Sampler;
+
+auto makeAdoptedMetal(void* device, void* queue) -> std::shared_ptr<void>;
 
 }

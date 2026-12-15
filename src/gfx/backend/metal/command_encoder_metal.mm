@@ -68,6 +68,8 @@ MetalCommandEncoder::MetalCommandEncoder(const Context& ctx, Bindless* bindless)
     tableDesc.maxTextureBindCount = 0;
     tableDesc.maxSamplerStateBindCount = 0;
     table_ = [[impl.device newArgumentTableWithDescriptor:tableDesc error:nil] retain];
+    tableVert_ = [[impl.device newArgumentTableWithDescriptor:tableDesc error:nil] retain];
+    tableFrag_ = [[impl.device newArgumentTableWithDescriptor:tableDesc error:nil] retain];
     fence_ = [[impl.device newFence] retain];
 }
 
@@ -79,6 +81,12 @@ MetalCommandEncoder::~MetalCommandEncoder() {
     }
     if (table_ != nil) {
         [table_ release];
+    }
+    if (tableVert_ != nil) {
+        [tableVert_ release];
+    }
+    if (tableFrag_ != nil) {
+        [tableFrag_ release];
     }
     if (fence_ != nil) {
         [fence_ release];
@@ -139,11 +147,28 @@ void MetalCommandEncoder::applyBindings() {
     if (!bindlessRequested_ || bindless_ == nullptr || pipelineImpl_ == nullptr) {
         return;
     }
-    id<MTLBuffer> buffer = fillArgumentBuffer(*ctx_, *pipelineImpl_, *bindless_, argumentParity_);
-    if (buffer == nil) {
-        return;
+    const bool staged = pipelineImpl_->renderState != nil &&
+                        (!pipelineImpl_->vertLayoutKey.empty() || !pipelineImpl_->fragLayoutKey.empty());
+    id<MTLBuffer> buffer = nil;
+    id<MTLBuffer> vertBuffer = nil;
+    id<MTLBuffer> fragBuffer = nil;
+    if (staged) {
+        vertBuffer = fillStageArgumentBuffer(*ctx_, pipelineImpl_->vertLayoutKey, pipelineImpl_->vertArgumentFunction,
+                                             pipelineImpl_->vertArgumentEncoder, pipelineImpl_->vertArgumentBuffers,
+                                             pipelineImpl_->vertArgumentGeneration, *bindless_, argumentParity_);
+        fragBuffer = fillStageArgumentBuffer(*ctx_, pipelineImpl_->fragLayoutKey, pipelineImpl_->fragArgumentFunction,
+                                             pipelineImpl_->fragArgumentEncoder, pipelineImpl_->fragArgumentBuffers,
+                                             pipelineImpl_->fragArgumentGeneration, *bindless_, argumentParity_);
+        if (vertBuffer == nil && fragBuffer == nil) {
+            return;
+        }
+    } else {
+        buffer = fillArgumentBuffer(*ctx_, *pipelineImpl_, *bindless_, argumentParity_);
+        if (buffer == nil) {
+            return;
+        }
+        [table_ setAddress:[buffer gpuAddress] atIndex:0];
     }
-    [table_ setAddress:[buffer gpuAddress] atIndex:0];
     if (pushDirtyCompute_ || pushDirtyRender_) {
         ensurePushPool();
         if (!pushData_.empty()) {
@@ -151,7 +176,12 @@ void MetalCommandEncoder::applyBindings() {
                 pushPoolUsed_ = 0;
             }
             std::memcpy(static_cast<std::byte*>([pushPool_ contents]) + pushPoolUsed_, pushData_.data(), pushData_.size());
-            [table_ setAddress:[pushPool_ gpuAddress] + pushPoolUsed_ atIndex:1];
+            const NSUInteger pushAddress = [pushPool_ gpuAddress] + pushPoolUsed_;
+            [table_ setAddress:pushAddress atIndex:1];
+            if (staged) {
+                [tableVert_ setAddress:pushAddress atIndex:1];
+                [tableFrag_ setAddress:pushAddress atIndex:1];
+            }
             pushPoolUsed_ += (pushData_.size() + 255) & ~NSUInteger{255};
         }
         pushDirtyCompute_ = false;
@@ -161,7 +191,18 @@ void MetalCommandEncoder::applyBindings() {
         [computeEnc_ setArgumentTable:table_];
     }
     if (renderEnc_ != nil) {
-        [renderEnc_ setArgumentTable:table_ atStages:(MTLRenderStageVertex | MTLRenderStageFragment)];
+        if (staged) {
+            if (vertBuffer != nil) {
+                [tableVert_ setAddress:[vertBuffer gpuAddress] atIndex:0];
+                [renderEnc_ setArgumentTable:tableVert_ atStages:MTLRenderStageVertex];
+            }
+            if (fragBuffer != nil) {
+                [tableFrag_ setAddress:[fragBuffer gpuAddress] atIndex:0];
+                [renderEnc_ setArgumentTable:tableFrag_ atStages:MTLRenderStageFragment];
+            }
+        } else {
+            [renderEnc_ setArgumentTable:table_ atStages:(MTLRenderStageVertex | MTLRenderStageFragment)];
+        }
     }
 }
 
