@@ -12,12 +12,12 @@
 
 GlobalData bmLoadGlobals(BMRef r)
 {
-    return bmGlobalsHeap[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+    return bmGlobalsHeap[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 GlobalData bmLoadGlobalsElem(BMRef r, uint i)
 {
-    return bmGlobalsHeap[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmGlobalsHeap[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 [[vk::binding(6, 0)]] StructuredBuffer<GPUMesh> bmMeshes[64];
@@ -57,42 +57,42 @@ GlobalData bmLoadGlobalsElem(BMRef r, uint i)
 
 GPUMesh bmLoadMesh(BMRef r, uint i)
 {
-    return bmMeshes[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmMeshes[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 GPUMaterial bmLoadMaterial(BMRef r, uint i)
 {
-    return bmMaterials[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmMaterials[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 Transform3x4 bmLoadTransform(BMRef r, uint i)
 {
-    return bmTransforms[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmTransforms[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 uint bmLoadUint(BMRef r, uint i)
 {
-    return bmUints[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmUints[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 float4 bmLoadFloat4(BMRef r, uint i)
 {
-    return bmFloat4s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmFloat4s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 void bmStoreFloat4(BMRef r, uint i, float4 v)
 {
-    bmFloat4s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmFloat4s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 float3 bmLoadFloat3(BMRef r, uint i)
 {
-    return bmFloat3s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmFloat3s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 float bmLoadFloat(BMRef r, uint i)
 {
-    return bmFloats[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmFloats[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 bool bmIsNull(BMRef r)
@@ -102,316 +102,316 @@ bool bmIsNull(BMRef r)
 
 void bmReadbackAddMeshesFrustum(BMRef r, uint v)
 {
-    InterlockedAdd(bmReadbacks[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshes_culled_frustum, v);
+    InterlockedAdd(bmReadbacks[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshes_culled_frustum, v);
 }
 
 void bmReadbackAddMeshesOcclusion(BMRef r, uint v)
 {
-    InterlockedAdd(bmReadbacks[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshes_culled_occlusion, v);
+    InterlockedAdd(bmReadbacks[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshes_culled_occlusion, v);
 }
 
 void bmReadbackAddMeshletsFrustum(BMRef r, uint v)
 {
-    InterlockedAdd(bmReadbacks[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshlets_culled_frustum, v);
+    InterlockedAdd(bmReadbacks[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshlets_culled_frustum, v);
 }
 
 void bmReadbackAddMeshletsOcclusion(BMRef r, uint v)
 {
-    InterlockedAdd(bmReadbacks[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshlets_culled_occlusion, v);
+    InterlockedAdd(bmReadbacks[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].meshlets_culled_occlusion, v);
 }
 
 void bmReadbackAddTrianglesOcclusion(BMRef r, uint v)
 {
-    InterlockedAdd(bmReadbacks[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].triangles_culled_occlusion, v);
+    InterlockedAdd(bmReadbacks[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].triangles_culled_occlusion, v);
 }
 
 Meshlet bmLoadMeshlet(BMRef r, uint i)
 {
-    return bmMeshlets[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmMeshlets[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 BoundingSphere bmLoadSphere(BMRef r, uint i)
 {
-    return bmSpheres[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmSpheres[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 Aabb bmLoadAabb(BMRef r, uint i)
 {
-    return bmAabbs[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmAabbs[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 float2 bmLoadFloat2(BMRef r, uint i)
 {
-    return bmFloat2s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmFloat2s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 uint4 bmLoadUint4(BMRef r, uint i)
 {
-    return bmUint4s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmUint4s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 uint2 bmLoadUint2(BMRef r, uint i)
 {
-    return bmUint2s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmUint2s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 void bmStoreUint2(BMRef r, uint i, uint2 v)
 {
-    bmUint2s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmUint2s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 void bmStoreUint(BMRef r, uint i, uint v)
 {
-    bmUints[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmUints[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 uint bmAtomicAddUint(BMRef r, uint i, uint v)
 {
     uint orig = 0;
-    InterlockedAdd(bmUints[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i], v, orig);
+    InterlockedAdd(bmUints[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i], v, orig);
     return orig;
 }
 
 uint bmAtomicOrUint(BMRef r, uint i, uint v)
 {
     uint orig = 0;
-    InterlockedOr(bmUints[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i], v, orig);
+    InterlockedOr(bmUints[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i], v, orig);
     return orig;
 }
 
 uint bmAtomicExchangeUint(BMRef r, uint i, uint v)
 {
     uint orig = 0;
-    InterlockedExchange(bmUints[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i], v, orig);
+    InterlockedExchange(bmUints[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i], v, orig);
     return orig;
 }
 
 void bmStoreFloat(BMRef r, uint i, float v)
 {
-    bmFloats[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmFloats[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 void bmStoreFloat3(BMRef r, uint i, float3 v)
 {
-    bmFloat3s[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmFloat3s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 MeshInstance bmLoadMeshInstance(BMRef r, uint i)
 {
-    return bmMeshInstances[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmMeshInstances[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 MeshletInstance bmLoadMeshletInstance(BMRef r, uint i)
 {
-    return bmMeshletInstances[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmMeshletInstances[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 void bmStoreMeshletInstance(BMRef r, uint i, MeshletInstance v)
 {
-    bmMeshletInstances[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmMeshletInstances[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 MeshInstancesHead bmLoadMeshInstancesHead(BMRef r)
 {
-    return bmMeshInstancesHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+    return bmMeshInstancesHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 WorkExpansionHead bmLoadWorkHead(BMRef r)
 {
-    return bmWorkHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+    return bmWorkHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 uint bmWorkAddThreadCount(BMRef r, uint v)
 {
     uint orig = 0;
-    InterlockedAdd(bmWorkHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].thread_count, v, orig);
+    InterlockedAdd(bmWorkHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].thread_count, v, orig);
     return orig;
 }
 
 uint bmWorkAddArgCount(BMRef r, uint v)
 {
     uint orig = 0;
-    InterlockedAdd(bmWorkHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].arg_count, v, orig);
+    InterlockedAdd(bmWorkHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].arg_count, v, orig);
     return orig;
 }
 
 void bmWorkMaxDispatchX(BMRef r, uint v)
 {
     uint orig = 0;
-    InterlockedMax(bmWorkHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].dispatchX, v, orig);
+    InterlockedMax(bmWorkHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].dispatchX, v, orig);
 }
 
 MeshletInstancesHead bmLoadMeshletHead(BMRef r)
 {
-    return bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+    return bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 uint bmMeshletHeadAddCount(BMRef r, uint v)
 {
     uint orig = 0;
-    InterlockedAdd(bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].count, v, orig);
+    InterlockedAdd(bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].count, v, orig);
     return orig;
 }
 
 void bmMeshletHeadOrOverflow(BMRef r, uint v)
 {
     uint orig = 0;
-    InterlockedOr(bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].overflow, v, orig);
+    InterlockedOr(bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].overflow, v, orig);
 }
 
 uint bmMeshletHeadAddListCount(BMRef r, uint list, uint v)
 {
     uint orig = 0;
-    InterlockedAdd(bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].list_count[list], v, orig);
+    InterlockedAdd(bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].list_count[list], v, orig);
     return orig;
 }
 
 void bmMeshletHeadSetListCount(BMRef r, uint list, uint v)
 {
-    bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].list_count[list] = v;
+    bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].list_count[list] = v;
 }
 
 void bmMeshletHeadSetCount(BMRef r, uint v)
 {
-    bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].count = v;
+    bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].count = v;
 }
 
 void bmMeshletHeadSetPassBegin(BMRef r, uint list, uint v)
 {
-    bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].pass_begin[list] = v;
+    bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].pass_begin[list] = v;
 }
 
 void bmStoreDrawCommand(BMRef r, uint i, VisbufferDrawCommand v)
 {
-    bmDrawCommands[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmDrawCommands[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 CsmData bmLoadCsmData(BMRef r)
 {
-    return bmCsmDatas[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+    return bmCsmDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 AutoExposureState bmLoadExposureState(BMRef r)
 {
-    return bmExposureStates[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+    return bmExposureStates[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 void bmStoreExposureState(BMRef r, AutoExposureState v)
 {
-    bmExposureStates[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem] = v;
+    bmExposureStates[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem] = v;
 }
 
 PgiData bmLoadPgiData(BMRef r)
 {
-    return bmPgiDatas[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+    return bmPgiDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 PgiProbeState bmLoadProbeState(BMRef r, uint i)
 {
-    return bmProbes[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmProbes[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 GpuLight bmLoadLight(BMRef r, uint i)
 {
-    return bmLights[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmLights[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 RtInstance bmLoadRtInstance(BMRef r, uint i)
 {
-    return bmRtInstances[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmRtInstances[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 TransparentDraw bmLoadTransparentDraw(BMRef r, uint i)
 {
-    return bmTransparentDraws[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmTransparentDraws[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 SkinJob bmLoadSkinJob(BMRef r, uint i)
 {
-    return bmSkinJobs[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmSkinJobs[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 CameraInfo bmLoadCamera(BMRef r, uint i)
 {
-    return bmCameras[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmCameras[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 GPUScenePointers bmLoadScenePointersElem(BMRef r, uint i)
 {
-    return bmScenePointers[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmScenePointers[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 LightsRegion bmLoadLightsRegionElem(BMRef r, uint i)
 {
-    return bmLightsRegions[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmLightsRegions[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 CsmCullMeshesPush bmLoadCsmCullMeshesElem(BMRef r, uint i)
 {
-    return bmCsmCullMeshes[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmCsmCullMeshes[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 CsmCullMeshletsPush bmLoadCsmCullMeshletsElem(BMRef r, uint i)
 {
-    return bmCsmCullMeshlets[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmCsmCullMeshlets[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 CsmDrawPush bmLoadCsmDrawElem(BMRef r, uint i)
 {
-    return bmCsmDraws[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmCsmDraws[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 MeshInstancesHead bmLoadMeshInstancesHeadElem(BMRef r, uint i)
 {
-    return bmMeshInstancesHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmMeshInstancesHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 WorkExpansionHead bmLoadWorkHeadElem(BMRef r, uint i)
 {
-    return bmWorkHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmWorkHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 MeshletInstancesHead bmLoadMeshletHeadElem(BMRef r, uint i)
 {
-    return bmMeshletHeads[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmMeshletHeads[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 VisbufferDrawCommand bmLoadDrawCommand(BMRef r, uint i)
 {
-    return bmDrawCommands[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmDrawCommands[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 Readback bmLoadReadback(BMRef r, uint i)
 {
-    return bmReadbacks[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmReadbacks[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 AutoExposureState bmLoadExposureStateElem(BMRef r, uint i)
 {
-    return bmExposureStates[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmExposureStates[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 PgiData bmLoadPgiDataElem(BMRef r, uint i)
 {
-    return bmPgiDatas[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmPgiDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 CsmData bmLoadCsmDataElem(BMRef r, uint i)
 {
-    return bmCsmDatas[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmCsmDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
 void bmStoreMeshInstance(BMRef r, uint i, MeshInstance v)
 {
-    bmMeshInstances[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmMeshInstances[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 void bmStoreProbeState(BMRef r, uint i, PgiProbeState v)
 {
-    bmProbes[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
+    bmProbes[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i] = v;
 }
 
 ImGuiVertex bmLoadImguiVertex(BMRef r, uint i)
 {
-    return bmImguiVerts[(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+    return bmImguiVerts[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }

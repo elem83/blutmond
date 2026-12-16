@@ -20,6 +20,7 @@ auto metalCaps() -> Caps {
     caps.fragmentStoresAndAtomics = true;
     caps.shaderSampledImageArrayNonUniformIndexing = true;
     caps.shaderStorageImageArrayNonUniformIndexing = true;
+    caps.shaderStorageBufferArrayNonUniformIndexing = true;
     caps.dynamicRendering = true;
     caps.synchronization2 = true;
     caps.subgroupSizeControl = true;
@@ -101,6 +102,8 @@ auto missingFeatures(const Caps& features) -> std::vector<std::string> {
           "shaderSampledImageArrayNonUniformIndexing");
     check(features.shaderStorageImageArrayNonUniformIndexing, required.shaderStorageImageArrayNonUniformIndexing,
           "shaderStorageImageArrayNonUniformIndexing");
+    check(features.shaderStorageBufferArrayNonUniformIndexing, required.shaderStorageBufferArrayNonUniformIndexing,
+          "shaderStorageBufferArrayNonUniformIndexing");
     check(features.dynamicRendering, required.dynamicRendering, "dynamicRendering");
     check(features.subgroupSizeControl, required.subgroupSizeControl, "subgroupSizeControl");
     if (required.subgroupSizeControl && features.subgroupSizeControl &&
@@ -120,6 +123,7 @@ auto allRequiredFeatures() -> Caps {
     caps.descriptorBindingStorageImageUpdateAfterBind = true;
     caps.shaderSampledImageArrayNonUniformIndexing = true;
     caps.shaderStorageImageArrayNonUniformIndexing = true;
+    caps.shaderStorageBufferArrayNonUniformIndexing = true;
     caps.dynamicRendering = true;
     caps.subgroupSizeControl = true;
     return caps;
