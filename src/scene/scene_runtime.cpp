@@ -1900,7 +1900,7 @@ auto SceneRuntime::load(const SceneLoadSettings& settings) -> LoadResult {
         path.string(), settings.sceneAdds, settings.sponzaAddons,
         [](const std::string& p) { return std::filesystem::exists(p); }, &skippedAddons);
     for (const std::string& skipped : skippedAddons) {
-        std::println("--sponza-addons: {} does not exist, skipped (scripts/fetch_assets.sh)", skipped);
+        std::println("--sponza-addons: {} does not exist, skipped (scripts/fetch_assets.py)", skipped);
     }
     label_ = paths.size() > 1 ? std::format("{} (+{} scene(s))", path.string(), paths.size() - 1) : path.string();
     const bool builtin = explicitScene && (settings.scene == kBuiltinCornell || settings.scene == kBuiltinHall ||
