@@ -15,7 +15,7 @@ auto alignUp(const uint64_t value, const uint64_t alignment) -> uint64_t {
 }
 
 MeshArena::MeshArena(const Context& ctx, UploadContext& upload, const uint64_t chunkBytes, Bindless* bindless)
-    : ctx_(&ctx), upload_(&upload), bindless_(bindless), core_(256, chunkBytes, kFramesInFlight) {}
+    : ctx_(&ctx), upload_(&upload), bindless_(bindless), core_(768, chunkBytes, kFramesInFlight) {}
 
 auto MeshArena::stats() const -> scene::runtime::ArenaCore::Stats {
     return core_.stats();

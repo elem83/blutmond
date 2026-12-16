@@ -92,9 +92,9 @@ auto vkBuildInfo(const AccelerationStructureBuildDesc& desc, const VkAcceleratio
         .mode = desc.update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
         .srcAccelerationStructure = vkAccelerationStructure(desc.src),
         .dstAccelerationStructure = vkAccelerationStructure(desc.dst),
-        .scratchData = {.deviceAddress = desc.scratch},
         .geometryCount = 1,
         .pGeometries = geometry,
+        .scratchData = {.deviceAddress = desc.scratch},
     };
 }
 

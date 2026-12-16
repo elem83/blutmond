@@ -343,6 +343,17 @@ float3 pgiSampleRadianceEx(GlobalData g, float3 pos, float3 Ng, float3 N, float3
         float3 avgS;
         float validW;
         pgiSampleCascade(g, d, c, pos, biased, N, specDir, wantSpec, avgN, avgS, validW);
+        if (validW < 0.25) {
+            float3 retryN;
+            float3 retryS;
+            float retryW;
+            pgiSampleCascade(g, d, c, pos, pos, N, specDir, wantSpec, retryN, retryS, retryW);
+            if (retryW > validW) {
+                avgN = retryN;
+                avgS = retryS;
+                validW = retryW;
+            }
+        }
         float conf = pgiCascadeConfidence(validW, c + 1u == d.cascade_count);
         if ((d.flags & PGI_FLAG_WORLD) != 0u && c + 1u == d.cascade_count) {
             conf *= pgiWorldEdgeFade(d, cas, biased);
