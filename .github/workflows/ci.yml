@@ -6,7 +6,7 @@ on:
 
 jobs:
   macos-metal:
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja
@@ -17,7 +17,7 @@ jobs:
         run: cmake --build --preset macos-metal -j 4 --target blutmond
 
   macos-vulkan:
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja
