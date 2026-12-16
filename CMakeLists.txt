@@ -110,6 +110,10 @@ CPMAddPackage("gh:jkuhlmann/cgltf#v1.13")
 CPMAddPackage("gh:nothings/stb#6b5799bae8a1fe3792691ef4b72ae26434c3e799")
 CPMAddPackage("gh:g-truc/glm#1.0.1")
 CPMAddPackage("gh:zeux/meshoptimizer#v0.22")
+# windows seems to not support 16-bit floats? when removing this, compilation fails with `error: undefined symbol: __extendhfsf2`
+if(WIN32)
+    add_compile_options("-U__FLT16_MAX__")
+endif()
 CPMAddPackage("gh:spnda/fastgltf#v1.0.1")
 if(TARGET fastgltf_simdjson)
     target_compile_options(fastgltf_simdjson PRIVATE
