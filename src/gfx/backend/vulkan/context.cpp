@@ -112,6 +112,7 @@ struct FeatureChain {
         s.fragmentStoresAndAtomics = f2.features.fragmentStoresAndAtomics != VK_FALSE;
         s.shaderSampledImageArrayNonUniformIndexing = v12.shaderSampledImageArrayNonUniformIndexing != VK_FALSE;
         s.shaderStorageImageArrayNonUniformIndexing = v12.shaderStorageImageArrayNonUniformIndexing != VK_FALSE;
+        s.shaderStorageBufferArrayNonUniformIndexing = v12.shaderStorageBufferArrayNonUniformIndexing != VK_FALSE;
         s.dynamicRendering = v13.dynamicRendering != VK_FALSE;
         s.synchronization2 = v13.synchronization2 != VK_FALSE;
         s.subgroupSizeControl = v13.subgroupSizeControl != VK_FALSE;
@@ -146,6 +147,7 @@ struct FeatureChain {
         f2.features.fragmentStoresAndAtomics = b(s.fragmentStoresAndAtomics);
         v12.shaderSampledImageArrayNonUniformIndexing = b(s.shaderSampledImageArrayNonUniformIndexing);
         v12.shaderStorageImageArrayNonUniformIndexing = b(s.shaderStorageImageArrayNonUniformIndexing);
+        v12.shaderStorageBufferArrayNonUniformIndexing = b(s.shaderStorageBufferArrayNonUniformIndexing);
         v13.dynamicRendering = b(s.dynamicRendering);
         v13.synchronization2 = b(s.synchronization2);
         v13.subgroupSizeControl = b(s.subgroupSizeControl);
@@ -346,6 +348,7 @@ auto allRequiredFeatures() -> Caps {
     s.fragmentStoresAndAtomics = true;
     s.shaderSampledImageArrayNonUniformIndexing = true;
     s.shaderStorageImageArrayNonUniformIndexing = true;
+    s.shaderStorageBufferArrayNonUniformIndexing = true;
     s.dynamicRendering = true;
     s.synchronization2 = true;
     s.subgroupSizeControl = true;
@@ -375,6 +378,7 @@ auto missingFeatures(const Caps& f) -> std::vector<std::string> {
     need(f.fragmentStoresAndAtomics, "fragmentStoresAndAtomics");
     need(f.shaderSampledImageArrayNonUniformIndexing, "shaderSampledImageArrayNonUniformIndexing");
     need(f.shaderStorageImageArrayNonUniformIndexing, "shaderStorageImageArrayNonUniformIndexing");
+    need(f.shaderStorageBufferArrayNonUniformIndexing, "shaderStorageBufferArrayNonUniformIndexing");
     need(f.dynamicRendering, "dynamicRendering");
     need(f.synchronization2, "synchronization2");
     need(f.subgroupSizeControl, "subgroupSizeControl");

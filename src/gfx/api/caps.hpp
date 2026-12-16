@@ -24,6 +24,7 @@ struct Caps {
     bool fragmentStoresAndAtomics = false;
     bool shaderSampledImageArrayNonUniformIndexing = false;
     bool shaderStorageImageArrayNonUniformIndexing = false;
+    bool shaderStorageBufferArrayNonUniformIndexing = false;
     bool dynamicRendering = false;
     bool synchronization2 = false;
     bool subgroupSizeControl = false;
