@@ -46,9 +46,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: choco install ninja -y --no-progress
+      - name: Install Ninja and LLVM
+        run: |
+          choco install ninja -y --no-progress
+          choco install llvm -y --no-progress
       - name: Configure (Vulkan)
-        run: cmake --preset windows-vulkan
+        run: cmake --preset windows-vulkan -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe"
       - name: Build
         run: cmake --build --preset windows-vulkan -j 4 --target blutmond
