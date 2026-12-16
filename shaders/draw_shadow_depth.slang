@@ -41,7 +41,7 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
     const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
                                                   : transformPoint(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), localPos);
-    outv.position = mul(bmLoadCsmData(pc.csm).cascades[pc.cascade].view_proj, float4(world, 1.0));
+    outv.position = mul(bmLoadCsmViewProj(pc.csm, pc.cascade), float4(world, 1.0));
     outv.uv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
     outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
     return outv;
@@ -107,13 +107,14 @@ void meshMain(uint lane : SV_GroupIndex,
     const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, mi.entity_index);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const bool hasUvs = !bmIsNull(mesh.uvs);
+    const float4x4 viewProj = bmLoadCsmViewProj(pc.csm, pc.cascade);
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
     for (uint v = lane; v < ml.vertex_count; v += 32) {
         const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + v);
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
         const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
                                                       : transformPoint(xf, localPos);
-        verts[v] = MeshVertex(mul(bmLoadCsmData(pc.csm).cascades[pc.cascade].view_proj, float4(world, 1.0)),
+        verts[v] = MeshVertex(mul(viewProj, float4(world, 1.0)),
                               hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0));
     }
     GroupMemoryBarrierWithGroupSync();
