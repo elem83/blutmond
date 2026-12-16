@@ -111,6 +111,11 @@ CPMAddPackage("gh:nothings/stb#6b5799bae8a1fe3792691ef4b72ae26434c3e799")
 CPMAddPackage("gh:g-truc/glm#1.0.1")
 CPMAddPackage("gh:zeux/meshoptimizer#v0.22")
 CPMAddPackage("gh:spnda/fastgltf#v1.0.1")
+if(TARGET fastgltf_simdjson)
+    target_compile_options(fastgltf_simdjson PRIVATE
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang,GNU>:-Wno-missing-declarations>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang,GNU>:-Wno-undef>)
+endif()
 CPMAddPackage("gh:ocornut/imgui#v1.93.1-docking")
 CPMAddPackage(
     NAME bc7enc_rdo
