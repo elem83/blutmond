@@ -14,12 +14,18 @@
 #include <print>
 #include <system_error>
 #include <type_traits>
-#include <unistd.h>
 #include <unordered_map>
+
+#if defined(_WIN32)
+    #include <process.h>
+    #define getpid _getpid
+#else
+    #include <unistd.h>
+#endif
+
 
 namespace scene::cache {
 namespace {
-
 constexpr std::array<char, 4> kMagic{'B', 'M', 'A', 'C'};
 constexpr uint32_t kHeaderBytes = 48;
 constexpr uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
