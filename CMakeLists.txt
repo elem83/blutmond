@@ -91,7 +91,8 @@ function(blutmond_warnings target)
         $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Woverloaded-virtual>
         $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wformat=2>
         # Vulkan create-infos are designated-initialised with only the interesting fields.
-        $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wno-missing-designated-field-initializers>
+        $<$<COMPILE_LANG_AND_ID:CXX,Clang>:-Wno-missing-designated-field-initializers>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wno-missing-field-initializers>
     )
 endfunction()
 
