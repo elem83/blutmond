@@ -291,6 +291,11 @@ CsmData bmLoadCsmData(BMRef r)
     return bmCsmDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
+float4x4 bmLoadCsmViewProj(BMRef r, uint i)
+{
+    return bmCsmDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem].cascades[i].view_proj;
+}
+
 AutoExposureState bmLoadExposureState(BMRef r)
 {
     return bmExposureStates[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
