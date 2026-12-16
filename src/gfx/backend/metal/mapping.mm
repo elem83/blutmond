@@ -202,7 +202,7 @@ auto toMTLPixelFormat(const Format format) -> MTLPixelFormat {
         case Format::R32G32Uint: return MTLPixelFormatRG32Uint;
         case Format::R32G32Sint: return MTLPixelFormatRG32Sint;
         case Format::R32G32Sfloat: return MTLPixelFormatRG32Float;
-        case Format::R32G32B32Sfloat: return MTLPixelFormatRGB32Float;
+        case Format::R32G32B32Sfloat: return MTLPixelFormatInvalid;
         case Format::R32G32B32A32Uint: return MTLPixelFormatRGBA32Uint;
         case Format::R32G32B32A32Sint: return MTLPixelFormatRGBA32Sint;
         case Format::R32G32B32A32Sfloat: return MTLPixelFormatRGBA32Float;
