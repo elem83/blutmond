@@ -33,6 +33,8 @@ struct VisRgResources {
     CullRgBuffers cull{};
 };
 
+class ShaderEffect;
+
 class Visbuffer final : public ScreenResources {
    public:
     Visbuffer(const Context& ctx, Bindless& bindless, gfx::Extent2D extent);
@@ -61,6 +63,24 @@ class Visbuffer final : public ScreenResources {
                      const CullRgInputs& inputs, DeviceRef<GlobalData> globals, bool clearPreviousDepth,
                      bool finalHiz = false);
 
+    // Artist vertex shader (shader_system): alternative mesh/raster pipelines compiled from the
+    // generated draw_visbuffer module. The effect supplies the push-constant parameter values.
+    void setVertexShader(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                         const ShaderEffect* effect);
+    void clearVertexShader();
+    [[nodiscard]] auto hasVertexShader() const -> bool {
+        return vertexEffect_ != nullptr;
+    }
+    void setAlphaShader(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                        const ShaderEffect* effect);
+    void clearAlphaShader();
+    [[nodiscard]] auto hasAlphaShader() const -> bool {
+        return alphaEffect_ != nullptr;
+    }
+    [[nodiscard]] auto alphaEffect() const -> const ShaderEffect* {
+        return alphaEffect_;
+    }
+
    private:
     void createImages(gfx::Extent2D extent);
     void releaseSlots();
@@ -71,6 +91,14 @@ class Visbuffer final : public ScreenResources {
     Pipeline masked_;
     Pipeline rasterOpaque_;
     Pipeline rasterMasked_;
+    Pipeline opaqueCustom_;
+    Pipeline maskedCustom_;
+    Pipeline rasterOpaqueCustom_;
+    Pipeline rasterMaskedCustom_;
+    Pipeline alphaCustom_;
+    Pipeline rasterAlphaCustom_;
+    const ShaderEffect* vertexEffect_ = nullptr;
+    const ShaderEffect* alphaEffect_ = nullptr;
     bool raster_ = false;
     std::array<uint32_t, 2> depthSlots_{};
 };

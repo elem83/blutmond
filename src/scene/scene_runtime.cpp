@@ -14,6 +14,7 @@
 
 #include "render/cull.hpp"
 #include "render/globals.hpp"
+#include "render/shader_system.hpp"
 #include "scene/builtin_scenes.hpp"
 #include "scene/gltf_loader.hpp"
 #include "scene/scene_merge.hpp"
@@ -274,6 +275,42 @@ auto SceneRuntime::counts() const -> SceneCollection::Counts {
     return collection_ ? collection_->counts() : SceneCollection::Counts{};
 }
 
+auto SceneRuntime::materialNames() const -> const std::vector<std::string>& {
+    static const std::vector<std::string> kEmpty;
+    return collection_ ? collection_->materialNames() : kEmpty;
+}
+
+void SceneRuntime::setMaterialShaderInstances(const std::vector<uint32_t>& ids) {
+    if (materialShaderIds_.empty()) {
+        return;
+    }
+    if (ctx_ != nullptr) {
+        gfx::waitIdle(*ctx_);
+    }
+    std::fill(materialShaderIds_.begin(), materialShaderIds_.end(), 0U);
+    const size_t count = std::min(ids.size(), materialShaderIds_.size());
+    std::copy_n(ids.begin(), count, materialShaderIds_.begin());
+    if (ctx_ != nullptr && materialShaders_ && materialShaders_.mapped != nullptr) {
+        const gfx::DeviceSize bytes = sizeof(uint32_t) * materialShaderIds_.size();
+        std::memcpy(materialShaders_.mapped, materialShaderIds_.data(), static_cast<size_t>(bytes));
+        flushBuffer(*ctx_, materialShaders_, 0, bytes);
+    }
+}
+
+void SceneRuntime::setAllMaterialShaderInstance(const uint32_t id) {
+    std::vector<uint32_t> ids(materialShaderIds_.size(), id);
+    setMaterialShaderInstances(ids);
+}
+
+void SceneRuntime::setInstanceShader(const scene::runtime::InstanceHandle handle, const uint32_t id) {
+    if (id == 0U) {
+        instanceShaderIds_.erase(handle.index);
+    } else {
+        instanceShaderIds_[handle.index] = std::min<uint32_t>(id, 0xFFFFU);
+    }
+    instanceShaderDirty_ = true;
+}
+
 auto SceneRuntime::addAsset(std::filesystem::path path, CpuScene cpu, const bool builtin)
     -> scene::runtime::AssetHandle {
     scene::runtime::SceneAsset asset;
@@ -315,6 +352,7 @@ auto SceneRuntime::spawn(const scene::runtime::MeshHandle mesh,
                                                                  .world = world,
                                                                  .radiusScale = worldRadiusScale(world),
                                                                  .teleport = teleport});
+    instanceShaderIds_.erase(instance.index);
     const auto skinIt = groupSkins_.find(record->group);
     if (skinIt != groupSkins_.end()) {
         SkinInstance reg;
@@ -340,7 +378,7 @@ auto SceneRuntime::spawn(const scene::runtime::MeshHandle mesh,
                 for (uint32_t clip = 0;
                      clip < assetPtr->cpu.animations.size() && !affected; ++clip) {
                     const std::vector<uint32_t> nodes = affectedNodes(assetPtr->cpu, clip);
-                    affected = node < nodes.size() && nodes[node] != 0;
+                    affected = std::binary_search(nodes.begin(), nodes.end(), node);
                 }
                 if (affected) {
                     animEntities_.push_back({.asset = groupIt->second.asset,
@@ -390,6 +428,7 @@ void SceneRuntime::despawn(const scene::runtime::InstanceHandle handle) {
     if (handle.index < entitySkinsCpu_.size()) {
         entitySkinsCpu_[handle.index] = INVALID_SKIN;
     }
+    instanceShaderIds_.erase(handle.index);
     core_.despawn(handle);
 }
 
@@ -858,8 +897,20 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
     }
     core_.apply(frameIndex);
     const bool instancesDirty = core_.instancesDirty();
-    if (rt_ != nullptr && rt_->hasTlas() && (!skinInstances_.empty() || !morphEntities_.empty())) {
-        rt_->prepareDynamicBlas(instanceSource());
+    const bool lightsDirty = core_.lightsDirty();
+    std::vector<uint32_t> displacedSlots;
+    if (shaderSystem_ != nullptr) {
+        for (const auto& [slot, id] : instanceShaderIds_) {
+            if (shaderSystem_->materialProgramHasVertex(id >> 8)) {
+                displacedSlots.push_back(slot);
+            }
+        }
+    }
+    if (rt_ != nullptr && rt_->hasTlas()) {
+        rt_->setDisplaceSlots(displacedSlots);
+        if (!skinInstances_.empty() || !morphEntities_.empty() || !displacedSlots.empty()) {
+            rt_->prepareDynamicBlas(instanceSource());
+        }
     }
     drainAssets(false);
     if (assetsDirty_) {
@@ -873,11 +924,12 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
             updateAnimation(0.0F);
         }
     }
-    if (rt_ != nullptr && rt_->hasTlas() && (!skinInstances_.empty() || !morphEntities_.empty()) &&
-        collection_ != nullptr) {
+    if (rt_ != nullptr && rt_->hasTlas() && collection_ != nullptr &&
+        (!skinInstances_.empty() || !morphEntities_.empty() || !displacedSlots.empty())) {
         const InstanceSource src = collection_->instanceSource();
         std::vector<SkinJob> jobs;
-        const auto addJob = [&](uint32_t slot, uint32_t group) {
+        std::vector<SkinJob> displaceJobs;
+        const auto addJob = [&](std::vector<SkinJob>& list, uint32_t slot, uint32_t group) {
             const size_t base = static_cast<size_t>(group) * MAX_LODS;
             if (base >= src.meshes.size() || src.meshes[base].vertex_count == 0) {
                 return;
@@ -886,28 +938,41 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
             if (!vertsRef) {
                 return;
             }
-            for (const SkinJob& existing : jobs) {
+            for (const SkinJob& existing : list) {
                 if (existing.entity_index == slot) {
                     return;
                 }
             }
-            jobs.push_back({.verts = vertsRef,
+            list.push_back({.verts = vertsRef,
                             .entity_index = slot,
                             .mesh_index = static_cast<uint32_t>(base),
                             .vertex_count = src.meshes[base].vertex_count,
                             .pad0 = 0});
         };
+        const auto isDisplaced = [&](uint32_t slot) {
+            return std::find(displacedSlots.begin(), displacedSlots.end(), slot) != displacedSlots.end();
+        };
         for (const SkinInstance& reg : skinInstances_) {
-            addJob(reg.slot, reg.group);
+            if (!isDisplaced(reg.slot)) {
+                addJob(jobs, reg.slot, reg.group);
+            }
         }
         for (const MorphEntity& entry : morphEntities_) {
-            addJob(entry.slot, entry.group);
+            if (!isDisplaced(entry.slot)) {
+                addJob(jobs, entry.slot, entry.group);
+            }
+        }
+        for (const uint32_t slot : displacedSlots) {
+            if (const scene::runtime::InstanceRecord* record = core_.instanceTable().liveAt(slot);
+                record != nullptr) {
+                addJob(displaceJobs, slot, record->group);
+            }
         }
         rt_->setSkinJobs(jobs);
+        rt_->setDisplaceJobs(displaceJobs);
     }
 
-    const bool lightsDirty = core_.lightsDirty();
-    const bool anyInstancesDirty = instancesDirty || core_.instancesDirty();
+    const bool anyInstancesDirty = instancesDirty || core_.instancesDirty() || instanceShaderDirty_;
     core_.packIfDirty();
     if (ctx_ == nullptr) {
         return;
@@ -915,6 +980,7 @@ void SceneRuntime::beginFrame(const uint32_t frameSlot, const uint64_t frameInde
     if (anyInstancesDirty) {
         ensureInstanceCapacity(static_cast<uint32_t>(core_.instanceTable().capacity()));
         uploadInstanceArrays();
+        instanceShaderDirty_ = false;
     }
     if (lightsDirty && lights_ != nullptr) {
         lights_->upload(*ctx_, core_.packedLights());
@@ -947,6 +1013,10 @@ void SceneRuntime::initRuntimeFromCollection() {
     entityBoundsCpu_.clear();
     morphStride_ = 0;
     entitySkinsCpu_.clear();
+    instanceShaderIds_.clear();
+    instanceShaderDirty_ = false;
+    materialShaders_ = {};
+    materialShaderIds_.clear();
     jointMatricesCpu_.clear();
     jointMatrices_ = {};
     jointCapacity_ = 0;
@@ -963,6 +1033,17 @@ void SceneRuntime::initRuntimeFromCollection() {
     for (uint32_t m = 0; m < static_cast<uint32_t>(source.materials.size()); ++m) {
         (void)materialTable_.emplace(MaterialRecord{.row = m});
     }
+    materialShaderIds_.assign(std::max<size_t>(1, source.materials.size()), 0U);
+    if (ctx_ != nullptr) {
+        materialShaders_ = createBuffer(*ctx_, sizeof(uint32_t) * materialShaderIds_.size(),
+                                        gfx::BufferUsage::Storage, MemKind::HostSequential);
+        if (materialShaders_.mapped != nullptr) {
+            std::memcpy(materialShaders_.mapped, materialShaderIds_.data(),
+                        sizeof(uint32_t) * materialShaderIds_.size());
+            flushBuffer(*ctx_, materialShaders_, 0, gfx::DeviceSize{sizeof(uint32_t) * materialShaderIds_.size()});
+        }
+        registerHeapBuffer(bindless_, BufferHeapKind::Uint, materialShaders_, materialShadersSlot_);
+    }
     {
         std::vector<scene::runtime::AssetHandle> assetByScene(collection_->sceneCount());
         std::unordered_map<uint64_t, std::vector<char>> affectedByAsset;
@@ -978,14 +1059,8 @@ void SceneRuntime::initRuntimeFromCollection() {
                 morphStride_ = std::max(morphStride_, static_cast<uint32_t>(group.mesh.morphPositions.size()));
             }
             std::vector<char> affected(asset->cpu.nodes.size(), 0);
-            const AnimState fallbackState = defaultAnimState();
-            for (const uint32_t node : affectedNodes(asset->cpu, fallbackState.clip)) {
-                if (node < affected.size()) {
-                    affected[node] = 1;
-                }
-            }
-            if (fallbackState.clip2 >= 0) {
-                for (const uint32_t node : affectedNodes(asset->cpu, static_cast<uint32_t>(fallbackState.clip2))) {
+            for (uint32_t clip = 0; clip < asset->cpu.animations.size(); ++clip) {
+                for (const uint32_t node : affectedNodes(asset->cpu, clip)) {
                     if (node < affected.size()) {
                         affected[node] = 1;
                     }
@@ -1180,6 +1255,9 @@ void SceneRuntime::uploadInstanceArrays() {
         }
         if (record->teleport) {
             flags |= MESH_INSTANCE_FLAG_TELEPORT;
+        }
+        if (const auto shaderIt = instanceShaderIds_.find(i); shaderIt != instanceShaderIds_.end()) {
+            flags |= (shaderIt->second & 0xFFFFU) << 16U;
         }
         instanceFlagsCpu_[i] = flags;
     }
@@ -1738,6 +1816,9 @@ auto SceneRuntime::gpuScenePointers() const -> GPUScenePointers {
     if (morphWeights_) {
         pointers.morph_weights = {.slot = morphWeightsSlot_, .elem = 0};
     }
+    if (materialShaders_) {
+        pointers.material_shader = {.slot = materialShadersSlot_, .elem = 0};
+    }
     pointers.joint_stride = jointCapacity_;
     pointers.morph_stride = morphStride_;
     if (rt_ != nullptr) {
@@ -2013,9 +2094,10 @@ auto SceneRuntime::rebuildFromAssets() -> LoadResult {
                  static_cast<double>(arena.largestFreeRun) / (1024.0 * 1024.0));
 
     const bool rayTracingAvailable = ctx_->features.rayQuery && ctx_->features.accelerationStructure;
-    if (rayTracingAvailable && (!settings.noShadows || settings.buildRt) && sceneCounts.scenes > 0) {
+    if (rayTracingAvailable && !settings.noRt && (!settings.noShadows || settings.buildRt) && sceneCounts.scenes > 0) {
         rt_ = std::make_unique<RtScene>(*ctx_, *bindless_, *upload_);
         rt_->setArena(&collection_->meshArena());
+        rt_->setForceAlphaMasked(settings.forceAlphaMasked);
         rt_->build(*collection_);
     }
 

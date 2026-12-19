@@ -4,6 +4,7 @@
 
 
 #include "gfx/pipelines.hpp"
+#include "render/shader_system.hpp"
 #include "shared/shading.inl"
 
 #include <algorithm>
@@ -119,6 +120,28 @@ void ShadowSun::resize(gfx::Extent2D extent) {
     createTargets(extent);
 }
 
+auto ShadowSun::setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                                  const ShaderEffect* effect) -> bool {
+    if (!module) {
+        return false;
+    }
+    Pipeline pipeline =
+        mode_ == ShadowMode::Spatial
+            ? createComputePipeline(ctx, bindless, module, "shadowTraceSpatial", false)
+            : createComputePipeline(ctx, bindless, module, "shadowTrace", false);
+    if (!pipeline) {
+        return false;
+    }
+    traceCustom_ = std::move(pipeline);
+    artistEffect_ = effect;
+    return true;
+}
+
+void ShadowSun::clearMaterialShader() {
+    traceCustom_ = {};
+    artistEffect_ = nullptr;
+}
+
 auto ShadowSun::record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceRef<GlobalData> globals,
                        uint32_t filterIterations, const std::function<void(uint32_t)>& stageDone) -> rg::TextureHandle {
     filterIterations = std::min(filterIterations, 8U);
@@ -126,6 +149,11 @@ auto ShadowSun::record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceR
     ShadowPush base{};
     base.globals = {globals};
     base.scale = scale_;
+    if (artistEffect_ != nullptr) {
+        base.artist_params_slot = artistEffect_->paramSlot();
+        base.artist_params_offset = artistEffect_->paramOffsetFloats();
+        base.artist_sampler_slot = artistEffect_->artistSamplerSlot();
+    }
 
     const auto sampledReadT = [](rg::PassUsageVisitor& u, rg::TextureHandle h, gfx::SubresourceRange range) {
         u.texture(h, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
@@ -214,7 +242,7 @@ auto ShadowSun::record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceR
             tlasReadB(u, in.tlas);
             storageWriteT(u, in.targets.raw);
             storageWriteT(u, in.targets.flags);
-            addPass("shadow_trace", std::move(u), push, trace_, PassKind::Trace);
+            addPass("shadow_trace", std::move(u), push, artistEffect_ != nullptr ? traceCustom_ : trace_, PassKind::Trace);
         }
         if (stageDone) {
             stageDone(0);
@@ -258,7 +286,7 @@ auto ShadowSun::record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceR
         sampledReadT(u, in.targets.history.read, kColorAll);
         tlasReadB(u, in.tlas);
         storageWriteT(u, in.targets.raw);
-        addPass("shadow_trace", std::move(u), push, trace_, PassKind::TemporalTrace);
+        addPass("shadow_trace", std::move(u), push, artistEffect_ != nullptr ? traceCustom_ : trace_, PassKind::TemporalTrace);
     }
     if (stageDone) {
         stageDone(0);

@@ -46,6 +46,10 @@ struct VisbufferPush {
     uint pass;
     uint settings;
     uint pad;
+    uint artist_params_slot;
+    uint artist_params_offset;
+    uint artist_sampler_slot;
+    uint artist_params_pad[21];
 };
 
 struct DebugViewPush {
@@ -60,8 +64,8 @@ struct DebugViewPush {
 #ifndef __SLANG__
 #include <cstddef>
 
-static_assert(sizeof(VisbufferPush) == 32 && offsetof(VisbufferPush, list) == 16 && offsetof(VisbufferPush, pass) == 20 &&
-              offsetof(VisbufferPush, settings) == 24);
+static_assert(sizeof(VisbufferPush) == 128 && offsetof(VisbufferPush, list) == 16 && offsetof(VisbufferPush, pass) == 20 &&
+              offsetof(VisbufferPush, settings) == 24 && offsetof(VisbufferPush, artist_params_slot) == 32 && offsetof(VisbufferPush, artist_params_offset) == 36 && offsetof(VisbufferPush, artist_sampler_slot) == 40);
 static_assert(sizeof(DebugViewPush) == 32 && offsetof(DebugViewPush, visbuffer_slot) == 16 && offsetof(DebugViewPush, view) == 24);
 static_assert(sizeof(VisbufferPush) <= 128 && sizeof(DebugViewPush) <= 128);
 #endif

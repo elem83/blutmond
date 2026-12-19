@@ -79,6 +79,24 @@ App::App(RenderSettings settings)
       renderer_(settings_.panelTest ? panelEnv(device_, *viewResources_) : blutmond::envFor(device_), view_,
                 settings_) {
     applyViewSettings(settings_, view_);
+    if (!settings_.vertexShader.empty()) {
+        auto r = view_.shaders().setVertexShader(settings_.vertexShader);
+        if (!r) {
+            std::println(stderr, "vertex shader: {}", r.error());
+        }
+    }
+    if (!settings_.materialShader.empty()) {
+        auto r = view_.shaders().setMaterialShader(settings_.materialShader);
+        if (!r) {
+            std::println(stderr, "material shader: {}", r.error());
+        }
+    }
+    for (const auto& postPath : settings_.postShaders) {
+        auto r = view_.shaders().addPostShader(postPath);
+        if (!r) {
+            std::println(stderr, "post shader '{}': {}", postPath, r.error());
+        }
+    }
     if (settings_.panelTest) {
         renderer_.registerScreenResources(view_);
         const gfx::Extent2D extent = view_.extent();
@@ -359,6 +377,8 @@ auto App::loadScene() -> bool {
                                                                                         : AnimMode::Loop,
         .animateRootMotion = settings_.animRootMotion,
         .noShadows = settings_.noShadows,
+        .noRt = !settings_.vertexShader.empty(),
+        .forceAlphaMasked = view_.shaders().hasMaterialAlpha(),
         .buildRt = view_.debugView().view == DEBUG_VIEW_TRACE_PRIMARY,
         .debugLights = settings_.debugLights,
         .transparencyMode =
@@ -379,6 +399,10 @@ auto App::loadScene() -> bool {
         view_.resetPath();
     }
     renderer_.configureScene(scene_, settings_, view_.extent());
+    view_.shaders().bindScenePasses(scene_, view_);
+    if (const ShaderEffect* material = view_.shaders().materialEffect(); material != nullptr) {
+        scene_.setAllMaterialShaderInstance(material->instanceId());
+    }
     return true;
 }
 

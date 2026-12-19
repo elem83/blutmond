@@ -10,6 +10,7 @@
 #include "frame/settings_kinds.hpp"
 #include "frame/view_keys.hpp"
 #include "gfx/context.hpp"
+#include "render/shader_system.hpp"
 #include "render/overlay_math.hpp"
 #include "scene/scene_runtime.hpp"
 #include "settings.hpp"
@@ -243,6 +244,7 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
         cmd.writeTimestamp(timestampPool_, timerBase);
     }
 
+    view.setFrameTime(view.frameTime() + frame.dt);
     frame::FrameRuntime& runtime = view.runtime();
     runtime.frameIndex = frame.frameIndex;
     runtime.frameSlot = frame.slot;
@@ -303,7 +305,8 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
         (static_cast<uint64_t>(frame.slot % kFramesInFlight) * 0xd6e8feb86659fd93ULL) ^
         (targetKey * 0xbf58476d1ce4e5b9ULL) ^
         ((static_cast<uint64_t>(target.extent.width) << 32U | target.extent.height) * 0x94d049bb133111ebULL) ^
-        (static_cast<uint64_t>(view.id()) * 0x2545f4914f6cdd1dULL);
+        (static_cast<uint64_t>(view.id()) * 0x2545f4914f6cdd1dULL) ^
+        (view.shaders().revision() * 0x9e3779b97f4a7c15ULL);
     const frame::FrameKey key{
         .builderId = activeFrameId, .structuralHash = keyHash, .width = extent.width, .height = extent.height};
     const bool extentChanged = extent.width != vs.lastExtent.width || extent.height != vs.lastExtent.height;

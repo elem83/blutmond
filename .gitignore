@@ -4,3 +4,4 @@ out/
 assets/scenes/
 __pycache__/
 cache/
+tools/shaderc/target/

@@ -127,6 +127,24 @@ void RtScene::build(const SceneCollection& collection, bool compact) {
     buildTlas();
 }
 
+void RtScene::setForceAlphaMasked(const bool enabled) {
+    if (forceAlphaMasked_ == enabled) {
+        return;
+    }
+    forceAlphaMasked_ = enabled;
+    if (ctx_ == nullptr) {
+        return;
+    }
+    gfx::waitIdle(*ctx_);
+    if (collection_ != nullptr) {
+        buildBlas(*collection_);
+        buildTlas();
+    } else if (scene_ != nullptr) {
+        buildBlas(*scene_);
+        buildTlas();
+    }
+}
+
 void RtScene::buildBlas(const Scene& scene, bool compact) {
     scene_ = &scene;
     buildBlasFromSource(scene.instanceSource(), compact);
@@ -167,8 +185,9 @@ void RtScene::buildBlasFromSource(const InstanceSource& src, bool compact) {
         if (mesh.primitive_count == 0 || mesh.vertex_count == 0 || posAddr == 0 || idxAddr == 0) {
             continue;
         }
-        const bool alphaMasked = mesh.material_index < src.materials.size() &&
-                                 (src.materials[mesh.material_index].flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0U;
+        const bool alphaMasked = forceAlphaMasked_ ||
+                                 (mesh.material_index < src.materials.size() &&
+                                  (src.materials[mesh.material_index].flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0U);
         const bool transmissive = mesh.material_index < src.materials.size() &&
                                   src.materials[mesh.material_index].material_class == MATERIAL_CLASS_TRANSMISSIVE;
         geometries.push_back(gfx::AccelerationStructureGeometry{
@@ -362,8 +381,13 @@ void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const 
         *ctx_, {.type = gfx::AccelerationStructureType::BottomLevel,
                 .geometry = geometry,
                 .primitiveCount = dyn.primitiveCount});
+    const gfx::AccelerationStructureBuildSizes updateSizes = gfx::accelerationStructureBuildSizes(
+        *ctx_, {.type = gfx::AccelerationStructureType::BottomLevel,
+                .update = true,
+                .geometry = geometry,
+                .primitiveCount = dyn.primitiveCount});
     const uint64_t scratchAlign = gfx::accelerationStructureScratchAlignment(*ctx_);
-    dyn.scratchSize = alignUp(sizes.buildScratchSize, scratchAlign);
+    dyn.scratchSize = alignUp(std::max({sizes.buildScratchSize, updateSizes.buildScratchSize, updateSizes.updateScratchSize}), scratchAlign);
     growDynScratch(dyn.scratchSize);
     dyn.storage = createBuffer(*ctx_, alignUp(sizes.accelerationStructureSize, kStorageAlignment),
                                gfx::BufferUsage::AccelerationStructureStorage, MemKind::Device);
@@ -373,7 +397,8 @@ void RtScene::ensureDynamicBlas(const uint32_t slot, const GPUMesh& mesh, const 
         cmd.buildAccelerationStructures(std::array{gfx::AccelerationStructureBuildDesc{
             .dst = dyn.blas,
             .scratch = alignUp(dynScratch_.addr, scratchAlign),
-            .update = true,
+            .update = false,
+            .allowUpdate = true,
             .preferFastTrace = true,
             .geometry = geometry,
             .primitiveCount = dyn.primitiveCount}});
@@ -411,14 +436,16 @@ void RtScene::prepareDynamicBlas(const InstanceSource& src) {
         const GPUMesh& mesh = src.meshes[base];
         const bool skinned = e < src.entitySkins.size() && src.entitySkins[e] >= 0;
         const bool morph = mesh.morph_count != 0;
-        if (!skinned && !morph) {
+        const uint32_t slot = e < src.entityIndex.size() ? src.entityIndex[e] : static_cast<uint32_t>(e);
+        const bool displaced = displaceSlots_.contains(slot);
+        if (!skinned && !morph && !displaced) {
             continue;
         }
-        const bool alphaMasked = mesh.material_index < src.materials.size() &&
-                                 (src.materials[mesh.material_index].flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0U;
+        const bool alphaMasked = forceAlphaMasked_ ||
+                                 (mesh.material_index < src.materials.size() &&
+                                  (src.materials[mesh.material_index].flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0U);
         const bool transmissive = mesh.material_index < src.materials.size() &&
                                   src.materials[mesh.material_index].material_class == MATERIAL_CLASS_TRANSMISSIVE;
-        const uint32_t slot = e < src.entityIndex.size() ? src.entityIndex[e] : static_cast<uint32_t>(e);
         ensureDynamicBlas(slot, mesh, !alphaMasked && !transmissive);
     }
     for (const auto& [slot, dyn] : dynBlas_) {
@@ -462,6 +489,92 @@ void RtScene::setSkinJobs(const std::span<const SkinJob> jobs) {
             }
         }
     }
+}
+
+void RtScene::setDisplaceSlots(const std::span<const uint32_t> slots) {
+    displaceSlots_.clear();
+    displaceSlots_.insert(slots.begin(), slots.end());
+}
+
+void RtScene::setDisplacePipeline(const gfx::Pipeline& pipeline, const uint32_t artistSlot,
+                                  const uint32_t artistOffset, const uint32_t samplerSlot) {
+    displacePipeline_ = pipeline;
+    displaceArtistSlot_ = artistSlot;
+    displaceArtistOffset_ = artistOffset;
+    displaceSamplerSlot_ = samplerSlot;
+}
+
+void RtScene::setDisplaceJobs(const std::span<const SkinJob> jobs) {
+    displaceJobsCpu_.assign(jobs.begin(), jobs.end());
+    displaceJobMaxVerts_ = 0;
+    for (const SkinJob& job : displaceJobsCpu_) {
+        displaceJobMaxVerts_ = std::max(displaceJobMaxVerts_, job.vertex_count);
+    }
+    if (displaceJobsCpu_.empty() || ctx_ == nullptr) {
+        return;
+    }
+    const uint64_t bytes = sizeof(SkinJob) * displaceJobsCpu_.size();
+    if (!displaceJobsBuffer_ || displaceJobsBuffer_.size < bytes) {
+        gfx::waitIdle(*ctx_);
+        displaceJobsBuffer_ = createBuffer(*ctx_, bytes, gfx::BufferUsage::Storage, MemKind::HostSequential);
+        registerHeapBuffer(bindless_, BufferHeapKind::SkinJob, displaceJobsBuffer_, displaceJobsSlot_);
+    }
+    if (displaceJobsBuffer_.mapped != nullptr) {
+        std::memcpy(displaceJobsBuffer_.mapped, displaceJobsCpu_.data(), static_cast<size_t>(bytes));
+        flushBuffer(*ctx_, displaceJobsBuffer_, 0, bytes);
+    }
+    for (auto& [slot, dyn] : dynBlas_) {
+        for (const SkinJob& job : displaceJobsCpu_) {
+            if (job.entity_index == slot) {
+                dyn.dirty = true;
+                break;
+            }
+        }
+    }
+}
+
+void RtScene::recordDisplaceCompute(rg::RenderGraph& graph) {
+    if (displaceJobsCpu_.empty() || !displaceJobsBuffer_ || !displacePipeline_) {
+        return;
+    }
+    const uint32_t jobCount = static_cast<uint32_t>(displaceJobsCpu_.size());
+    const uint32_t groupsY = (displaceJobMaxVerts_ + 63U) / 64U;
+    const uint32_t jobsSlot = displaceJobsSlot_;
+    const uint32_t artistSlot = displaceArtistSlot_;
+    const uint32_t artistOffset = displaceArtistOffset_;
+    const uint32_t samplerSlot = displaceSamplerSlot_;
+    const Bindless* bindless = bindless_;
+    const Pipeline pipeline = displacePipeline_;
+    graph.addPass("displace_compute",
+                  [bindless, pipeline, jobsSlot, artistSlot, artistOffset, samplerSlot, jobCount, groupsY](
+                      gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                      struct DisplacePushHost {
+                          DeviceRef<GlobalData> globals{};
+                          DeviceRef<SkinJob> jobs{};
+                          uint32_t artistParamsSlot = 0;
+                          uint32_t artistParamsOffset = 0;
+                          uint32_t artistSamplerSlot = 0;
+                          uint32_t pad = 0;
+                      };
+                      DisplacePushHost push{.jobs = {.slot = jobsSlot, .elem = 0},
+                                            .artistParamsSlot = artistSlot,
+                                            .artistParamsOffset = artistOffset,
+                                            .artistSamplerSlot = samplerSlot};
+                      if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
+                          push.globals = rt->scene.globals;
+                      }
+                      cmd.bindBindless(gfx::BindPoint::Compute);
+                      cmd.bindPipeline(pipeline);
+                      cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+                      cmd.dispatch(jobCount, groupsY, 1);
+                      cmd.pipelineBarriers({}, {},
+                                           std::array{gfx::MemoryBarrier{
+                                               .srcStage = gfx::Stage::ComputeShader,
+                                               .srcAccess = gfx::Access::ShaderWrite,
+                                               .dstStage = gfx::Stage::AccelerationStructureBuild,
+                                               .dstAccess = gfx::Access::AccelerationStructureRead}});
+                  },
+                  {.sideEffect = true});
 }
 
 void RtScene::recordSkinCompute(rg::RenderGraph& graph) {

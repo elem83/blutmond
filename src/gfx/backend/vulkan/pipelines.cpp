@@ -74,6 +74,19 @@ auto loadShader(const Context& ctx, std::string_view name) -> ShaderModule {
         vkw::create<vkw::ShaderModule>(vulkanImpl(ctx).device.get(), ci, vkCreateShaderModule));
 }
 
+auto createShaderModule(const Context& ctx, std::span<const uint32_t> spirv) -> ShaderModule {
+    if (spirv.empty()) {
+        return {};
+    }
+    const VkShaderModuleCreateInfo ci{
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = spirv.size() * sizeof(uint32_t),
+        .pCode = spirv.data(),
+    };
+    return backend::vulkan::makeShaderModuleHandle(
+        vkw::create<vkw::ShaderModule>(vulkanImpl(ctx).device.get(), ci, vkCreateShaderModule));
+}
+
 auto createComputePipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                            const char* entry, bool subgroup32) -> Pipeline {
     const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupCI{

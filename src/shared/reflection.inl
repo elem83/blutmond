@@ -52,15 +52,20 @@ struct ReflectionPush {
     float blend;           // temporal: history weight (0 = current, 1 = history)
     float ao_scale;        // trace: GTAO working-resolution divisor
     uint rays;             // trace: base-lobe GGX rays averaged per pixel (1 = single ray)
+    uint artist_params_slot;
+    uint artist_params_offset;
+    uint artist_sampler_slot;
 };
 
 #ifndef __SLANG__
 #include <cstddef>
 
-static_assert(sizeof(ReflectionPush) == 108 && offsetof(ReflectionPush, ao_slot) == 32 &&
+static_assert(sizeof(ReflectionPush) == 120 && offsetof(ReflectionPush, ao_slot) == 32 &&
               offsetof(ReflectionPush, src_slot) == 44 && offsetof(ReflectionPush, size_x) == 60 &&
               offsetof(ReflectionPush, mode) == 72 && offsetof(ReflectionPush, max_steps) == 84 &&
               offsetof(ReflectionPush, max_distance) == 92 && offsetof(ReflectionPush, ao_scale) == 100 &&
-              offsetof(ReflectionPush, rays) == 104 && sizeof(ReflectionPush) == 108);
+              offsetof(ReflectionPush, rays) == 104 && offsetof(ReflectionPush, artist_params_slot) == 108 &&
+              offsetof(ReflectionPush, artist_params_offset) == 112 && offsetof(ReflectionPush, artist_sampler_slot) == 116 &&
+              sizeof(ReflectionPush) == 120);
 static_assert(sizeof(ReflectionPush) <= 128);
 #endif

@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <array>
 #include <deque>
+#include <format>
 #include <future>
+#include <span>
 #include <print>
 #include <stb_image.h>
 
@@ -128,6 +130,32 @@ auto decodeTexture(const CpuTexture& texture, uint32_t maxSize) -> std::optional
     return image;
 }
 
+auto loadTexture2D(const Context& ctx, Bindless& bindless, UploadContext& upload,
+                   const std::filesystem::path& path, bool srgb) -> std::expected<LoadedTexture2D, std::string> {
+    int w = 0;
+    int h = 0;
+    int channels = 0;
+    stbi_uc* pixels = stbi_load(path.string().c_str(), &w, &h, &channels, 4);
+    if (pixels == nullptr || w <= 0 || h <= 0) {
+        return std::unexpected(std::format("cannot decode texture '{}': {}", path.string(), stbi_failure_reason()));
+    }
+    const gfx::Extent3D extent{.width = static_cast<uint32_t>(w),
+                               .height = static_cast<uint32_t>(h),
+                               .depth = 1};
+    Image image = createImage(ctx, ImageDesc{.format = srgb ? Format::R8G8B8A8Srgb : Format::R8G8B8A8Unorm,
+                                             .extent = extent,
+                                             .mips = mipCount(extent),
+                                             .usage = gfx::ImageUsage::Sampled | gfx::ImageUsage::TransferDst});
+    upload.uploadImage2D(image, std::as_bytes(std::span{pixels, static_cast<size_t>(w) * static_cast<size_t>(h) * 4U}));
+    upload.flush();
+    stbi_image_free(pixels);
+    const auto slot = bindless.addSampled(image.view);
+    if (!slot) {
+        return std::unexpected(std::format("texture '{}': no bindless sampled slot", path.string()));
+    }
+    return LoadedTexture2D{.image = std::move(image), .slot = *slot};
+}
+
 auto mipChainBytes(uint32_t width, uint32_t height) -> uint64_t {
     uint64_t total = 0;
     while (true) {
@@ -173,6 +201,7 @@ void Scene::clear(bool shutdown) {
     lodCounts_.clear();
     cpuMeshes_.clear();
     cpuMaterials_.clear();
+    cpuMaterialNames_.clear();
     cpuEntityGroups_.clear();
     cpuEntityNodes_.clear();
     cpuEntitySkins_.clear();
@@ -318,6 +347,13 @@ void Scene::load(const CpuScene& scene, const std::vector<std::vector<BuiltLod>>
         }
     }
     cpuMaterials_ = gpuMaterials;
+    cpuMaterialNames_.resize(std::max(1U, materialCount));
+    for (uint32_t i = 0; i < materialCount; ++i) {
+        cpuMaterialNames_[i] = scene.materials[i].name.empty() ? "material" + std::to_string(i) : scene.materials[i].name;
+    }
+    if (materialCount == 0) {
+        cpuMaterialNames_[0] = "default";
+    }
     materialManifest = createBuffer(*ctx_, gpuMaterials.size() * sizeof(GPUMaterial),
                                     gfx::BufferUsage::Storage, MemKind::Device);
     upload_->uploadBuffer(materialManifest, 0, std::as_bytes(std::span{gpuMaterials}));

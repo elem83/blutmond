@@ -19,6 +19,7 @@
 #include <vector>
 
 class SceneCollection;
+class ShaderEffect;
 
 struct TransparentRgInputs {
     rg::TextureHandle hdr{};
@@ -73,6 +74,10 @@ class Transparent final {
         return {};
     }
 
+    auto setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                           const ShaderEffect* effect) -> bool;
+    void clearMaterialShader();
+
     auto prepare(const SceneCollection& collection, const CameraInfo& camera, uint32_t slot, float lodThreshold,
                  float viewportHeight) -> uint32_t;
     auto prepare(const InstanceSource& source, const CameraInfo& camera, uint32_t slot, float lodThreshold,
@@ -94,6 +99,10 @@ class Transparent final {
     std::array<Pipeline, 6> glassPipelines_{};
     // Same fragment body, plus the velocity / reactive attachments.
     std::array<Pipeline, 6> glassPipelinesTaa_{};
+    std::array<Pipeline, 6> glassPipelinesCustom_{};
+    std::array<Pipeline, 6> glassPipelinesTaaCustom_{};
+    const ShaderEffect* artistEffect_ = nullptr;
+    gfx::Format hdrFormat_{};
     bool meshShaders_ = false;
     Sampler sampler_;
     uint32_t samplerSlot_ = 0;

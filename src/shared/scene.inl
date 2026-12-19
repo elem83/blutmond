@@ -129,6 +129,7 @@ struct GPUScenePointers {
     BM_REF(float) morph_weights;
     uint morph_stride;
     BM_REF(uint) entity_skin_offsets;
+    BM_REF(uint) material_shader;
 };
 
 #ifdef __SLANG__
@@ -191,10 +192,11 @@ static_assert(offsetof(GPUScenePointers, entity_bounds) == 80);
 static_assert(offsetof(GPUScenePointers, morph_weights) == 88);
 static_assert(offsetof(GPUScenePointers, morph_stride) == 96);
 static_assert(offsetof(GPUScenePointers, entity_skin_offsets) == 100);
+static_assert(offsetof(GPUScenePointers, material_shader) == 108);
 static_assert(offsetof(RtInstance, mesh_index) == 0);
 static_assert(offsetof(RtInstance, entity_index) == 4);
 static_assert(offsetof(RtInstance, material_index) == 8);
 static_assert(offsetof(RtInstance, reserved) == 12);
 static_assert(sizeof(RtInstance) == 16 && alignof(RtInstance) == 4);
-static_assert(sizeof(GPUScenePointers) == 108 && alignof(GPUScenePointers) == 4);
+static_assert(sizeof(GPUScenePointers) == 116 && alignof(GPUScenePointers) == 4);
 #endif

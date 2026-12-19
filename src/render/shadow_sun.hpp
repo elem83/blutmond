@@ -13,6 +13,8 @@
 #include <array>
 #include <functional>
 
+class ShaderEffect;
+
 inline constexpr gfx::Format kShadowRawFormat = gfx::Format::R16G16Sfloat;
 inline constexpr gfx::Format kShadowAccumFormat = gfx::Format::R16G16B16A16Sfloat;
 inline constexpr gfx::Format kShadowFlagFormat = gfx::Format::R8Uint;  // spatial mode: one flag per 8 x 8 texel trace group
@@ -56,6 +58,9 @@ class ShadowSun final : public ScreenResources {
 
     void resize(gfx::Extent2D extent) override;
 
+    auto setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                           const ShaderEffect* effect) -> bool;
+    void clearMaterialShader();
 
     // rg path: adds the passes to the tail graph and returns the image the shading pass samples.
     auto record(rg::RenderGraph& graph, const ShadowRgInputs& in, DeviceRef<GlobalData> globals, uint32_t filterIterations,
@@ -123,6 +128,8 @@ class ShadowSun final : public ScreenResources {
     const Context* ctx_;
     Bindless* bindless_;
     Pipeline trace_;
+    Pipeline traceCustom_;
+    const ShaderEffect* artistEffect_ = nullptr;
     Pipeline temporal_;
     Pipeline atrous_;
     Pipeline blur_;

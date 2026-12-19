@@ -26,6 +26,7 @@
 #include "render/visbuffer.hpp"
 #include "scene/camera.hpp"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,6 +37,8 @@ struct GLFWwindow;
 struct RenderSettings;
 
 inline constexpr gfx::Format kLdrFormat = gfx::Format::R8G8B8A8Unorm;
+
+class ShaderSystem;
 
 class View {
    public:
@@ -115,6 +118,12 @@ class View {
     void setFrameDt(float dt) {
         frameDt_ = dt;
     }
+    auto frameTime() const -> float {
+        return frameTime_;
+    }
+    void setFrameTime(float time) {
+        frameTime_ = time;
+    }
 
     // Per-view frame modules.
     auto visbuffer() -> Visbuffer& {
@@ -191,6 +200,9 @@ class View {
         return drawCapacity_;
     }
 
+    auto shaders() -> ShaderSystem&;
+    auto shaders() const -> const ShaderSystem&;
+
     auto runtime() -> frame::FrameRuntime& {
         return runtime_;
     }
@@ -228,6 +240,7 @@ class View {
     std::optional<glm::vec3> pgiCenter_;
     std::optional<float> frozenExposure_;
     float frameDt_ = 1.0F / 60.0F;
+    float frameTime_ = 0.0F;
 
     // Declaration order here is construction order: Tonemap needs the LDR image to already exist.
     Visbuffer visbuffer_;
@@ -250,6 +263,7 @@ class View {
     uint32_t emptyInstancesHeadSlot_ = 0xFFFFFFFFU;
     uint32_t drawCapacity_ = 0;
 
+    std::unique_ptr<ShaderSystem> shaders_;
     frame::FrameRuntime runtime_{};
     frame::FrameResources resources_{frame::ResourceScope::View};
     std::unordered_map<std::string, bool> history_;

@@ -2,6 +2,7 @@
 
 #include "frame/view_keys.hpp"
 #include "gfx/pipelines.hpp"
+#include "render/shader_system.hpp"
 #include "render/cull.hpp"
 #include "scene/scene_collection.hpp"
 #include "shared/shading.inl"
@@ -88,6 +89,7 @@ Transparent::Transparent(const Context& ctx, Bindless& bindless, gfx::Format hdr
         registerHeapBuffer(bindless_, BufferHeapKind::TransparentDraw, draws_[i], drawsSlots_[i]);
     }
     meshShaders_ = ctx.features.meshShader;
+    hdrFormat_ = hdrFormat;
     if (meshShaders_) {
         const ShaderModule module = loadShader(ctx, "forward_glass");
         for (uint32_t mode = 0; mode < glassPipelines_.size(); ++mode) {
@@ -124,6 +126,50 @@ Transparent::Transparent(const Context& ctx, Bindless& bindless, gfx::Format hdr
 }
 
 Transparent::~Transparent() = default;
+
+auto Transparent::setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                                    const ShaderEffect* effect) -> bool {
+    if (!module) {
+        return false;
+    }
+    if (!meshShaders_) {
+        artistEffect_ = effect;
+        return true;
+    }
+    std::array<Pipeline, 6> custom{};
+    std::array<Pipeline, 6> customTaa{};
+    for (uint32_t mode = 0; mode < custom.size(); ++mode) {
+        MeshPipelineDesc desc{
+            .colorFormat = hdrFormat_,
+            .depthFormat = gfx::Format::D32Sfloat,
+            .depthWrite = false,
+            .colorAttachmentCount = 1,
+        };
+        desc.colorAttachments[0].blend = blendFor(mode);
+        custom[mode] = createMeshPipeline(ctx, bindless, module, "glassMesh", "glassFragment", desc);
+        if (!custom[mode]) {
+            return false;
+        }
+        MeshPipelineDesc taa = desc;
+        taa.colorAttachmentCount = 3;
+        taa.colorAttachments[1].format = kGlassVelocityFormat;
+        taa.colorAttachments[2].format = kGlassReactiveFormat;
+        customTaa[mode] = createMeshPipeline(ctx, bindless, module, "glassMesh", "glassFragmentTaa", taa);
+        if (!customTaa[mode]) {
+            return false;
+        }
+    }
+    glassPipelinesCustom_ = std::move(custom);
+    glassPipelinesTaaCustom_ = std::move(customTaa);
+    artistEffect_ = effect;
+    return true;
+}
+
+void Transparent::clearMaterialShader() {
+    glassPipelinesCustom_ = {};
+    glassPipelinesTaaCustom_ = {};
+    artistEffect_ = nullptr;
+}
 
 auto Transparent::drawDesc() const -> rg::BufferDesc {
     return {.size = drawListBytes(), .usage = kDrawUsage};
@@ -404,10 +450,17 @@ void Transparent::record(rg::RenderGraph& graph, const TransparentRgInputs& in, 
                               push.refraction = in.refraction;
                               push.leak_tolerance = in.leakTolerance;
                               push.max_distance = in.maxDistance;
+                              if (artistEffect_ != nullptr) {
+                                  push.artist_params_slot = artistEffect_->paramSlot();
+                                  push.artist_params_offset = artistEffect_->paramOffsetFloats();
+                                  push.artist_sampler_slot = artistEffect_->artistSamplerSlot();
+                              }
                               const uint32_t mode = i < modes.size() ? modes[i] : BLEND_MODE_OPAQUE;
-                              cmd.bindPipeline((taaTargets ? glassPipelinesTaa_ : glassPipelines_)
-                                                    [std::min<uint32_t>(mode, 5U)]
-                                                        );
+                              const bool custom = artistEffect_ != nullptr && static_cast<bool>(glassPipelinesCustom_[0]);
+                              const auto& pipelines = taaTargets
+                                                          ? (custom ? glassPipelinesTaaCustom_ : glassPipelinesTaa_)
+                                                          : (custom ? glassPipelinesCustom_ : glassPipelines_);
+                              cmd.bindPipeline(pipelines[std::min<uint32_t>(mode, 5U)]);
                               cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
                               cmd.drawMeshTasks(maxMeshlets, 1, 1);
                           }

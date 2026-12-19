@@ -11,6 +11,7 @@
 #include "gfx/resources.hpp"
 #include "gfx/swapchain.hpp"
 #include "render/globals.hpp"
+#include "render/shader_system.hpp"
 #include "renderer.hpp"
 #include "scene/bc_cook.hpp"
 #include "scene/scene_runtime.hpp"
@@ -66,6 +67,8 @@ using ::ImageDesc;
 using ::MemKind;
 
 using ::SceneLoadSettings;
+using ::LoadedTexture2D;
+using ::loadTexture2D;
 using ::SceneRuntime;
 using Scene = SceneRuntime;
 using LoadResult = SceneRuntime::LoadResult;
@@ -88,6 +91,11 @@ using ::View;
 using ::FrameContext;
 using ::imageTarget;
 using ::Renderer;
+using ::ShaderEffect;
+using ::ShaderSystem;
+using ::ShaderType;
+using ::ShaderFeature;
+using ::ShaderUniform;
 using ::RendererEnv;
 using ::RenderTarget;
 using ::swapchainTarget;

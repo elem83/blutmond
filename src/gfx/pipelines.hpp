@@ -5,7 +5,9 @@
 #include "gfx/context.hpp"
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string_view>
 
 namespace gfx {
@@ -14,6 +16,8 @@ auto shaderDir() -> std::filesystem::path;
 void setShaderDir(std::filesystem::path dir);
 
 auto loadShader(const Context& ctx, std::string_view name) -> ShaderModule;
+// Compile an in-memory SPIR-V module (runtime shader compilation / hot reload).
+auto createShaderModule(const Context& ctx, std::span<const uint32_t> spirv) -> ShaderModule;
 
 auto createComputePipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module, const char* entry,
                            bool subgroup32) -> Pipeline;

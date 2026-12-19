@@ -3,6 +3,7 @@
 #include "frame/frame.hpp"
 #include "frame/resources.hpp"
 #include "frame/scene_keys.hpp"
+#include "render/shader_system.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -157,6 +158,25 @@ void Pgi::resize(gfx::Extent2D extent) {
     createScreenImage(extent);
 }
 
+auto Pgi::setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                            const ShaderEffect* effect) -> bool {
+    if (!module) {
+        return false;
+    }
+    Pipeline pipeline = createComputePipeline(ctx, bindless, module, "pgiTrace", false);
+    if (!pipeline) {
+        return false;
+    }
+    traceCustom_ = std::move(pipeline);
+    artistEffect_ = effect;
+    return true;
+}
+
+void Pgi::clearMaterialShader() {
+    traceCustom_ = {};
+    artistEffect_ = nullptr;
+}
+
 Pgi::~Pgi() {
     if (bindless_ == nullptr) {  // declare mode owns no slots
         return;
@@ -241,7 +261,12 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<Global
         });
     }
 
-    const PgiPush basePush{.globals = {globals}};
+    PgiPush basePush{.globals = {globals}};
+    if (artistEffect_ != nullptr) {
+        basePush.artist_params_slot = artistEffect_->paramSlot();
+        basePush.artist_params_offset = artistEffect_->paramOffsetFloats();
+        basePush.artist_sampler_slot = artistEffect_->artistSamplerSlot();
+    }
     const auto dispatch = [this, basePush](gfx::CommandEncoder& cmd, const rg::PassContext& ctx, const Pipeline& pipeline) {
         PgiPush push = basePush;
         const frame::FrameRuntime* rt0 = ctx.frame<frame::FrameRuntime>();
@@ -265,7 +290,7 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<Global
         usages.texture(in.targets.visibility, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
                        gfx::ImageState::ShaderReadOnly, kColorAll);
         graph.addPass("pgi_trace", std::move(usages),
-                      [dispatch, pipe = tracePipeline_](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                      [dispatch, pipe = artistEffect_ != nullptr ? traceCustom_ : tracePipeline_](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                           dispatch(cmd, ctx, pipe);
                       });
     }
