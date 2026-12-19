@@ -1,7 +1,10 @@
 #include "render/visbuffer.hpp"
 
+#include "render/shader_system.hpp"
+
 #include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <print>
 
 using vkw::chk;
@@ -108,6 +111,69 @@ void Visbuffer::resize(gfx::Extent2D extent) {
     createImages(extent);
 }
 
+void Visbuffer::setVertexShader(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                                const ShaderEffect* effect) {
+    if (!module) {
+        return;
+    }
+    if (raster_) {
+        Pipeline opaque =
+            createRasterPipeline(ctx, bindless, module, "vsMain", "fsOpaque", kVisbufferFormat, kVisDepthFormat);
+        Pipeline masked =
+            createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", kVisbufferFormat, kVisDepthFormat);
+        if (opaque && masked) {
+            rasterOpaqueCustom_ = std::move(opaque);
+            rasterMaskedCustom_ = std::move(masked);
+            vertexEffect_ = effect;
+        }
+        return;
+    }
+    const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat};
+    Pipeline opaque = createMeshPipeline(ctx, bindless, module, "meshMain", "fsOpaque", desc);
+    Pipeline masked = createMeshPipeline(ctx, bindless, module, "meshMain", "fsMasked", desc);
+    if (opaque && masked) {
+        opaqueCustom_ = std::move(opaque);
+        maskedCustom_ = std::move(masked);
+        vertexEffect_ = effect;
+    }
+}
+
+void Visbuffer::clearVertexShader() {
+    opaqueCustom_ = {};
+    maskedCustom_ = {};
+    rasterOpaqueCustom_ = {};
+    rasterMaskedCustom_ = {};
+    vertexEffect_ = nullptr;
+}
+
+void Visbuffer::setAlphaShader(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                               const ShaderEffect* effect) {
+    if (!module) {
+        return;
+    }
+    if (raster_) {
+        Pipeline alpha =
+            createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", kVisbufferFormat, kVisDepthFormat);
+        if (alpha) {
+            rasterAlphaCustom_ = std::move(alpha);
+            alphaEffect_ = effect;
+        }
+        return;
+    }
+    const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat};
+    Pipeline alpha = createMeshPipeline(ctx, bindless, module, "meshMain", "fsMasked", desc);
+    if (alpha) {
+        alphaCustom_ = std::move(alpha);
+        alphaEffect_ = effect;
+    }
+}
+
+void Visbuffer::clearAlphaShader() {
+    alphaCustom_ = {};
+    rasterAlphaCustom_ = {};
+    alphaEffect_ = nullptr;
+}
+
 void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const CullPasses& cull,
                        DeviceRef<GlobalData> globals, int pass, std::optional<rg::TextureHandle> hiz, uint32_t hizMips) {
     const bool clear = pass == 1;
@@ -175,9 +241,15 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
                       cmd.bindBindless(gfx::BindPoint::Graphics);
 
                       for (const uint32_t list : {MESHLET_LIST_OPAQUE, MESHLET_LIST_MASKED}) {
+                          const bool custom = vertexEffect_ != nullptr;
                           const Pipeline& pipeline =
-                              raster_ ? (list == MESHLET_LIST_OPAQUE ? rasterOpaque_ : rasterMasked_)
-                                      : (list == MESHLET_LIST_OPAQUE ? opaque_ : masked_);
+                              alphaEffect_ != nullptr
+                                  ? (raster_ ? rasterAlphaCustom_ : alphaCustom_)
+                                  : (raster_ ? (list == MESHLET_LIST_OPAQUE
+                                                    ? (custom ? rasterOpaqueCustom_ : rasterOpaque_)
+                                                    : (custom ? rasterMaskedCustom_ : rasterMasked_))
+                                             : (list == MESHLET_LIST_OPAQUE ? (custom ? opaqueCustom_ : opaque_)
+                                                                            : (custom ? maskedCustom_ : masked_)));
                           cmd.bindPipeline(pipeline);
                           VisbufferPush push{.globals = {globals},
                                              .head = {head},
@@ -191,6 +263,12 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
                                   push.head = {rt->scene.meshletInstancesHead};
                               }
                               push.settings = rt->scene.cullSettings;
+                          }
+                          const ShaderEffect* const fx = alphaEffect_ != nullptr ? alphaEffect_ : vertexEffect_;
+                          if (fx != nullptr) {
+                              push.artist_params_slot = fx->paramSlot();
+                              push.artist_params_offset = fx->paramOffsetFloats();
+                              push.artist_sampler_slot = fx->artistSamplerSlot();
                           }
                           cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
                           if (raster_) {

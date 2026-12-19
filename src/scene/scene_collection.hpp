@@ -86,6 +86,9 @@ class SceneCollection {
 
     auto counts() const -> Counts;
     auto materialCaps() const -> MaterialCaps;
+    auto materialNames() const -> const std::vector<std::string>& {
+        return combinedMaterialNames_;
+    }
 
    private:
     // Recomposes combined manifests from the enabled scenes (device idle assumed: called at load).
@@ -112,6 +115,7 @@ class SceneCollection {
     uint32_t meshGroupLodCountsSlot_ = 0xFFFFFFFFU;
     std::vector<GPUMesh> combinedMeshes_;  // groups * MAX_LODS, material indices remapped
     std::vector<GPUMaterial> combinedMaterials_;
+    std::vector<std::string> combinedMaterialNames_;
     std::vector<uint32_t> combinedEntityGroups_;
     std::vector<uint32_t> combinedEntityNodes_;
     std::vector<int32_t> combinedEntitySkins_;

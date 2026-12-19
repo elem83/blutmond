@@ -30,7 +30,8 @@ auto GlobalsRing::upload(uint32_t frameIndex, const GlobalData& data) -> DeviceR
 
 auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, const CameraInfo& cameraPrev,
                     uint2 renderSize, uint32_t frameIndex, uint32_t debugView, DeviceRef<Readback> readback,
-                    const HizInfo& hiz, const SunSettings& sun, const TaaFrame* taa) -> GlobalData {
+                    const HizInfo& hiz, const SunSettings& sun, const TaaFrame* taa, float time,
+                    float deltaTime) -> GlobalData {
     GlobalData g{};
     g.scene = scene;
     g.camera = camera;
@@ -57,6 +58,8 @@ auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, con
     g.rt_instance_count = sun.rtInstanceCount;
     g.render_size = renderSize;
     g.frame_index = frameIndex;
+    g.time = time;
+    g.delta_time = deltaTime;
     g.debug_view = debugView;
     g.hiz = hiz;
     g.readback = readback;

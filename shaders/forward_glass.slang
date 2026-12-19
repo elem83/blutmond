@@ -191,12 +191,15 @@ GlassShadeResult glassShade(GlassIn input)
     geo.uv = input.uv;
     geo.uvDdx = visgeo_sanitize_gradient(ddx(input.uv));
     geo.uvDdy = visgeo_sanitize_gradient(ddy(input.uv));
+    geo.worldPosDdx = dpdx;
+    geo.worldPosDdy = dpdy;
     glassTangentFrame(shNormal, dpdx, dpdy, geo.uvDdx, geo.uvDdy, geo.tangent, geo.bitangent);
     geo.materialIndex = draw.material_index;
     geo.entityIndex = 0u;
     geo.backFacing = dot(faceNormal, V) < 0.0;
 
     const SurfaceSample s = evalSurface(g, geo);
+    const float layerAo = saturate(s.ambient_occlusion);
     const float3 N = s.normal;
     const float NoV = saturate(dot(N, V));
     const float roughness = clamp(s.roughness, MIN_ROUGHNESS, 1.0);
@@ -233,23 +236,23 @@ GlassShadeResult glassShade(GlassIn input)
         tp.min_roughness = MIN_ROUGHNESS;
         tp.max_distance = pc.max_distance;
         const TraceResult hit = traceRadiance(g, P + geoNormal * (g.shadow_bias + 1.0e-4), rd, tp, seed);
-        ambientSpec = hit.radiance * envBrdfApprox(f0, roughness, NoV);
+        ambientSpec = hit.radiance * envBrdfApprox(f0, roughness, NoV) * layerAo;
         traced = true;
     } else if (!bmIsNull(g.pgi) && pc.gbuf_depth_slot != 0u) {
         float3 spec;
         float confidence;
         const float viewZ = -mul(g.camera.view, float4(P, 1.0)).z;
         const float3 gi = pgiUpsampleHalf(g, px, viewZ, N, pc.gbuf_depth_slot, pc.gbuf_normal_slot);
-        ambientSpec = gi * envBrdfApprox(f0, roughness, NoV);
+        ambientSpec = gi * envBrdfApprox(f0, roughness, NoV) * layerAo;
         (void)spec;
         (void)confidence;
     } else {
-        ambientSpec = ambientRadiance(R, g.ambient, g) * envBrdfApprox(f0, roughness, NoV);
+        ambientSpec = ambientRadiance(R, g.ambient, g) * envBrdfApprox(f0, roughness, NoV) * layerAo;
     }
     float3 reflection = baseSpec + ambientSpec;
     if (coatW > 0.0) {
         const float3 coatAmbient = ambientRadiance(Rc, g.ambient, g) *
-                                   envBrdfApprox(float3(coatF0), s.clearcoat_roughness, saturate(dot(Nc, V)));
+                                   envBrdfApprox(float3(coatF0), s.clearcoat_roughness, saturate(dot(Nc, V))) * layerAo;
         const float3 coatTotal = coatSpec + coatAmbient;
         reflection = lerp(reflection * clearcoatBaseScale(coatW), coatTotal, coatW);
     }

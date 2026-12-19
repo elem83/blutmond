@@ -1,6 +1,7 @@
 #include "render/reflection.hpp"
 
 #include "frame/view_keys.hpp"
+#include "render/shader_system.hpp"
 #include "gfx/pipelines.hpp"
 #include "shared/reflection.inl"
 #include "shared/shading.inl"
@@ -73,6 +74,25 @@ void Reflection::resize(gfx::Extent2D extent) {
     createImages(extent);
 }
 
+auto Reflection::setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                                   const ShaderEffect* effect) -> bool {
+    if (!module) {
+        return false;
+    }
+    Pipeline pipeline = createComputePipeline(ctx, bindless, module, "reflectionTrace", false);
+    if (!pipeline) {
+        return false;
+    }
+    traceCustom_ = std::move(pipeline);
+    artistEffect_ = effect;
+    return true;
+}
+
+void Reflection::clearMaterialShader() {
+    traceCustom_ = {};
+    artistEffect_ = nullptr;
+}
+
 auto Reflection::historyDesc() const -> rg::TextureDesc {
     const gfx::Extent2D work = workingExtent();
     return rg::TextureDesc{
@@ -139,6 +159,11 @@ auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, co
     base.ao_scale = 1;
     base.rays = std::clamp(settings.rays, 1U, 8U);
     base.sampler_slot = samplerSlot_;
+    if (artistEffect_ != nullptr) {
+        base.artist_params_slot = artistEffect_->paramSlot();
+        base.artist_params_offset = artistEffect_->paramOffsetFloats();
+        base.artist_sampler_slot = artistEffect_->artistSamplerSlot();
+    }
 
     const uint32_t groupsX = (work.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
     const uint32_t groupsY = (work.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
@@ -185,7 +210,7 @@ auto Reflection::record(rg::RenderGraph& graph, const ReflectionRgInputs& in, co
             sampled(usages, *in.taaRead);
         }
         storage(usages, raw);
-        addDispatch("reflection_trace", std::move(usages), trace_, groupsX, groupsY,
+        addDispatch("reflection_trace", std::move(usages), artistEffect_ != nullptr ? traceCustom_ : trace_, groupsX, groupsY,
                     [runtimePush, in, raw, settings, taa = in.taaRead](const rg::PassContext& ctx) {
                         ReflectionPush push = runtimePush(ctx);
                         push.head = in.meshletHead;

@@ -156,6 +156,7 @@ struct AccelerationStructureBuildDesc {
     AccelerationStructure src;
     DeviceAddress scratch = 0;
     bool update = false;
+    bool allowUpdate = false;
     bool preferFastTrace = false;
     bool allowCompaction = false;
     AccelerationStructureGeometry geometry;
@@ -172,6 +173,7 @@ struct AccelerationStructureSizeQuery {
 struct AccelerationStructureBuildSizes {
     DeviceSize accelerationStructureSize = 0;
     DeviceSize buildScratchSize = 0;
+    DeviceSize updateScratchSize = 0;
 };
 
 auto createAccelerationStructure(const Context& ctx, const Buffer& buffer, DeviceSize offset, DeviceSize size,

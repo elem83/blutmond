@@ -64,6 +64,9 @@ struct CsmDrawPush {
     uint cascade;
     uint pass;
     uint pad;
+    uint artist_params_slot;
+    uint artist_params_offset;
+    uint artist_sampler_slot;
 };
 
 #ifndef __SLANG__
@@ -87,6 +90,6 @@ static_assert(sizeof(CsmData) == 988 && alignof(CsmData) == 4);
 
 static_assert(sizeof(CsmCullMeshesPush) == 56 && offsetof(CsmCullMeshesPush, csm) == 32 && offsetof(CsmCullMeshesPush, cascade) == 40 && offsetof(CsmCullMeshesPush, args_capacity) == 48);
 static_assert(sizeof(CsmCullMeshletsPush) == 68 && offsetof(CsmCullMeshletsPush, csm) == 32 && offsetof(CsmCullMeshletsPush, cascade) == 40 && offsetof(CsmCullMeshletsPush, settings) == 44 && offsetof(CsmCullMeshletsPush, capacity) == 48 && offsetof(CsmCullMeshletsPush, args_capacity) == 52 && offsetof(CsmCullMeshletsPush, instance_materials) == 60);
-static_assert(sizeof(CsmDrawPush) == 40 && offsetof(CsmDrawPush, csm) == 16 && offsetof(CsmDrawPush, list) == 24 && offsetof(CsmDrawPush, cascade) == 28);
+static_assert(sizeof(CsmDrawPush) == 52 && offsetof(CsmDrawPush, csm) == 16 && offsetof(CsmDrawPush, list) == 24 && offsetof(CsmDrawPush, cascade) == 28 && offsetof(CsmDrawPush, artist_params_slot) == 40 && offsetof(CsmDrawPush, artist_params_offset) == 44 && offsetof(CsmDrawPush, artist_sampler_slot) == 48);
 static_assert(sizeof(CsmCullMeshesPush) <= 128 && sizeof(CsmCullMeshletsPush) <= 128 && sizeof(CsmDrawPush) <= 128);
 #endif

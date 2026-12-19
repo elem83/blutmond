@@ -92,6 +92,24 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.validationStrict = true;
         } else if (arg == "--headless") {
             opts.headless = true;
+        } else if (arg == "--post-shader") {
+            auto v = value();
+            if (!v) {
+                return std::unexpected(v.error());
+            }
+            opts.postShaders.emplace_back(*v);
+        } else if (arg == "--material-shader") {
+            auto v = value();
+            if (!v) {
+                return std::unexpected(v.error());
+            }
+            opts.materialShader = std::string{*v};
+        } else if (arg == "--vertex-shader") {
+            auto v = value();
+            if (!v) {
+                return std::unexpected(v.error());
+            }
+            opts.vertexShader = std::string{*v};
         } else if (arg == "--adopt-own-device") {
             opts.adoptOwnDevice = true;
         } else if (arg == "--panel-test") {

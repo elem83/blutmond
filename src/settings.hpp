@@ -37,6 +37,9 @@ struct RenderSettings {
     bool sponzaAddons =
         false;  // --sponza-addons: also load the Intel Sponza curtains, ivy and trees add-ons that exist on disk
     std::string screenshot;
+    std::vector<std::string> postShaders;
+    std::string materialShader;
+    std::string vertexShader;
     uint32_t screenshotEvery = 0;
     uint32_t frames = 0;
     bool cameraPath = false;

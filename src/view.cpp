@@ -5,6 +5,7 @@
 
 #include "frame/passes/passes.hpp"
 #include "frame/view_keys.hpp"
+#include "render/shader_system.hpp"
 #include "settings.hpp"
 #include "shared/cull.inl"
 
@@ -68,6 +69,7 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
     if (settings.transparentShadows && ctx.features.rayQuery) {
         transmittance_.emplace(ctx, bindless);
     }
+    shaders_ = std::make_unique<ShaderSystem>(ctx, bindless, visbuffer_, shading_);
     registerPersistentResources();
     debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
     debugView_.hizMip = settings.hizMip;
@@ -109,10 +111,21 @@ View::View(frame::CreateMode mode, const RenderSettings& settings, const gfx::Ex
     debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
     debugView_.hizMip = settings.hizMip;
     frozenExposure_ = settings.fixedExposure;
+    shaders_ = std::make_unique<ShaderSystem>(mode);
     registerPersistentResources();
 }
 
-View::~View() = default;
+View::~View() {
+    shaders_.reset();
+}
+
+auto View::shaders() -> ShaderSystem& {
+    return *shaders_;
+}
+
+auto View::shaders() const -> const ShaderSystem& {
+    return *shaders_;
+}
 
 void View::afterResize() {
     ldrState_ = {};

@@ -15,6 +15,8 @@
 #include <glm/glm.hpp>
 #include <optional>
 
+class ShaderEffect;
+
 inline constexpr gfx::Format kCsmDepthFormat = gfx::Format::D32Sfloat;
 
 struct CsmOptions {
@@ -56,6 +58,12 @@ class CsmShadow final : public ScreenResources {
     ~CsmShadow() override;
 
     void resize(gfx::Extent2D extent) override;
+    void setVertexShader(const Context& ctx, const Bindless& bindless, const gfx::ShaderModule& module,
+                         const ShaderEffect* effect);
+    void clearVertexShader();
+    [[nodiscard]] auto hasVertexShader() const -> bool {
+        return vertexEffect_ != nullptr;
+    }
 
     void record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in);
     auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> DeviceRef<CsmData>;
@@ -123,6 +131,11 @@ class CsmShadow final : public ScreenResources {
     Pipeline masked_;
     Pipeline rasterOpaque_;
     Pipeline rasterMasked_;
+    Pipeline opaqueCustom_;
+    Pipeline maskedCustom_;
+    Pipeline rasterOpaqueCustom_;
+    Pipeline rasterMaskedCustom_;
+    const ShaderEffect* vertexEffect_ = nullptr;
 
     uint32_t workHeadSlot_ = 0xFFFFFFFFU;
     uint32_t workUint2Slot_ = 0xFFFFFFFFU;

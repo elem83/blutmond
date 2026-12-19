@@ -38,6 +38,10 @@ struct ShadePush {
     uint transmittance_scale;
     uint transmittance_layers;
     BM_REF(CsmData) csm;
+    uint artist_params_slot;
+    uint artist_params_offset;
+    uint artist_sampler_slot;
+    uint artist_params_pad[11];
 };
 
 struct TonemapPush {
@@ -54,6 +58,10 @@ struct PgiPush {
     BM_REF(GlobalData) globals;
     uint gbuf_depth_slot;   // half resolution linear view distance (R32F)
     uint gbuf_normal_slot;  // half resolution normal + roughness (RGBA16F, xyz)
+    uint artist_params_slot;
+    uint artist_params_offset;
+    uint artist_sampler_slot;
+    uint pad_;
 };
 
 // pgi_debug.slang: probe disc overlay on the LDR image.
@@ -81,15 +89,17 @@ struct BrdfTestPush {
 static_assert(sizeof(GenGbufferPush) == 48 && offsetof(GenGbufferPush, visbuffer_slot) == 16 &&
               offsetof(GenGbufferPush, albedo_metal_half_slot) == 36 && offsetof(GenGbufferPush, velocity_slot) == 40 &&
               offsetof(GenGbufferPush, geom_normal_full_slot) == 44);
-static_assert(sizeof(ShadePush) == 72 && offsetof(ShadePush, hdr_slot) == 20 && offsetof(ShadePush, shadow_slot) == 24 &&
+static_assert(sizeof(ShadePush) == 128 && offsetof(ShadePush, hdr_slot) == 20 && offsetof(ShadePush, shadow_slot) == 24 &&
               offsetof(ShadePush, shadow_scale) == 28 && offsetof(ShadePush, ao_slot) == 32 && offsetof(ShadePush, ao_scale) == 36 &&
               offsetof(ShadePush, gbuf_depth_slot) == 40 && offsetof(ShadePush, gbuf_normal_slot) == 44 &&
               offsetof(ShadePush, reflection_slot) == 48 && offsetof(ShadePush, transmittance_slot) == 52 &&
-              offsetof(ShadePush, transmittance_layers) == 60 && offsetof(ShadePush, csm) == 64);
+              offsetof(ShadePush, transmittance_layers) == 60 && offsetof(ShadePush, csm) == 64 &&
+              offsetof(ShadePush, artist_params_slot) == 72 && offsetof(ShadePush, artist_params_offset) == 76 && offsetof(ShadePush, artist_sampler_slot) == 80);
 static_assert(sizeof(TonemapPush) == 32 && offsetof(TonemapPush, ldr_slot) == 12 && offsetof(TonemapPush, velocity_slot) == 16 &&
               offsetof(TonemapPush, bloom_slot) == 20 && offsetof(TonemapPush, bloom_sampler_slot) == 24 && offsetof(TonemapPush, bloom_strength) == 28);
-static_assert(sizeof(PgiPush) == 16 && offsetof(PgiPush, gbuf_depth_slot) == 8 &&
-              offsetof(PgiPush, gbuf_normal_slot) == 12);
+static_assert(sizeof(PgiPush) == 32 && offsetof(PgiPush, gbuf_depth_slot) == 8 &&
+              offsetof(PgiPush, gbuf_normal_slot) == 12 && offsetof(PgiPush, artist_params_slot) == 16 &&
+              offsetof(PgiPush, artist_params_offset) == 20 && offsetof(PgiPush, artist_sampler_slot) == 24);
 static_assert(sizeof(PgiDebugPush) == 20 && offsetof(PgiDebugPush, cascade) == 16);
 static_assert(sizeof(CullLightsPush) == 8 && alignof(CullLightsPush) == 4);
 static_assert(sizeof(GenGbufferPush) <= 128 && sizeof(ShadePush) <= 128 && sizeof(TonemapPush) <= 128 && sizeof(BrdfTestPush) <= 128);

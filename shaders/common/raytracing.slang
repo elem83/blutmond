@@ -26,6 +26,7 @@
 // Patrick Ahrens, Matej Sakmary, Apache License 2.0 (Timberdoodle LICENSE). Rewritten for Slang / this engine's GPUMesh
 // layout; fixes: the opacity result gates CommitNonOpaqueTriangleHit exactly once, barycentrics follow the HLSL convention.
 #include "bindless.slang"
+#include "visbuffer.slang"
 #include "../../src/shared/globals.inl"
 
 static const float RAY_BIAS_PER_METER = 1.0e-4;
@@ -45,7 +46,8 @@ float3 rtGlassTint(const GPUMaterial m)
     return m.base_color.rgb * scale;
 }
 
-bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
+bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint instanceIndex, uint primitive, float2 bary,
+                       float4x3 o2w, bool skipTransmissive = false)
 {
     return true;
 }
@@ -87,24 +89,77 @@ float3 rtGlassTint(const GPUMaterial m)
     return m.base_color.rgb * scale;
 }
 
-bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint primitive, float2 bary, bool skipTransmissive = false)
+bool rtAlphaAllows(GlobalData g, GPUMaterial m, float3 worldPos, float3 worldNormal, float2 uv,
+                   uint materialIndex, uint entityIndex)
+{
+    const uint slot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
+    float alpha = tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(m.sampler_index)], uv, RT_ALPHA_MIP).a * m.base_color.a;
+#ifdef BM_CUSTOM_ALPHA_HOOK
+    Fragment f;
+    f.world_pos = worldPos;
+    f.view_dir = normalize(g.camera.position - worldPos);
+    f.uv = uv;
+    f.uv_ddx = float2(0.0, 0.0);
+    f.uv_ddy = float2(0.0, 0.0);
+    f.world_pos_ddx = float3(0.0, 0.0, 0.0);
+    f.world_pos_ddy = float3(0.0, 0.0, 0.0);
+    f.pixel_world_size = 0.0;
+    f.normal = worldNormal;
+    f.geometric_normal = worldNormal;
+    f.tangent = float3(1.0, 0.0, 0.0);
+    f.bitangent = float3(0.0, 0.0, 1.0);
+    f.material_index = materialIndex;
+    f.entity_index = entityIndex;
+    Alpha a;
+    a.alpha = alpha;
+    bmAlphaHook(a, f, g);
+    alpha = a.alpha;
+#endif
+    return alpha >= m.alpha_cutoff;
+}
+
+bool rtCandidateBlocks(GlobalData g, uint meshIndex, uint instanceIndex, uint primitive, float2 bary,
+                       float4x3 o2w, bool skipTransmissive = false)
 {
     const GPUMesh mesh = bmLoadMesh(g.scene.meshes, meshIndex);
-    const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, mesh.material_index));
+    const RtInstance inst = !bmIsNull(g.rt_instances) && instanceIndex < g.rt_instance_count
+                                ? bmLoadRtInstance(g.rt_instances, instanceIndex)
+                                : RtInstance(meshIndex, 0u, MESH_INSTANCE_MATERIAL_USE_MESH, 0u);
+    const uint resolvedMaterial = inst.material_index != MESH_INSTANCE_MATERIAL_USE_MESH ? inst.material_index : mesh.material_index;
+    const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, resolvedMaterial));
     if (skipTransmissive && rtMaterialIsTransmissive(m)) {
         return false;
     }
+#ifndef BM_CUSTOM_ALPHA_HOOK
     if ((m.flags & MATERIAL_FLAG_ALPHA_DISCARD) == 0u || bmIsNull(mesh.uvs)) {
         return true;
     }
+#endif
     const uint i0 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 0);
     const uint i1 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 1);
     const uint i2 = bmLoadUint(mesh.primitive_indices, 3 * primitive + 2);
-    // HLSL barycentrics: (b1, b2) are the weights of vertices 1 and 2.
-    const float2 uv = bmLoadFloat2(mesh.uvs, i0) * (1.0 - bary.x - bary.y) + bmLoadFloat2(mesh.uvs, i1) * bary.x + bmLoadFloat2(mesh.uvs, i2) * bary.y;
-    const uint slot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
-    const float alpha = tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(m.sampler_index)], uv, RT_ALPHA_MIP).a * m.base_color.a;
-    return alpha >= m.alpha_cutoff;
+    const float2 uv = bmIsNull(mesh.uvs)
+                          ? float2(0.0, 0.0)
+                          : bmLoadFloat2(mesh.uvs, i0) * (1.0 - bary.x - bary.y) + bmLoadFloat2(mesh.uvs, i1) * bary.x +
+                                bmLoadFloat2(mesh.uvs, i2) * bary.y;
+    BMRef dynVerts = dynSkinVerts(g, inst.entity_index);
+    const float3 p0 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i0 * 2u) : bmLoadFloat3(mesh.positions, i0), 1.0), o2w);
+    const float3 p1 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i1 * 2u) : bmLoadFloat3(mesh.positions, i1), 1.0), o2w);
+    const float3 p2 = mul(float4(!bmIsNull(dynVerts) ? bmLoadFloat3(dynVerts, i2 * 2u) : bmLoadFloat3(mesh.positions, i2), 1.0), o2w);
+    const float w0 = 1.0 - bary.x - bary.y;
+    const float3 worldPos = p0 * w0 + p1 * bary.x + p2 * bary.y;
+    float3 worldNormal = normalize(cross(p1 - p0, p2 - p0));
+    if (!bmIsNull(dynVerts)) {
+        const float3 n = bmLoadFloat3(dynVerts, i0 * 2u + 1u) * w0 + bmLoadFloat3(dynVerts, i1 * 2u + 1u) * bary.x +
+                         bmLoadFloat3(dynVerts, i2 * 2u + 1u) * bary.y;
+        worldNormal = mul(float4(n, 0.0), o2w);
+    } else if (!bmIsNull(mesh.normals)) {
+        const float3 n = bmLoadFloat3(mesh.normals, i0) * w0 + bmLoadFloat3(mesh.normals, i1) * bary.x +
+                         bmLoadFloat3(mesh.normals, i2) * bary.y;
+        worldNormal = mul(float4(n, 0.0), o2w);
+    }
+    worldNormal = dot(worldNormal, worldNormal) > 1.0e-12 ? normalize(worldNormal) : normalize(cross(p1 - p0, p2 - p0));
+    return rtAlphaAllows(g, m, worldPos, worldNormal, uv, resolvedMaterial, inst.entity_index);
 }
 
 bool rayShadowHit(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal, out float hitT)
@@ -120,8 +175,8 @@ bool rayShadowHit(GlobalData g, float3 origin, float3 dir, float tMax, float3 no
     q.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, RT_MASK_SHADOW, ray);
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
-                                  q.CandidateTriangleBarycentrics(),
+            if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidateInstanceIndex(), q.CandidatePrimitiveIndex(),
+                                  q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld4x3(),
                                   (g.shading_flags & SHADE_FLAG_TRANSPARENT_SHADOWS) != 0u)) {
                 q.CommitNonOpaqueTriangleHit();
             }
@@ -163,12 +218,18 @@ float3 rayShadowTransmittance(GlobalData g, float3 origin, float3 dir, float tMa
         while (q.Proceed()) {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
                 const uint meshIndex = q.CandidateInstanceID();
-                const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, bmLoadMesh(g.scene.meshes, meshIndex).material_index));
+                const uint instanceIndex = q.CandidateInstanceIndex();
+                const GPUMesh mesh = bmLoadMesh(g.scene.meshes, meshIndex);
+                const RtInstance inst = !bmIsNull(g.rt_instances) && instanceIndex < g.rt_instance_count
+                                            ? bmLoadRtInstance(g.rt_instances, instanceIndex)
+                                            : RtInstance(meshIndex, 0u, MESH_INSTANCE_MATERIAL_USE_MESH, 0u);
+                const uint resolvedMaterial = inst.material_index != MESH_INSTANCE_MATERIAL_USE_MESH ? inst.material_index : mesh.material_index;
+                const GPUMaterial m = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, resolvedMaterial));
                 const bool transmissive = rtMaterialIsTransmissive(m);
                 if (transmissive) {
                     q.CommitNonOpaqueTriangleHit();
-                } else if (rtCandidateBlocks(g, meshIndex, q.CandidatePrimitiveIndex(),
-                                             q.CandidateTriangleBarycentrics())) {
+                } else if (rtCandidateBlocks(g, meshIndex, instanceIndex, q.CandidatePrimitiveIndex(),
+                                             q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld4x3())) {
                     q.CommitNonOpaqueTriangleHit();
                 }
             }

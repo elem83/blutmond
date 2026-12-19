@@ -154,6 +154,7 @@ float3 traceShadeOpaque(GlobalData g, TraceParams p, SurfaceSample s, TriangleGe
     const float3 envSpec = envBrdfApprox(f0, s.roughness, NoV);
     const float3 coatEnvSpec = envBrdfApprox(float3(coatF0), s.clearcoat_roughness, NoVc);
     const float3 diffuseColor = s.albedo * (1.0 - s.metalness);
+    const float layerAo = saturate(s.ambient_occlusion);
     if (noAmbient) {
         if (giOnly) {
             return float3(0.0, 0.0, 0.0);
@@ -163,19 +164,19 @@ float3 traceShadeOpaque(GlobalData g, TraceParams p, SurfaceSample s, TriangleGe
         float confidence;
         const float3 giDiffuse = pgiSampleRadiance(g, geo.worldPos, geo.geometricNormal, N, V, reflect(-V, N), true,
                                                    true, spec, confidence);
-        float3 diffuseTerm = giDiffuse * diffuseColor * (1.0 - envSpec);
+        float3 diffuseTerm = giDiffuse * diffuseColor * (1.0 - envSpec) * layerAo;
         if (coatW > 0.0) {
             diffuseTerm *= clearcoatBaseScale(coatW);
         }
         radiance += diffuseTerm;
-        float3 specTerm = spec * envSpec;
+        float3 specTerm = spec * envSpec * layerAo;
         if (coatW > 0.0) {
             specTerm = lerp(specTerm * clearcoatBaseScale(coatW), spec * coatEnvSpec, coatW);
         }
         radiance += specTerm;
     } else {
         const float3 R = reflect(-V, N);
-        float3 ambDiffuse = ambientRadiance(N, g.ambient, g) * diffuseColor;
+        float3 ambDiffuse = ambientRadiance(N, g.ambient, g) * diffuseColor * layerAo;
         if (giOnly) {
             if (coatW > 0.0) {
                 ambDiffuse *= clearcoatBaseScale(coatW);
@@ -186,9 +187,9 @@ float3 traceShadeOpaque(GlobalData g, TraceParams p, SurfaceSample s, TriangleGe
             ambDiffuse *= clearcoatBaseScale(coatW);
         }
         radiance += ambDiffuse * (1.0 - envSpec);
-        float3 specTerm = ambientRadiance(R, g.ambient, g) * envSpec;
+        float3 specTerm = ambientRadiance(R, g.ambient, g) * envSpec * layerAo;
         if (coatW > 0.0) {
-            const float3 coatTerm = ambientRadiance(reflect(-V, Nc), g.ambient, g) * coatEnvSpec;
+            const float3 coatTerm = ambientRadiance(reflect(-V, Nc), g.ambient, g) * coatEnvSpec * layerAo;
             specTerm = lerp(specTerm * clearcoatBaseScale(coatW), coatTerm, coatW);
         }
         radiance += specTerm;
@@ -212,6 +213,7 @@ struct TraceSurfaceHit {
     float3 worldPos;
     uint meshIndex;
     uint primitive;
+    uint materialIndex;
     float2 bary;
     bool backFacing;
     RtInstance instance;
@@ -229,8 +231,8 @@ bool traceTriangleHit(GlobalData g, float3 origin, float3 dir, float tMax, out T
     q.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, RT_MASK_OPAQUE | RT_MASK_TRANSMISSIVE, ray);
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-            if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
-                                  q.CandidateTriangleBarycentrics())) {
+            if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidateInstanceIndex(), q.CandidatePrimitiveIndex(),
+                                  q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld4x3())) {
                 q.CommitNonOpaqueTriangleHit();
             }
         }
@@ -324,11 +326,14 @@ bool traceTriangleHit(GlobalData g, float3 origin, float3 dir, float tMax, out T
     hit.geo.uv = uv;
     hit.geo.uvDdx = float2(0.0, 0.0);
     hit.geo.uvDdy = float2(0.0, 0.0);
+    hit.geo.worldPosDdx = float3(0.0, 0.0, 0.0);
+    hit.geo.worldPosDdy = float3(0.0, 0.0, 0.0);
     hit.geo.tangent = tangent;
     hit.geo.bitangent = bitangent;
     const uint resolvedMaterial = hit.instance.material_index != MESH_INSTANCE_MATERIAL_USE_MESH
                                       ? hit.instance.material_index
                                       : mesh.material_index;
+    hit.materialIndex = resolvedMaterial;
     hit.geo.materialIndex = bmMaterialRow(g.scene, resolvedMaterial);
     hit.geo.entityIndex = hit.instance.entity_index;
     hit.geo.backFacing = hit.backFacing;
@@ -382,15 +387,21 @@ TraceResult traceRadiance(GlobalData g, float3 origin, float3 dir, TraceParams p
         if (seg.inside != 0u) {
             seg.throughput *= exp(-seg.sigma * hit.t);
         }
-        const SurfaceSample surface = evalSurfaceRT(g, hit.geo);
         const GPUMaterial m = bmLoadMaterial(g.scene.materials, hit.geo.materialIndex);
-        if ((m.flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0u && !rtCandidateBlocks(g, hit.meshIndex, hit.primitive, hit.bary)) {
+#ifdef BM_CUSTOM_ALPHA_HOOK
+        const bool checkAlpha = true;
+#else
+        const bool checkAlpha = (m.flags & MATERIAL_FLAG_ALPHA_DISCARD) != 0u;
+#endif
+        if (checkAlpha && !rtAlphaAllows(g, m, hit.geo.worldPos, hit.geo.worldNormal, hit.geo.uv,
+                                         hit.materialIndex, hit.geo.entityIndex)) {
             TraceSegment next = seg;
             next.origin = hit.worldPos + seg.dir * 1.0e-4;
             stack[sp] = next;
             ++sp;
             continue;
         }
+        const SurfaceSample surface = evalSurfaceRT(g, hit.geo);
         const bool transmissive = m.material_class == MATERIAL_CLASS_TRANSMISSIVE && rtMaterialIsTransmissive(m);
         if (transmissive && seg.transmissive < p.max_transmissive && sp + 2u <= TRACE_MAX_STACK) {
             const float3 N = hit.backFacing ? -hit.geo.geometricNormal : hit.geo.geometricNormal;
