@@ -12,6 +12,7 @@
 #include "gfx/swapchain.hpp"
 #include "render/globals.hpp"
 #include "render/shader_system.hpp"
+#include "render/volumetric_math.hpp"
 #include "renderer.hpp"
 #include "scene/bc_cook.hpp"
 #include "scene/scene_runtime.hpp"
@@ -87,6 +88,8 @@ using ::sunColorForElevation;
 using ::SunSettings;
 using ::sunTanRadius;
 using ::View;
+using ::FogVolume;
+namespace volumetric = ::volumetric;
 
 using ::FrameContext;
 using ::imageTarget;

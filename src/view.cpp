@@ -69,6 +69,9 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
     if (settings.transparentShadows && ctx.features.rayQuery) {
         transmittance_.emplace(ctx, bindless);
     }
+    if (!settings.noVolumetrics) {
+        volumetrics_.emplace(ctx, bindless, settings.volumetric, shading_.hdrDesc().format);
+    }
     shaders_ = std::make_unique<ShaderSystem>(ctx, bindless, visbuffer_, shading_);
     registerPersistentResources();
     debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
@@ -108,6 +111,9 @@ View::View(frame::CreateMode mode, const RenderSettings& settings, const gfx::Ex
     if (settings.transparentShadows && !settings.noRt) {
         transmittance_.emplace(mode);
     }
+    if (!settings.noVolumetrics) {
+        volumetrics_.emplace(mode, settings.volumetric, shading_.hdrDesc().format);
+    }
     debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
     debugView_.hizMip = settings.hizMip;
     frozenExposure_ = settings.fixedExposure;
@@ -144,6 +150,9 @@ void View::resetHistory() {
     havePrevCamera = false;
     history_.clear();
     resources_.invalidateAll();
+    if (volumetrics_) {
+        volumetrics_->resetHistory();
+    }
     for (auto& [name, target] : histories_) {
         (void)name;
         target.invalidate();
@@ -177,6 +186,28 @@ void View::registerPersistentResources() {
     if (reflection_) {
         resources_.addHistory(frame::view_keys::kReflectionHistory, reflection_->historyDesc(),
                               reflection_->resourceSlot(0), reflection_->resourceSlot(1));
+    }
+    if (resources_.contains(frame::view_keys::kVolumetricScatter)) {
+        resources_.remove(frame::view_keys::kVolumetricScatter);
+    }
+    if (resources_.contains(frame::view_keys::kVolumetricIntegrated)) {
+        resources_.remove(frame::view_keys::kVolumetricIntegrated);
+    }
+    if (volumetrics_) {
+        resources_.addParity(frame::view_keys::kVolumetricScatter, volumetrics_->scatterDesc(),
+                             {.image = &volumetrics_->scatterImage(0),
+                              .view = volumetrics_->scatterImage(0).view,
+                              .sampledSlot = volumetrics_->scatterSampledSlot(0),
+                              .storageSlot = volumetrics_->scatterStorageSlot(0)},
+                             {.image = &volumetrics_->scatterImage(1),
+                              .view = volumetrics_->scatterImage(1).view,
+                              .sampledSlot = volumetrics_->scatterSampledSlot(1),
+                              .storageSlot = volumetrics_->scatterStorageSlot(1)});
+        resources_.addTexture(frame::view_keys::kVolumetricIntegrated, volumetrics_->integratedDesc(),
+                              {.image = &volumetrics_->integratedImage(),
+                               .view = volumetrics_->integratedImage().view,
+                               .sampledSlot = volumetrics_->integratedSampledSlot(),
+                               .storageSlot = volumetrics_->integratedStorageSlot()});
     }
     if (resources_.contains(frame::view_keys::kTransparentDraws)) {
         resources_.remove(frame::view_keys::kTransparentDraws);

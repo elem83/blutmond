@@ -368,7 +368,7 @@ endforeach()
 
 # Raster fallbacks. Shaders that contain ray query code also build without it (BLUTMOND_RASTER), so the pipelines can
 # be created on GPUs without VK_KHR_ray_query (the loader picks these when the feature is absent).
-set(BLUTMOND_RAY_TRACING_SHADERS shade_opaque reflection forward_glass)
+set(BLUTMOND_RAY_TRACING_SHADERS shade_opaque reflection forward_glass volumetric_inject)
 foreach(name ${BLUTMOND_RAY_TRACING_SHADERS})
     set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang)
     set(spv ${CMAKE_BINARY_DIR}/shaders/${name}.raster.spv)

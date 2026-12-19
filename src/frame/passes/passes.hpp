@@ -95,6 +95,7 @@ void gtaoPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSetti
 void reflectionPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state);
 void shadingPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state);
 void transparencyPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state);
+void volumetricsPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state);
 void taaPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state);
 void exposurePass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state);
 void bloomPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state);

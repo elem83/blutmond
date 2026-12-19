@@ -21,6 +21,14 @@ struct AoHistory {
     static constexpr std::string_view name = "ao.history";
 };
 
+struct VolumetricScatter {
+    static constexpr std::string_view name = "volumetric.scatter";
+};
+
+struct VolumetricIntegrated {
+    static constexpr std::string_view name = "volumetric.integrated";
+};
+
 struct Hiz {
     static constexpr std::string_view name = "hiz";
 };
@@ -58,6 +66,8 @@ inline constexpr TaaHistory kTaaHistory{};
 inline constexpr DepthParity kDepthParity{};
 inline constexpr ReflectionHistory kReflectionHistory{};
 inline constexpr AoHistory kAoHistory{};
+inline constexpr VolumetricScatter kVolumetricScatter{};
+inline constexpr VolumetricIntegrated kVolumetricIntegrated{};
 
 struct TransparentDraws {
     static constexpr std::string_view name = "transparent.draws";

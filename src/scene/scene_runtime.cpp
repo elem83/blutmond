@@ -853,6 +853,45 @@ void SceneRuntime::removeLight(const scene::runtime::LightHandle handle) {
     core_.removeLight(handle);
 }
 
+auto SceneRuntime::addFogVolume(const FogVolume& volume) -> uint32_t {
+    for (uint32_t i = 0; i < static_cast<uint32_t>(fogVolumes_.size()); ++i) {
+        if (fogVolumeAlive_[i] == 0U) {
+            fogVolumes_[i] = volume;
+            fogVolumeAlive_[i] = 1U;
+            return i;
+        }
+    }
+    const auto idx = static_cast<uint32_t>(fogVolumes_.size());
+    if (idx >= MAX_FOG_VOLUMES) {
+        return UINT32_MAX;
+    }
+    fogVolumes_.push_back(volume);
+    fogVolumeAlive_.push_back(1U);
+    return idx;
+}
+
+void SceneRuntime::updateFogVolume(const uint32_t handle, const FogVolume& volume) {
+    if (handle < fogVolumes_.size() && fogVolumeAlive_[handle] != 0U) {
+        fogVolumes_[handle] = volume;
+    }
+}
+
+void SceneRuntime::removeFogVolume(const uint32_t handle) {
+    if (handle < fogVolumes_.size()) {
+        fogVolumeAlive_[handle] = 0U;
+        fogVolumes_[handle] = {};
+    }
+}
+
+void SceneRuntime::clearFogVolumes() {
+    fogVolumes_.clear();
+    fogVolumeAlive_.clear();
+}
+
+auto SceneRuntime::fogVolumes() const -> std::span<const FogVolume> {
+    return fogVolumes_;
+}
+
 void SceneRuntime::setSun(const EnvironmentValues& values) {
     setEnvironment(values);
 }

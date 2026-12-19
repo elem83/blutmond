@@ -11,6 +11,7 @@
 #include "render/pgi.hpp"
 #include "render/csm_shadow.hpp"
 #include "render/shadow_sun.hpp"
+#include "shared/volumetrics.inl"
 #include "scene/animation.hpp"
 #include "scene/asset_cache.hpp"
 #include "scene/camera.hpp"
@@ -203,6 +204,11 @@ class SceneRuntime {
     auto addLight(const GpuLight& light) -> scene::runtime::LightHandle;
     void updateLight(scene::runtime::LightHandle handle, const GpuLight& light);
     void removeLight(scene::runtime::LightHandle handle);
+    auto addFogVolume(const FogVolume& volume) -> uint32_t;
+    void updateFogVolume(uint32_t handle, const FogVolume& volume);
+    void removeFogVolume(uint32_t handle);
+    void clearFogVolumes();
+    auto fogVolumes() const -> std::span<const FogVolume>;
     void setSun(const EnvironmentValues& values);
     void setEnvironment(const EnvironmentValues& values);
     void setShaderSystem(ShaderSystem* system) {
@@ -383,6 +389,8 @@ class SceneRuntime {
     std::vector<SkinInstance> skinInstances_;
     std::vector<MorphEntity> morphEntities_;
     std::vector<AnimLight> animLights_;
+    std::vector<FogVolume> fogVolumes_;
+    std::vector<uint8_t> fogVolumeAlive_;
     std::unordered_map<uint32_t, GroupSkin> groupSkins_;
     std::unordered_map<uint32_t, GroupSkin> groupAssets_;
     auto defaultAnimState() const -> AnimState;

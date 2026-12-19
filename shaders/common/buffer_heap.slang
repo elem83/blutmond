@@ -6,6 +6,7 @@
 #include "../../src/shared/skinjob.inl"
 #include "../../src/shared/exposure.inl"
 #include "../../src/shared/imgui_vertex.inl"
+#include "../../src/shared/volumetrics.inl"
 
 [[vk::binding(4, 0)]] RWStructuredBuffer<Readback> bmReadbacks[64];
 [[vk::binding(5, 0)]] RWStructuredBuffer<GlobalData> bmGlobalsHeap[64];
@@ -55,6 +56,8 @@ GlobalData bmLoadGlobalsElem(BMRef r, uint i)
 [[vk::binding(40, 0)]] StructuredBuffer<CsmDrawPush> bmCsmDraws[64];
 [[vk::binding(41, 0)]] StructuredBuffer<ImGuiVertex> bmImguiVerts[64];
 [[vk::binding(42, 0)]] StructuredBuffer<float> bmArtistParams[64];
+[[vk::binding(43, 0)]] StructuredBuffer<FogVolume> bmFogVolumes[64];
+[[vk::binding(44, 0)]] StructuredBuffer<VolumetricData> bmVolumetricDatas[64];
 
 GPUMesh bmLoadMesh(BMRef r, uint i)
 {
@@ -117,6 +120,16 @@ float bmLoadFloat(BMRef r, uint i)
 float bmLoadArtistParam(uint slot, uint i)
 {
     return bmArtistParams[NonUniformResourceIndex(slot)][i];
+}
+
+FogVolume bmLoadFogVolume(BMRef r, uint i)
+{
+    return bmFogVolumes[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+}
+
+VolumetricData bmLoadVolumetricData(BMRef r)
+{
+    return bmVolumetricDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
 }
 
 int bmLoadArtistParamInt(uint slot, uint i)
