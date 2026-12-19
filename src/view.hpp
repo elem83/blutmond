@@ -23,6 +23,7 @@
 #include "render/tonemap.hpp"
 #include "render/transmittance.hpp"
 #include "render/transparent.hpp"
+#include "render/volumetrics.hpp"
 #include "render/visbuffer.hpp"
 #include "scene/camera.hpp"
 
@@ -181,6 +182,9 @@ class View {
     auto transmittance() -> Transmittance* {
         return transmittance_ ? &*transmittance_ : nullptr;
     }
+    auto volumetrics() -> Volumetrics* {
+        return volumetrics_ ? &*volumetrics_ : nullptr;
+    }
     auto fallbacks() -> frame::FrameFallbacks& {
         return fallbacks_;
     }
@@ -258,6 +262,7 @@ class View {
     std::optional<Reflection> reflection_;
     std::optional<Transparent> transparent_;
     std::optional<Transmittance> transmittance_;
+    std::optional<Volumetrics> volumetrics_;
     frame::FrameFallbacks fallbacks_;
     Buffer emptyInstances_;
     uint32_t emptyInstancesHeadSlot_ = 0xFFFFFFFFU;

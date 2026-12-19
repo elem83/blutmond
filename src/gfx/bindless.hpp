@@ -92,7 +92,9 @@ enum class BufferHeapKind : uint32_t {
     CsmDrawPush = 36,
     ImguiVertex = 37,
     ArtistParams = 38,
-    Count = 39,
+    FogVolume = 39,
+    VolumetricData = 40,
+    Count = 41,
 };
 
 class Bindless {
@@ -105,7 +107,7 @@ class Bindless {
     static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {
         64, 64, 64, 64, 256, 256, 256, 1024, 256, 64, 64, 64, 64, 64, 256,
         256, 256, 256, 256, 256, 64, 64, 64, 64, 1024, 64, 64, 64, 64, 64,
-        64, 64, 64, 64, 64, 64, 64, 64, 64};
+        64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64};
 
     Bindless(const gfx::Context& ctx, UploadContext& upload);
     ~Bindless();

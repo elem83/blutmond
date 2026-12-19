@@ -236,6 +236,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         if (transparency && view.transparent() != nullptr) {
             passes::transparencyPass(builder, view, scene, settings, state);
         }
+        passes::volumetricsPass(builder, view, scene, settings, state);
         passes::taaPass(builder, view, scene, settings, state);
         if (taaOn) {
             runtime.taa.globals = globals;
