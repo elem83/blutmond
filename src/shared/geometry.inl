@@ -49,6 +49,7 @@ struct GPUMesh {
     BM_REF(float4) weights;
     BM_REF(float3) morph_positions;
     BM_REF(float3) morph_normals;
+    BM_REF(float4) colors;
     uint morph_count;
     uint pad_;
 };
@@ -90,6 +91,7 @@ static_assert(offsetof(GPUMesh, joints) == 132);
 static_assert(offsetof(GPUMesh, weights) == 140);
 static_assert(offsetof(GPUMesh, morph_positions) == 148);
 static_assert(offsetof(GPUMesh, morph_normals) == 156);
-static_assert(offsetof(GPUMesh, morph_count) == 164);
-static_assert(sizeof(GPUMesh) == 172 && alignof(GPUMesh) == 4);
+static_assert(offsetof(GPUMesh, colors) == 164);
+static_assert(offsetof(GPUMesh, morph_count) == 172);
+static_assert(sizeof(GPUMesh) == 180 && alignof(GPUMesh) == 4);
 #endif

@@ -166,11 +166,12 @@ void CsmShadow::setVertexShader(const Context& ctx, const Bindless& bindless, co
     if (!module) {
         return;
     }
+    const gfx::CullMode cullMode = (effect == nullptr || effect->isTwoSided()) ? gfx::CullMode::None : gfx::CullMode::Back;
     if (raster_) {
-        Pipeline opaque =
-            createRasterPipeline(ctx, bindless, module, "vsMain", "fsOpaque", gfx::Format::Undefined, kCsmDepthFormat);
-        Pipeline masked =
-            createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", gfx::Format::Undefined, kCsmDepthFormat);
+        Pipeline opaque = createRasterPipeline(ctx, bindless, module, "vsMain", "fsOpaque", gfx::Format::Undefined,
+                                               kCsmDepthFormat, true, {}, cullMode);
+        Pipeline masked = createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", gfx::Format::Undefined,
+                                               kCsmDepthFormat, true, {}, cullMode);
         if (opaque && masked) {
             rasterOpaqueCustom_ = std::move(opaque);
             rasterMaskedCustom_ = std::move(masked);
@@ -178,7 +179,10 @@ void CsmShadow::setVertexShader(const Context& ctx, const Bindless& bindless, co
         }
         return;
     }
-    const MeshPipelineDesc desc{.colorFormat = gfx::Format::Undefined, .depthFormat = kCsmDepthFormat, .colorAttachmentCount = 0};
+    const MeshPipelineDesc desc{.colorFormat = gfx::Format::Undefined,
+                                .depthFormat = kCsmDepthFormat,
+                                .cullMode = cullMode,
+                                .colorAttachmentCount = 0};
     Pipeline opaque = createMeshPipeline(ctx, bindless, module, "meshMain", "fsOpaque", desc);
     Pipeline masked = createMeshPipeline(ctx, bindless, module, "meshMain", "fsMasked", desc);
     if (opaque && masked) {

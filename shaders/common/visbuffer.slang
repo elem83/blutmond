@@ -182,6 +182,7 @@ struct VisTriangle {
     float4 clip[3];
     float3 normal[3];   // world space, normalised (geometric normal when the mesh has none)
     float2 uv[3];       // 0 when the mesh has no uvs
+    float4 color[3];
     float3 geoNormal;   // world space, normalised, facing like the winding (front face)
     uint material;
     uint entity;
@@ -213,6 +214,7 @@ VisTriangle loadVisTriangle(GlobalData g, BMRef head, uint triangleId, bool need
     r.teleport = teleport;
     const bool hasNormals = !bmIsNull(mesh.normals);
     const bool hasUvs = needUvs && !bmIsNull(mesh.uvs);
+    const bool hasColors = !bmIsNull(mesh.colors);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     for (uint k = 0; k < 3; ++k) {
         const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + local[k]);
@@ -239,6 +241,7 @@ VisTriangle loadVisTriangle(GlobalData g, BMRef head, uint triangleId, bool need
         bmVertexHookPrev(r.prevWorldPos[k], localPos, vertexUv, mi.material_index, mi.entity_index, g);
         r.clip[k] = mul(g.camera.view_proj, float4(r.worldPos[k], 1.0));
         r.uv[k] = hasUvs ? vertexUv : float2(0.0, 0.0);
+        r.color[k] = hasColors ? bmLoadFloat4(mesh.colors, vi) : float4(1.0, 1.0, 1.0, 1.0);
     }
     r.geoNormal = normalize(cross(r.worldPos[1] - r.worldPos[0], r.worldPos[2] - r.worldPos[0])) * transformHandedness(xf);
     if (!hasNormals) {

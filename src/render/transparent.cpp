@@ -136,13 +136,16 @@ auto Transparent::setMaterialShader(const Context& ctx, Bindless& bindless, cons
         artistEffect_ = effect;
         return true;
     }
+    const gfx::CullMode cullMode = (effect == nullptr || effect->isTwoSided()) ? gfx::CullMode::None : gfx::CullMode::Back;
+    const bool depthWrite = effect != nullptr && effect->hasRenderMode(ShaderRenderMode::DepthWrite);
     std::array<Pipeline, 6> custom{};
     std::array<Pipeline, 6> customTaa{};
     for (uint32_t mode = 0; mode < custom.size(); ++mode) {
         MeshPipelineDesc desc{
             .colorFormat = hdrFormat_,
             .depthFormat = gfx::Format::D32Sfloat,
-            .depthWrite = false,
+            .depthWrite = depthWrite,
+            .cullMode = cullMode,
             .colorAttachmentCount = 1,
         };
         desc.colorAttachments[0].blend = blendFor(mode);

@@ -50,6 +50,7 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     lod.lodError = lodError;
     lod.hasUvs = !src.uvs.empty();
     lod.hasNormals = !src.normals.empty();
+    lod.hasColors = !src.colors.empty();
     lod.hasJoints = !src.joints.empty();
     lod.morphCount = static_cast<uint32_t>(src.morphPositions.size());
 
@@ -65,6 +66,7 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     const std::vector<float3> positions = remapVertices(src.positions, remap, uniqueCount);
     const std::vector<float3> normals = remapVertices(src.normals, remap, uniqueCount);
     const std::vector<float2> uvs = remapVertices(src.uvs, remap, uniqueCount);
+    const std::vector<float4> colors = remapVertices(src.colors, remap, uniqueCount);
     const std::vector<uint4> joints = remapVertices(src.joints, remap, uniqueCount);
     const std::vector<float4> weights = remapVertices(src.weights, remap, uniqueCount);
     const std::vector<uint4> joints2 = remapVertices(src.joints2, remap, uniqueCount);
@@ -164,6 +166,7 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     o.positions = section(positions.size() * sizeof(float3));
     o.uvs = section(uvs.size() * sizeof(float2));
     o.normals = section(normals.size() * sizeof(float3));
+    o.colors = section(colors.size() * sizeof(float4));
     o.joints = section(jointsAll.size() * sizeof(uint4));
     o.weights = section(weightsAll.size() * sizeof(float4));
     o.morphPositions = section(morphPositions.size() * sizeof(float3));
@@ -179,6 +182,7 @@ auto buildLod(const MeshInput& src, const std::vector<uint32_t>& indices, float 
     writeSection(lod.blob, o.positions, positions);
     writeSection(lod.blob, o.uvs, uvs);
     writeSection(lod.blob, o.normals, normals);
+    writeSection(lod.blob, o.colors, colors);
     writeSection(lod.blob, o.joints, jointsAll);
     writeSection(lod.blob, o.weights, weightsAll);
     writeSection(lod.blob, o.morphPositions, morphPositions);
@@ -194,6 +198,9 @@ auto validInput(const MeshInput& in) -> bool {
         return false;
     }
     if (!in.uvs.empty() && in.uvs.size() != in.positions.size()) {
+        return false;
+    }
+    if (!in.colors.empty() && in.colors.size() != in.positions.size()) {
         return false;
     }
     if (!in.joints.empty() && in.joints.size() != in.positions.size()) {

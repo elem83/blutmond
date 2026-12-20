@@ -505,6 +505,24 @@ class Converter {
             m.uvs.assign(m.positions.size(), glm::vec2{0.0F});
         }
 
+        if (const auto col = prim.findAttribute("COLOR_0"); col != prim.attributes.cend()) {
+            if (col->accessorIndex >= asset_.accessors.size()) {
+                return std::unexpected("COLOR_0 accessor out of range");
+            }
+            const fastgltf::Accessor& colorAccessor = asset_.accessors[col->accessorIndex];
+            if (colorAccessor.count != m.positions.size()) {
+                return std::unexpected("COLOR_0 count differs from POSITION count");
+            }
+            m.colors.assign(colorAccessor.count, float4{1.0F});
+            if (colorAccessor.type == fastgltf::AccessorType::Vec4) {
+                fastgltf::iterateAccessorWithIndex<glm::vec4>(
+                    asset_, colorAccessor, [&](const glm::vec4& v, size_t i) { m.colors[i] = float4{v.x, v.y, v.z, v.w}; });
+            } else if (colorAccessor.type == fastgltf::AccessorType::Vec3) {
+                fastgltf::iterateAccessorWithIndex<glm::vec3>(
+                    asset_, colorAccessor, [&](const glm::vec3& v, size_t i) { m.colors[i] = float4{v.x, v.y, v.z, 1.0F}; });
+            }
+        }
+
         const auto readSkinSet = [&](const char* jointName, const char* weightName, std::vector<uint4>& jointsOut,
                                      std::vector<float4>& weightsOut) -> bool {
             const auto jnt = prim.findAttribute(jointName);

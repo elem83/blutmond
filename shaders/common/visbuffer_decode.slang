@@ -8,6 +8,7 @@ struct TriangleGeometry {
     float3 worldNormal;      // interpolated vertex normal, normalised, facing the viewer (flipped for back faces)
     float3 geometricNormal;  // face normal (from the winding), normalised, facing the viewer
     float2 uv;
+    float4 color;
     float2 uvDdx;            // d uv / d pixel x
     float2 uvDdy;            // d uv / d pixel y
     float3 worldPosDdx;
@@ -63,6 +64,11 @@ float2 visgeo_blend2(float2 a, float2 b, float2 c, float3 w)
     return a * w.x + b * w.y + c * w.z;
 }
 
+float4 visgeo_blend4(float4 a, float4 b, float4 c, float3 w)
+{
+    return a * w.x + b * w.y + c * w.z;
+}
+
 TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData g, BMRef head, float2 pixelCenter, bool needSurface = true)
 {
     const VisTriangle t = loadVisTriangle(g, head, triangleId, needSurface);
@@ -78,6 +84,7 @@ TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData g, BMRef head,
     r.moved = t.moved;
     r.teleport = t.teleport;
     r.uv = visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], b);
+    r.color = visgeo_blend4(t.color[0], t.color[1], t.color[2], b);
     r.uvDdx = visgeo_sanitize_gradient(visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], bx) - r.uv);
     r.uvDdy = visgeo_sanitize_gradient(visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], by) - r.uv);
     r.worldPosDdx = needSurface ? visgeo_blend3(t.worldPos[0], t.worldPos[1], t.worldPos[2], bx) - r.worldPos : float3(0.0, 0.0, 0.0);

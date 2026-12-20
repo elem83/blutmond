@@ -13,6 +13,12 @@ using DeviceAddress = uint64_t;
 inline constexpr DeviceSize kWholeSize = UINT64_MAX;
 inline constexpr uint32_t kRemaining = UINT32_MAX;
 
+enum class CullMode : uint8_t {
+    None,
+    Back,
+    Front,
+};
+
 struct Extent2D {
     uint32_t width = 0;
     uint32_t height = 0;

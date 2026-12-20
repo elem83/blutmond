@@ -179,9 +179,13 @@ auto parseReflection(const std::filesystem::path& metaPath, ShaderEffect& effect
     uint32_t maxParam = 0;
     uint32_t paramSize = 0;
     uint32_t hookMask = 0;
-    if (!r.readU32(version) || version != 1 || !r.readU32(kind) || !r.readU32(maxParam) ||
+    uint32_t renderModes = 0;
+    if (!r.readU32(version) || (version != 1 && version != 2) || !r.readU32(kind) || !r.readU32(maxParam) ||
         !r.readU32(paramSize) || !r.readU32(hookMask)) {
         return std::unexpected("shader metadata: unsupported or truncated header in '" + metaPath.string() + "'");
+    }
+    if (version >= 2 && !r.readU32(renderModes)) {
+        return std::unexpected("shader metadata: truncated render modes in '" + metaPath.string() + "'");
     }
     std::string name;
     if (!r.readString(name)) {
@@ -217,6 +221,7 @@ auto parseReflection(const std::filesystem::path& metaPath, ShaderEffect& effect
     effect.hasVertex_ = (hookMask & 2U) != 0;
     effect.hasSurface_ = (hookMask & 4U) != 0;
     effect.hasAlpha_ = (hookMask & 8U) != 0;
+    effect.renderModes_ = renderModes;
     effect.uniforms_.clear();
     effect.params_.fill(std::byte{0});
     for (uint32_t i = 0; i < uniformCount; ++i) {
@@ -1194,10 +1199,10 @@ auto ShaderSystem::setMaterialPrograms(const std::vector<std::filesystem::path>&
             base->hasSurface_ = metas[i].hasSurface_;
             base->hasPost_ = metas[i].hasPost_;
             base->hasAlpha_ = metas[i].hasAlpha_;
+            base->renderModes_ = metas[i].renderModes_;
             base->paramSize_ = metas[i].paramSize_;
             base->maxParamBytes_ = metas[i].maxParamBytes_;
             base->uniforms_ = metas[i].uniforms_;
-        base->features_ = metas[i].features_;
             base->features_ = metas[i].features_;
             base->params_ = metas[i].params_;
             base->samplerSlot_ = samplerSlot_;
@@ -1400,6 +1405,7 @@ auto ShaderSystem::setVertexShader(const std::filesystem::path& path, const bool
         effect->hasSurface_ = meta.hasSurface_;
         effect->hasPost_ = meta.hasPost_;
         effect->hasAlpha_ = meta.hasAlpha_;
+        effect->renderModes_ = meta.renderModes_;
         effect->paramSize_ = meta.paramSize_;
         effect->maxParamBytes_ = meta.maxParamBytes_;
         effect->uniforms_ = meta.uniforms_;
@@ -1459,6 +1465,7 @@ auto ShaderSystem::createMaterialInstance(const std::filesystem::path& path)
     instance->hasSurface_ = program.hasSurface;
     instance->hasPost_ = program.base->hasPost_;
     instance->hasAlpha_ = program.hasAlpha;
+    instance->renderModes_ = program.base->renderModes_;
     instance->paramSize_ = program.base->paramSize_;
     instance->maxParamBytes_ = program.base->maxParamBytes_;
     instance->uniforms_ = program.base->uniforms_;
