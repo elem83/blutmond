@@ -15,6 +15,7 @@ KNOWN_ASSETS = (
     "intel-sponza-curtains",
     "intel-sponza-ivy",
     "intel-sponza-trees",
+    "intel-sponza-candles",
     "commercial-refrigerator",
     "cesium-man",
 )
@@ -265,6 +266,18 @@ def fetch_intel_sponza_trees():
     )
 
 
+def fetch_intel_sponza_candles():
+    return fetch_package(
+        "intel-sponza-candles",
+        os.environ.get("BLUTMOND_CANDLES_URL", "https://cdrdv2.intel.com/v1/dl/getContent/726676"),
+        "pkg_d_10k_candles.zip",
+        "pkg_d_10k_candles",
+        "~3 GB",
+        addon_min(8 * 1024 * 1024),
+        "referenced",
+    )
+
+
 def fetch_commercial_refrigerator():
     return fetch_glb(
         "commercial-refrigerator",
@@ -302,6 +315,7 @@ def main(argv):
         "intel-sponza-curtains": fetch_intel_sponza_curtains,
         "intel-sponza-ivy": fetch_intel_sponza_ivy,
         "intel-sponza-trees": fetch_intel_sponza_trees,
+        "intel-sponza-candles": fetch_intel_sponza_candles,
         "commercial-refrigerator": fetch_commercial_refrigerator,
         "cesium-man": fetch_cesium_man,
     }

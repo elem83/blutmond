@@ -27,6 +27,7 @@ auto mergeScenes(std::span<const CpuScene> scenes, const SceneLimits& limits = {
 inline constexpr const char* kSponzaCurtainsScene = "assets/scenes/intel-sponza-curtains/scene.gltf";
 inline constexpr const char* kSponzaIvyScene = "assets/scenes/intel-sponza-ivy/scene.gltf";
 inline constexpr const char* kSponzaTreesScene = "assets/scenes/intel-sponza-trees/scene.gltf";
+inline constexpr const char* kSponzaCandlesScene = "assets/scenes/intel-sponza-candles/scene.gltf";
 
 auto expandSceneSpec(std::string_view spec) -> std::vector<std::string>;
 
