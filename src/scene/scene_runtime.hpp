@@ -11,6 +11,7 @@
 #include "render/pgi.hpp"
 #include "render/csm_shadow.hpp"
 #include "render/shadow_sun.hpp"
+#include "shared/volumetrics.inl"
 #include "scene/animation.hpp"
 #include "scene/asset_cache.hpp"
 #include "scene/camera.hpp"
@@ -38,6 +39,7 @@
 // RenderSettings projects onto this scene-layer subset.
 struct RenderSettings;
 struct SunSettings;
+class ShaderSystem;
 
 struct EnvironmentValues {
     std::optional<float> sunElevation;
@@ -67,6 +69,8 @@ struct SceneLoadSettings {
     AnimMode animateMode = AnimMode::Loop;
     float animateRootMotion = 0.0F;
     bool noShadows = false;
+    bool noRt = false;
+    bool forceAlphaMasked = false;
     bool buildRt = false;      // build the RtScene even with noShadows (the DEBUG_VIEW_TRACE_PRIMARY raster-match test)
     bool spawnLoadedInstances = true;
     uint32_t debugLights = 0;  // --debug-lights N
@@ -153,6 +157,10 @@ class SceneRuntime {
         return label_;
     }
     auto counts() const -> SceneCollection::Counts;
+    auto materialNames() const -> const std::vector<std::string>&;
+    void setMaterialShaderInstances(const std::vector<uint32_t>& ids);
+    void setAllMaterialShaderInstance(uint32_t id);
+    void setInstanceShader(scene::runtime::InstanceHandle handle, uint32_t id);
 
     auto assets() -> scene::runtime::SlotTable<scene::runtime::SceneAsset, scene::runtime::AssetHandle>& {
         return assets_;
@@ -196,8 +204,16 @@ class SceneRuntime {
     auto addLight(const GpuLight& light) -> scene::runtime::LightHandle;
     void updateLight(scene::runtime::LightHandle handle, const GpuLight& light);
     void removeLight(scene::runtime::LightHandle handle);
+    auto addFogVolume(const FogVolume& volume) -> uint32_t;
+    void updateFogVolume(uint32_t handle, const FogVolume& volume);
+    void removeFogVolume(uint32_t handle);
+    void clearFogVolumes();
+    auto fogVolumes() const -> std::span<const FogVolume>;
     void setSun(const EnvironmentValues& values);
     void setEnvironment(const EnvironmentValues& values);
+    void setShaderSystem(ShaderSystem* system) {
+        shaderSystem_ = system;
+    }
     void applyEnvironment(SunSettings& sun) const;
     auto commandStats() const -> const scene::runtime::CommandStats& {
         return core_.stats();
@@ -373,6 +389,8 @@ class SceneRuntime {
     std::vector<SkinInstance> skinInstances_;
     std::vector<MorphEntity> morphEntities_;
     std::vector<AnimLight> animLights_;
+    std::vector<FogVolume> fogVolumes_;
+    std::vector<uint8_t> fogVolumeAlive_;
     std::unordered_map<uint32_t, GroupSkin> groupSkins_;
     std::unordered_map<uint32_t, GroupSkin> groupAssets_;
     auto defaultAnimState() const -> AnimState;
@@ -396,6 +414,11 @@ class SceneRuntime {
     std::vector<Transform3x4> entityPrevTransformsCpu_;
     std::vector<uint32_t> instanceMaterialsCpu_;
     std::vector<uint32_t> instanceFlagsCpu_;
+    std::unordered_map<uint32_t, uint32_t> instanceShaderIds_;
+    bool instanceShaderDirty_ = false;
+    Buffer materialShaders_;
+    uint32_t materialShadersSlot_ = 0xFFFFFFFFU;
+    std::vector<uint32_t> materialShaderIds_;
     uint32_t instanceCapacity_ = 0;
     std::vector<glm::mat4> packedWorlds_;
     std::vector<uint32_t> packedGroups_;
@@ -412,6 +435,7 @@ class SceneRuntime {
     uint64_t frameIndex_ = 0;
     EnvironmentValues environment_;
 
+    ShaderSystem* shaderSystem_ = nullptr;
     const Context* ctx_ = nullptr;
     Bindless* bindless_ = nullptr;
     UploadContext* upload_ = nullptr;

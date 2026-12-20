@@ -21,12 +21,17 @@ struct ShadowPush {
     uint scale;
     uint flags_storage_slot;  // spatial mode: the per 8 x 8 group "needs the blur" flags (R8_UINT): written by shadowTraceSpatial (storage slot) ...
     uint flags_sampled_slot;  // ... read by shadowBlur (sampled slot)
+    uint artist_params_slot;
+    uint artist_params_offset;
+    uint artist_sampler_slot;
 };
 
 #ifndef __SLANG__
 #include <cstddef>
 
-static_assert(sizeof(ShadowPush) == 56 && offsetof(ShadowPush, depth_slot) == 8 && offsetof(ShadowPush, flags) == 40 && offsetof(ShadowPush, scale) == 44 &&
-              offsetof(ShadowPush, flags_storage_slot) == 48 && offsetof(ShadowPush, flags_sampled_slot) == 52);
+static_assert(sizeof(ShadowPush) == 68 && offsetof(ShadowPush, depth_slot) == 8 && offsetof(ShadowPush, flags) == 40 && offsetof(ShadowPush, scale) == 44 &&
+              offsetof(ShadowPush, flags_storage_slot) == 48 && offsetof(ShadowPush, flags_sampled_slot) == 52 &&
+              offsetof(ShadowPush, artist_params_slot) == 56 && offsetof(ShadowPush, artist_params_offset) == 60 &&
+              offsetof(ShadowPush, artist_sampler_slot) == 64);
 static_assert(sizeof(ShadowPush) <= 128);
 #endif

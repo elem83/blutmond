@@ -203,6 +203,8 @@ void SceneCollection::rebuildCombinedBuffers() {
     combinedLodCounts_.assign(groupLimit.kept, 0);
     combinedMaterials_.clear();
     combinedMaterials_.reserve(materialLimit.kept);
+    combinedMaterialNames_.clear();
+    combinedMaterialNames_.reserve(materialLimit.kept);
     combinedEntityGroups_.clear();
     combinedEntityNodes_.clear();
     combinedEntitySkins_.clear();
@@ -239,6 +241,10 @@ void SceneCollection::rebuildCombinedBuffers() {
             if (materialOffset < materialLimit.kept) {
                 materialRemap[m] = materialOffset++;
                 combinedMaterials_.push_back(src.materials[m]);
+                const auto* names = in.entry != nullptr && in.entry->scene ? &in.entry->scene->materialNames() : nullptr;
+                combinedMaterialNames_.push_back(names != nullptr && m < names->size()
+                                                     ? (*names)[m]
+                                                     : "material" + std::to_string(m));
             }
         }
 

@@ -101,6 +101,7 @@ auto validLod(const BuiltLod& lod) -> bool {
     const uint64_t positions = static_cast<uint64_t>(lod.vertexCount) * sizeof(float3);
     const uint64_t uvs = lod.hasUvs ? static_cast<uint64_t>(lod.vertexCount) * sizeof(float2) : 0;
     const uint64_t normals = lod.hasNormals ? static_cast<uint64_t>(lod.vertexCount) * sizeof(float3) : 0;
+    const uint64_t colors = lod.hasColors ? static_cast<uint64_t>(lod.vertexCount) * sizeof(float4) : 0;
     const uint64_t joints = lod.hasJoints ? static_cast<uint64_t>(lod.vertexCount) * 2ULL * sizeof(uint4) : 0;
     const uint64_t weights = lod.hasJoints ? static_cast<uint64_t>(lod.vertexCount) * 2ULL * sizeof(float4) : 0;
     const uint64_t morphPositions = static_cast<uint64_t>(lod.morphCount) * lod.vertexCount * sizeof(float3);
@@ -109,9 +110,10 @@ auto validLod(const BuiltLod& lod) -> bool {
            sectionFits(o.aabbs, aabbs, size) && sectionFits(o.micro, 0, size) &&
            sectionFits(o.indirect, indirect, size) && sectionFits(o.primitive, primitive, size) &&
            sectionFits(o.positions, positions, size) && sectionFits(o.uvs, uvs, size) &&
-           sectionFits(o.normals, normals, size) && sectionFits(o.joints, joints, size) &&
-           sectionFits(o.weights, weights, size) && sectionFits(o.morphPositions, morphPositions, size) &&
-           sectionFits(o.morphNormals, morphNormals, size) && o.meshlets % 4 == 0 && o.positions % 4 == 0 && o.micro % 4 == 0;
+           sectionFits(o.normals, normals, size) && sectionFits(o.colors, colors, size) &&
+           sectionFits(o.joints, joints, size) && sectionFits(o.weights, weights, size) &&
+           sectionFits(o.morphPositions, morphPositions, size) && sectionFits(o.morphNormals, morphNormals, size) &&
+           o.meshlets % 4 == 0 && o.positions % 4 == 0 && o.micro % 4 == 0;
 }
 
 auto cacheFileName(const uint64_t sourceHash) -> std::string {
@@ -133,9 +135,9 @@ auto paramsHash() -> uint64_t {
 
 auto hashMesh(const MeshInput& mesh) -> uint64_t {
     uint64_t hash = kFnvOffset;
-    const std::array<uint64_t, 9> counts{mesh.positions.size(), mesh.normals.size(), mesh.uvs.size(), mesh.joints.size(),
-                                         mesh.weights.size(), mesh.joints2.size(), mesh.weights2.size(),
-                                         mesh.morphPositions.size(), mesh.morphNormals.size()};
+    const std::array<uint64_t, 10> counts{mesh.positions.size(), mesh.normals.size(), mesh.uvs.size(), mesh.colors.size(),
+                                          mesh.joints.size(), mesh.weights.size(), mesh.joints2.size(),
+                                          mesh.weights2.size(), mesh.morphPositions.size(), mesh.morphNormals.size()};
     hash = fnv(hash, counts.data(), sizeof(counts));
     const uint64_t indices = mesh.indices.size();
     hash = fnv(hash, &indices, sizeof(indices));
@@ -147,6 +149,9 @@ auto hashMesh(const MeshInput& mesh) -> uint64_t {
     }
     if (!mesh.uvs.empty()) {
         hash = fnv(hash, mesh.uvs.data(), mesh.uvs.size() * sizeof(float2));
+    }
+    if (!mesh.colors.empty()) {
+        hash = fnv(hash, mesh.colors.data(), mesh.colors.size() * sizeof(float4));
     }
     if (!mesh.joints.empty()) {
         hash = fnv(hash, mesh.joints.data(), mesh.joints.size() * sizeof(uint4));
@@ -210,7 +215,7 @@ auto encode(const std::vector<Entry>& entries) -> std::vector<std::byte> {
             put<uint8_t>(body, lod.hasUvs ? 1U : 0U);
             put<uint8_t>(body, lod.hasNormals ? 1U : 0U);
             put<uint8_t>(body, lod.hasJoints ? 1U : 0U);
-            put<uint8_t>(body, 0);
+            put<uint8_t>(body, lod.hasColors ? 1U : 0U);
             put<uint32_t>(body, lod.morphCount);
             put<uint64_t>(body, lod.offsets.meshlets);
             put<uint64_t>(body, lod.offsets.bounds);
@@ -221,6 +226,7 @@ auto encode(const std::vector<Entry>& entries) -> std::vector<std::byte> {
             put<uint64_t>(body, lod.offsets.positions);
             put<uint64_t>(body, lod.offsets.uvs);
             put<uint64_t>(body, lod.offsets.normals);
+            put<uint64_t>(body, lod.offsets.colors);
             put<uint64_t>(body, lod.offsets.joints);
             put<uint64_t>(body, lod.offsets.weights);
             put<uint64_t>(body, lod.offsets.morphPositions);
@@ -310,17 +316,17 @@ auto decode(std::span<const std::byte> bytes, std::string* error) -> std::option
             uint8_t hasUvs = 0;
             uint8_t hasNormals = 0;
             uint8_t hasJoints = 0;
-            uint8_t pad = 0;
+            uint8_t hasColors = 0;
             uint64_t blobBytes = 0;
             if (!cursor.get(lod.meshletCount) || !cursor.get(lod.vertexCount) || !cursor.get(lod.triangleCount) ||
                 !cursor.get(lod.lodError) || !cursor.get(lod.aabb.min) || !cursor.get(lod.aabb.max) ||
                 !cursor.get(lod.sphere.center) || !cursor.get(lod.sphere.radius) || !cursor.get(hasUvs) ||
-                !cursor.get(hasNormals) || !cursor.get(hasJoints) || !cursor.get(pad) ||
+                !cursor.get(hasNormals) || !cursor.get(hasJoints) || !cursor.get(hasColors) ||
                 !cursor.get(lod.morphCount) || !cursor.get(lod.offsets.meshlets) ||
                 !cursor.get(lod.offsets.bounds) || !cursor.get(lod.offsets.aabbs) ||
                 !cursor.get(lod.offsets.micro) || !cursor.get(lod.offsets.indirect) ||
                 !cursor.get(lod.offsets.primitive) || !cursor.get(lod.offsets.positions) ||
-                !cursor.get(lod.offsets.uvs) || !cursor.get(lod.offsets.normals) ||
+                !cursor.get(lod.offsets.uvs) || !cursor.get(lod.offsets.normals) || !cursor.get(lod.offsets.colors) ||
                 !cursor.get(lod.offsets.joints) || !cursor.get(lod.offsets.weights) ||
                 !cursor.get(lod.offsets.morphPositions) || !cursor.get(lod.offsets.morphNormals) ||
                 !cursor.get(blobBytes)) {
@@ -329,6 +335,7 @@ auto decode(std::span<const std::byte> bytes, std::string* error) -> std::option
             lod.hasUvs = hasUvs != 0;
             lod.hasNormals = hasNormals != 0;
             lod.hasJoints = hasJoints != 0;
+            lod.hasColors = hasColors != 0;
             if (blobBytes > cursor.remaining()) {
                 return fail("truncated blob");
             }

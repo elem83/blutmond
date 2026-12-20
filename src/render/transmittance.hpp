@@ -8,6 +8,8 @@
 #include "vkwrapper.hpp"
 
 
+class ShaderEffect;
+
 inline constexpr gfx::Format kTransmittanceFormat = gfx::Format::R16G16B16A16Sfloat;
 
 constexpr auto transmittanceExtent(gfx::Extent2D full, uint32_t scale) -> gfx::Extent2D {
@@ -40,6 +42,10 @@ class Transmittance final {
     Transmittance(const Transmittance&) = delete;
     auto operator=(const Transmittance&) -> Transmittance& = delete;
 
+    auto setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                           const ShaderEffect* effect) -> bool;
+    void clearMaterialShader();
+
     auto record(rg::RenderGraph& graph, const TransmittanceRgInputs& in, DeviceRef<GlobalData> globals, gfx::Extent2D extent,
                 uint32_t scale, uint32_t rays, uint32_t maxGlassLayers) -> rg::TextureHandle;
 
@@ -48,6 +54,8 @@ class Transmittance final {
    private:
     Bindless* bindless_ = nullptr;
     Pipeline tracePipeline_;
+    Pipeline traceCustom_;
+    const ShaderEffect* artistEffect_ = nullptr;
     Pipeline filterPipeline_;
     TransmittanceUse use_{};
 };

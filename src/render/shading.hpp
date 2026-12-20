@@ -63,6 +63,8 @@ struct ShadingRgInputs {
     uint32_t csmCount = 0;
 };
 
+class ShaderEffect;
+
 class Shading final : public ScreenResources {
    public:
     Shading(const Context& ctx, Bindless& bindless, gfx::Extent2D extent, bool transmittanceShadows = false);
@@ -82,9 +84,20 @@ class Shading final : public ScreenResources {
     void record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, DeviceRef<GlobalData> globals,
                 const ShadingRgInputs& in, gfx::Extent2D hdrExtent);
 
+    // Artist material shader (shader_system): alternative shade_opaque pipeline with the
+    // bmSurfaceHook inserted into evalSurface.
+    void setMaterialShader(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                           const ShaderEffect* effect);
+    void clearMaterialShader();
+    [[nodiscard]] auto hasMaterialShader() const -> bool {
+        return materialEffect_ != nullptr;
+    }
+
    private:
     Bindless* bindless_;
     Pipeline pipeline_;
+    Pipeline customPipeline_;
+    const ShaderEffect* materialEffect_ = nullptr;
     gfx::Format format_ = kHdrPreferredFormat;
     bool transmittance_ = false;
 };

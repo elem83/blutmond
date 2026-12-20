@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <volk.h>
 
@@ -90,6 +91,8 @@ class RtScene {
     void buildBlas(const SceneCollection& collection, bool compact = true);
     void buildTlas();
 
+    void setForceAlphaMasked(bool enabled);
+
     // Entity transforms changed: the next recordTlasBuild() rebuilds the TLAS in place.
     void markDirty() {
         dirty_ = true;
@@ -98,12 +101,17 @@ class RtScene {
         return dirty_;
     }
 
-    auto recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& targets, uint32_t frameIndex) -> bool;
+    auto recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& targets, uint32_t slot) -> bool;
     void prepareTlas(const InstanceSource& source, uint32_t frameSlot, uint64_t frameIndex);
     void prepareDynamicBlas(const InstanceSource& source);
     auto recordBlasRefit(rg::RenderGraph& graph) -> std::vector<rg::BufferHandle>;
     void recordSkinCompute(rg::RenderGraph& graph);
+    void recordDisplaceCompute(rg::RenderGraph& graph);
     void setSkinJobs(std::span<const SkinJob> jobs);
+    void setDisplaceJobs(std::span<const SkinJob> jobs);
+    void setDisplaceSlots(std::span<const uint32_t> slots);
+    void setDisplacePipeline(const gfx::Pipeline& pipeline, uint32_t artistSlot, uint32_t artistOffset,
+                             uint32_t samplerSlot);
     auto skinVertsRefFor(uint32_t slot) const -> DeviceRef<float3>;
     void setArena(MeshArena* arena) { arena_ = arena; }
     auto skinOffsetsRef() const -> DeviceRef<uint> {
@@ -209,6 +217,15 @@ class RtScene {
     uint32_t skinJobsSlot_ = 0xFFFFFFFFU;
     std::vector<SkinJob> skinJobsCpu_;
     uint32_t skinJobMaxVerts_ = 0;
+    Pipeline displacePipeline_;
+    Buffer displaceJobsBuffer_;
+    uint32_t displaceJobsSlot_ = 0xFFFFFFFFU;
+    std::vector<SkinJob> displaceJobsCpu_;
+    uint32_t displaceJobMaxVerts_ = 0;
+    std::unordered_set<uint32_t> displaceSlots_;
+    uint32_t displaceArtistSlot_ = 0;
+    uint32_t displaceArtistOffset_ = 0;
+    uint32_t displaceSamplerSlot_ = 0;
     std::array<Buffer, kFramesInFlight> tlasBuffers_;
     std::array<gfx::AccelerationStructure, kFramesInFlight> tlas_;
     std::array<Buffer, kFramesInFlight> tlasScratch_;
@@ -220,6 +237,7 @@ class RtScene {
     std::array<ResourceState, kFramesInFlight> tlasStates_{};
     std::array<ResourceState, kFramesInFlight> scratchStates_{};
     bool dirty_ = false;
+    bool forceAlphaMasked_ = false;
     std::array<TlasRuntime, kFramesInFlight> tlasRuntime_{};
     std::vector<RetiredTlas> tlasRetired_;
     std::array<std::vector<RtInstance>, kFramesInFlight> lastTable_;

@@ -55,11 +55,14 @@ Tonemap::~Tonemap() {
 
 void Tonemap::createSlot() {
     ldrSlot_ = bindless_->addStorage(ldr_->view()).value_or(0);
+    ldrSampledSlot_ = bindless_->addSampled(ldr_->view()).value_or(0);
 }
 
 void Tonemap::releaseSlot() {
     bindless_->removeStorage(ldrSlot_);
+    bindless_->remove(ldrSampledSlot_);
     ldrSlot_ = 0;
+    ldrSampledSlot_ = 0;
 }
 
 void Tonemap::resize(gfx::Extent2D /*extent*/) {

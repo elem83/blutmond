@@ -39,10 +39,17 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const uint vi = corner == 0u ? idx.x : (corner == 1u ? idx.y : idx.z);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
-    const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
-                                                  : transformPoint(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), localPos);
+    float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
+                                            : transformPoint(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), localPos);
+    float3 normal = !bmIsNull(mesh.normals)
+                        ? (skinBase != INVALID_SKIN
+                               ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, mi.entity_index, vi))
+                               : normalize(transformNormal(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), morphedNormal(g, mesh, mi.entity_index, vi))))
+                        : float3(0.0, 1.0, 0.0);
+    const float2 uv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
+    bmVertexHook(world, localPos, normal, uv, mi.material_index, mi.entity_index, g);
     outv.position = mul(bmLoadCsmViewProj(pc.csm, pc.cascade), float4(world, 1.0));
-    outv.uv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
+    outv.uv = uv;
     outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
     return outv;
 }
@@ -107,15 +114,22 @@ void meshMain(uint lane : SV_GroupIndex,
     const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, mi.entity_index);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const bool hasUvs = !bmIsNull(mesh.uvs);
+    const bool hasNormals = !bmIsNull(mesh.normals);
     const float4x4 viewProj = bmLoadCsmViewProj(pc.csm, pc.cascade);
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
     for (uint v = lane; v < ml.vertex_count; v += 32) {
         const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + v);
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
-        const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
-                                                      : transformPoint(xf, localPos);
-        verts[v] = MeshVertex(mul(viewProj, float4(world, 1.0)),
-                              hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0));
+        float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
+                                                : transformPoint(xf, localPos);
+        float3 normal = hasNormals
+                            ? (skinBase != INVALID_SKIN
+                                   ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, mi.entity_index, vi))
+                                   : normalize(transformNormal(xf, morphedNormal(g, mesh, mi.entity_index, vi))))
+                            : float3(0.0, 1.0, 0.0);
+        const float2 uv = hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
+        bmVertexHook(world, localPos, normal, uv, mi.material_index, mi.entity_index, g);
+        verts[v] = MeshVertex(mul(viewProj, float4(world, 1.0)), uv);
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint t = lane; t < ml.triangle_count; t += 32) {

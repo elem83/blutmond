@@ -152,6 +152,14 @@ auto loadShader(const Context& ctx, std::string_view name) -> ShaderModule {
     return out;
 }
 
+auto createShaderModule(const Context& ctx, std::span<const uint32_t> spirv) -> ShaderModule {
+    (void)ctx;
+    (void)spirv;
+    // Runtime SPIR-V cannot be loaded directly by Metal; project shaders are Vulkan-only for now
+    // (the caller falls back to the built-in passes when the module is empty).
+    return {};
+}
+
 auto createComputePipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                            const char* entry, bool subgroup32) -> Pipeline {
     (void)bindless;
@@ -276,7 +284,8 @@ auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, cons
 
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                           const char* vertEntry, const char* fragEntry, Format colorFormat, Format depthFormat,
-                          bool depthWrite, const BlendDesc& blend) -> Pipeline {
+                          bool depthWrite, const BlendDesc& blend, CullMode cullMode) -> Pipeline {
+    (void)cullMode;
     std::array<ColorAttachmentDesc, kMaxMeshColorAttachments> colors{};
     colors[0].format = colorFormat;
     colors[0].blend = blend;

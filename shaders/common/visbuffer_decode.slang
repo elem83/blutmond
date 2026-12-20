@@ -8,8 +8,11 @@ struct TriangleGeometry {
     float3 worldNormal;      // interpolated vertex normal, normalised, facing the viewer (flipped for back faces)
     float3 geometricNormal;  // face normal (from the winding), normalised, facing the viewer
     float2 uv;
+    float4 color;
     float2 uvDdx;            // d uv / d pixel x
     float2 uvDdy;            // d uv / d pixel y
+    float3 worldPosDdx;
+    float3 worldPosDdy;
     float3 tangent;          // unit, perpendicular to worldNormal
     float3 bitangent;        // unit, perpendicular to both (worldNormal = tangent x bitangent unless the uvs are mirrored)
     uint materialIndex;
@@ -61,6 +64,11 @@ float2 visgeo_blend2(float2 a, float2 b, float2 c, float3 w)
     return a * w.x + b * w.y + c * w.z;
 }
 
+float4 visgeo_blend4(float4 a, float4 b, float4 c, float3 w)
+{
+    return a * w.x + b * w.y + c * w.z;
+}
+
 TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData g, BMRef head, float2 pixelCenter, bool needSurface = true)
 {
     const VisTriangle t = loadVisTriangle(g, head, triangleId, needSurface);
@@ -76,8 +84,11 @@ TriangleGeometry visgeo_triangle_data(uint triangleId, GlobalData g, BMRef head,
     r.moved = t.moved;
     r.teleport = t.teleport;
     r.uv = visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], b);
+    r.color = visgeo_blend4(t.color[0], t.color[1], t.color[2], b);
     r.uvDdx = visgeo_sanitize_gradient(visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], bx) - r.uv);
     r.uvDdy = visgeo_sanitize_gradient(visgeo_blend2(t.uv[0], t.uv[1], t.uv[2], by) - r.uv);
+    r.worldPosDdx = needSurface ? visgeo_blend3(t.worldPos[0], t.worldPos[1], t.worldPos[2], bx) - r.worldPos : float3(0.0, 0.0, 0.0);
+    r.worldPosDdy = needSurface ? visgeo_blend3(t.worldPos[0], t.worldPos[1], t.worldPos[2], by) - r.worldPos : float3(0.0, 0.0, 0.0);
     r.materialIndex = t.material;
     r.entityIndex = t.entity;
 
@@ -151,6 +162,7 @@ struct SurfaceSample {
     float3 attenuation_color;
     float specular_factor;  // factor x specular_tex.a (KHR_materials_specular)
     float3 specular_color;  // factor x specular_color_tex.rgb
+    float ambient_occlusion;
     uint blend_mode;
     uint material_class;
 };
@@ -237,19 +249,34 @@ SurfaceSample evalSurfaceImpl(GlobalData g, TriangleGeometry geo, bool useGradie
         const float3 cnts = normalize(float3(cxy * m.clearcoat_normal_scale, max(cz, 1.0e-4)));
         r.clearcoat_normal = normalize(geo.tangent * cnts.x + geo.bitangent * cnts.y + geo.geometricNormal * cnts.z);
     }
+    r.ambient_occlusion = 1.0;
     r.blend_mode = m.blend_mode;
     r.material_class = m.material_class;
     return r;
 }
 
+// Artist material-shader hook (project shaders, shader_type spatial). The generated wrapper
+// defines BM_CUSTOM_SURFACE_HOOK before including shade_opaque and defines the function below.
+#ifdef BM_CUSTOM_SURFACE_HOOK
+void bmSurfaceHook(inout SurfaceSample s, TriangleGeometry geo, GlobalData g);
+#else
+void bmSurfaceHook(inout SurfaceSample s, TriangleGeometry geo, GlobalData g)
+{
+}
+#endif
+
 // Raster paths (gbuffer, shading, glass, debug view): filtered, screen-space derivatives available.
 SurfaceSample evalSurface(GlobalData g, TriangleGeometry geo)
 {
-    return evalSurfaceImpl(g, geo, true);
+    SurfaceSample s = evalSurfaceImpl(g, geo, true);
+    bmSurfaceHook(s, geo, g);
+    return s;
 }
 
 // Ray-hit paths (reflection, GI, hit shading): mip 0, no derivatives.
 SurfaceSample evalSurfaceRT(GlobalData g, TriangleGeometry geo)
 {
-    return evalSurfaceImpl(g, geo, false);
+    SurfaceSample s = evalSurfaceImpl(g, geo, false);
+    bmSurfaceHook(s, geo, g);
+    return s;
 }

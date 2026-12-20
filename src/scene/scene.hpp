@@ -14,6 +14,7 @@
 #include "shared/scene.inl"
 
 #include <array>
+#include <expected>
 #include <filesystem>
 #include <optional>
 #include <vector>
@@ -25,6 +26,14 @@ struct DecodedImage {
     std::vector<uint8_t> rgba;
 };
 
+struct LoadedTexture2D {
+    Image image;
+    uint32_t slot = 0xFFFFFFFFU;
+};
+
+auto loadTexture2D(const Context& ctx, Bindless& bindless, UploadContext& upload,
+                   const std::filesystem::path& path, bool srgb = false)
+    -> std::expected<LoadedTexture2D, std::string>;
 auto boxDownscale(const DecodedImage& src, bool srgb) -> DecodedImage;
 void limitSize(DecodedImage& image, uint32_t maxSize, bool srgb);
 auto decodeTexture(const CpuTexture& texture, uint32_t maxSize) -> std::optional<DecodedImage>;
@@ -98,6 +107,9 @@ class Scene {
     auto counts() const -> const Counts& {
         return counts_;
     }
+    auto materialNames() const -> const std::vector<std::string>& {
+        return cpuMaterialNames_;
+    }
     auto instanceSource() const -> InstanceSource {
         return {.entityGroups = cpuEntityGroups_,
                 .entityWorld = cpuEntityWorld_,
@@ -133,6 +145,7 @@ class Scene {
     std::vector<uint8_t> lodCounts_;
     std::vector<GPUMesh> cpuMeshes_;
     std::vector<GPUMaterial> cpuMaterials_;
+    std::vector<std::string> cpuMaterialNames_;
     std::vector<uint32_t> cpuEntityGroups_;
     std::vector<uint32_t> cpuEntityNodes_;
     std::vector<int32_t> cpuEntitySkins_;
