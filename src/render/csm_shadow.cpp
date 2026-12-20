@@ -5,6 +5,7 @@
 
 #include "frame/frame.hpp"
 #include "gfx/pipelines.hpp"
+#include "render/shader_system.hpp"
 #include "render/csm_math.hpp"
 
 using vkw::chk;
@@ -158,6 +159,45 @@ auto CsmShadow::prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> Devi
         flushBuffer(*ctx_, buffer, 0, sizeof(data));
     }
     return dataRefForSlot(frameSlot);
+}
+
+void CsmShadow::setVertexShader(const Context& ctx, const Bindless& bindless, const gfx::ShaderModule& module,
+                                const ShaderEffect* effect) {
+    if (!module) {
+        return;
+    }
+    const gfx::CullMode cullMode = (effect == nullptr || effect->isTwoSided()) ? gfx::CullMode::None : gfx::CullMode::Back;
+    if (raster_) {
+        Pipeline opaque = createRasterPipeline(ctx, bindless, module, "vsMain", "fsOpaque", gfx::Format::Undefined,
+                                               kCsmDepthFormat, true, {}, cullMode);
+        Pipeline masked = createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", gfx::Format::Undefined,
+                                               kCsmDepthFormat, true, {}, cullMode);
+        if (opaque && masked) {
+            rasterOpaqueCustom_ = std::move(opaque);
+            rasterMaskedCustom_ = std::move(masked);
+            vertexEffect_ = effect;
+        }
+        return;
+    }
+    const MeshPipelineDesc desc{.colorFormat = gfx::Format::Undefined,
+                                .depthFormat = kCsmDepthFormat,
+                                .cullMode = cullMode,
+                                .colorAttachmentCount = 0};
+    Pipeline opaque = createMeshPipeline(ctx, bindless, module, "meshMain", "fsOpaque", desc);
+    Pipeline masked = createMeshPipeline(ctx, bindless, module, "meshMain", "fsMasked", desc);
+    if (opaque && masked) {
+        opaqueCustom_ = std::move(opaque);
+        maskedCustom_ = std::move(masked);
+        vertexEffect_ = effect;
+    }
+}
+
+void CsmShadow::clearVertexShader() {
+    opaqueCustom_ = {};
+    maskedCustom_ = {};
+    rasterOpaqueCustom_ = {};
+    rasterMaskedCustom_ = {};
+    vertexEffect_ = nullptr;
 }
 
 void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in) {
@@ -350,17 +390,26 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                                   globalsAddr = rt->scene.globals;
                               }
                               for (const uint32_t list : {MESHLET_LIST_OPAQUE, MESHLET_LIST_MASKED}) {
+                                  const bool custom = vertexEffect_ != nullptr;
                                   const Pipeline& pipeline =
-                                      raster_ ? (list == MESHLET_LIST_OPAQUE ? rasterOpaque_ : rasterMasked_)
-                                              : (list == MESHLET_LIST_OPAQUE ? opaque_ : masked_);
+                                      raster_ ? (list == MESHLET_LIST_OPAQUE
+                                                     ? (custom ? rasterOpaqueCustom_ : rasterOpaque_)
+                                                     : (custom ? rasterMaskedCustom_ : rasterMasked_))
+                                              : (list == MESHLET_LIST_OPAQUE ? (custom ? opaqueCustom_ : opaque_)
+                                                                             : (custom ? maskedCustom_ : masked_));
                                   cmd.bindPipeline(pipeline);
-                                  const CsmDrawPush push{.globals = {globalsAddr},
-                                                         .head = {.slot = meshletHeadSlot_, .elem = 0},
-                                                         .csm = csmAddr,
-                                                         .list = list,
-                                                         .cascade = cascade,
-                                                         .pass = 1,
-                                                         .pad = 0};
+                                  CsmDrawPush push{.globals = {globalsAddr},
+                                                   .head = {.slot = meshletHeadSlot_, .elem = 0},
+                                                   .csm = csmAddr,
+                                                   .list = list,
+                                                   .cascade = cascade,
+                                                   .pass = 1,
+                                                   .pad = 0};
+                                  if (vertexEffect_ != nullptr) {
+                                      push.artist_params_slot = vertexEffect_->paramSlot();
+                                      push.artist_params_offset = vertexEffect_->paramOffsetFloats();
+                                      push.artist_sampler_slot = vertexEffect_->artistSamplerSlot();
+                                  }
                                   cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
                                   if (raster_) {
                                       cmd.drawIndirect(commands_, CullPasses::rasterCommandOffset(1, list), 1, 16);

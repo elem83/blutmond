@@ -136,7 +136,6 @@ void RtScene::buildTlas() {
         consecutiveUpdates_[slot] = 0;
         forceFullBuild_[slot] = false;
     }
-    const gfx::AccelerationStructureGeometry geometry = tlasGeometry(instanceBuffers_[0].addr);
     const uint32_t primitives = static_cast<uint32_t>(instances.size());
 
     rg::RenderGraph graph;
@@ -145,6 +144,7 @@ void RtScene::buildTlas() {
     std::array<rg::BufferHandle, kFramesInFlight> tlasTargets{};
     std::array<rg::BufferHandle, kFramesInFlight> scratchTargets{};
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) {
+        const gfx::AccelerationStructureGeometry geometry = tlasGeometry(instanceBuffers_[slot].addr);
         tlasTargets[slot] = graph.importBuffer(
             tlasBuffers_[slot],
             {.size = tlasBuffers_[slot].size, .usage = gfx::BufferUsage::AccelerationStructureStorage},
@@ -220,7 +220,7 @@ void RtScene::growTlas(const uint32_t required, const uint64_t frameIndex, const
                     .update = true,
                     .geometry = geometry,
                     .primitiveCount = capacity});
-        updateScratch = updateSizes.buildScratchSize;
+        updateScratch = std::max(updateSizes.buildScratchSize, updateSizes.updateScratchSize);
     }
 
     const uint64_t storage = alignUp(sizes.accelerationStructureSize, kStorageAlignment);
@@ -305,14 +305,6 @@ void RtScene::prepareTlas(const InstanceSource& source, const uint32_t frameSlot
     if (instances.size() > tlasCapacity_) {
         growTlas(static_cast<uint32_t>(instances.size()), frameIndex, true);
     }
-    Buffer& instanceBuffer = instanceBuffers_[slot];
-    Buffer& rtInstanceBuffer = rtInstanceBuffers_[slot];
-    std::memcpy(instanceBuffer.mapped, instances.data(),
-                instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
-    flushBuffer(*ctx_, instanceBuffer, 0, instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
-    std::memcpy(rtInstanceBuffer.mapped, table.data(), table.size() * sizeof(RtInstance));
-    flushBuffer(*ctx_, rtInstanceBuffer, 0, table.size() * sizeof(RtInstance));
-
     const bool tableChanged = table.size() != lastTable_[slot].size() ||
                               (table.size() != 0 && std::memcmp(table.data(), lastTable_[slot].data(),
                                                                  table.size() * sizeof(RtInstance)) != 0);
@@ -325,6 +317,13 @@ void RtScene::prepareTlas(const InstanceSource& source, const uint32_t frameSlot
     if (!updatable_ && (forceFullBuild_[slot] || tableChanged || transformsChanged)) {
         growTlas(std::max(tlasCapacity_, static_cast<uint32_t>(instances.size())), frameIndex, true);
     }
+    Buffer& instanceBuffer = instanceBuffers_[slot];
+    Buffer& rtInstanceBuffer = rtInstanceBuffers_[slot];
+    std::memcpy(instanceBuffer.mapped, instances.data(),
+                instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
+    flushBuffer(*ctx_, instanceBuffer, 0, instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
+    std::memcpy(rtInstanceBuffer.mapped, table.data(), table.size() * sizeof(RtInstance));
+    flushBuffer(*ctx_, rtInstanceBuffer, 0, table.size() * sizeof(RtInstance));
     if (forceFullBuild_[slot] || tableChanged) {
         runtime.build = true;
         runtime.update = false;
@@ -356,12 +355,13 @@ void RtScene::prepareTlas(const InstanceSource& source, const uint32_t frameSlot
     tlasInstanceCount_ = runtime.rtInstanceCount;
 }
 
-auto RtScene::recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& targets, const uint32_t frameIndex) -> bool {
+auto RtScene::recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& targets, const uint32_t slot) -> bool {
     if (!hasTlas()) {
         return false;
     }
     constexpr gfx::Stage kBuild = gfx::Stage::AccelerationStructureBuild;
     recordSkinCompute(graph);
+    recordDisplaceCompute(graph);
     const std::vector<rg::BufferHandle> dynHandles = recordBlasRefit(graph);
     rg::PassUsageVisitor usages;
     for (const rg::BufferHandle handle : dynHandles) {
@@ -391,7 +391,7 @@ auto RtScene::recordTlasBuild(rg::RenderGraph& graph, const RtRgTlasTargets& tar
                 .primitiveCount = scene.tlasInstanceCount}});
         },
         {.sideEffect = true});
-    return tlasRuntime_[frameIndex % kFramesInFlight].build;
+    return tlasRuntime_[slot % kFramesInFlight].build;
 }
 
 void RtScene::commitTlas(const uint32_t frameSlot, const rg::FinalStates& states, const rg::BufferHandle tlas) {

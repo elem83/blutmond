@@ -91,20 +91,26 @@ enum class BufferHeapKind : uint32_t {
     CsmCullMeshletsPush = 35,
     CsmDrawPush = 36,
     ImguiVertex = 37,
-    Count = 38,
+    ArtistParams = 38,
+    FogVolume = 39,
+    VolumetricData = 40,
+    Count = 41,
 };
 
 class Bindless {
    public:
     static constexpr uint32_t kMaxSampled = 16384;
+    static constexpr uint32_t kMaxSampledCube = 256;
     static constexpr uint32_t kMaxSamplers = 64;
     static constexpr uint32_t kMaxStorage = 4096;
     static constexpr uint32_t kPushConstantBytes = 128;
     static constexpr uint32_t kBufferHeapBindingBase = 4;
+    static constexpr uint32_t kSampledCubeBinding =
+        kBufferHeapBindingBase + static_cast<uint32_t>(BufferHeapKind::Count);
     static constexpr uint32_t kBufferHeapCaps[static_cast<uint32_t>(BufferHeapKind::Count)] = {
         64, 64, 64, 64, 256, 256, 256, 1024, 256, 64, 64, 64, 64, 64, 256,
         256, 256, 256, 256, 256, 64, 64, 64, 64, 1024, 64, 64, 64, 64, 64,
-        64, 64, 64, 64, 64, 64, 64, 64};
+        64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64};
 
     Bindless(const gfx::Context& ctx, UploadContext& upload);
     ~Bindless();
@@ -116,6 +122,7 @@ class Bindless {
     static constexpr uint64_t kRetireDelay = gfx::kFramesInFlight + 8;
 
     auto addSampled(const gfx::ImageView& view) -> std::optional<uint32_t>;
+    auto addSampledCube(const gfx::ImageView& view) -> std::optional<uint32_t>;
     auto addStorage(const gfx::ImageView& view) -> std::optional<uint32_t>;
     void removeStorage(uint32_t storageIdx);
     auto addSampler(const gfx::Sampler& sampler) -> uint32_t;
@@ -124,6 +131,7 @@ class Bindless {
     void removeHeapBuffer(BufferHeapKind kind, uint32_t slot);
     void setTlas(uint32_t slot, const gfx::AccelerationStructure& tlas);
     void remove(uint32_t sampledIdx);
+    void removeCube(uint32_t cubeIdx);
 
     void advanceFrame(uint64_t frame);
     void flushRetired();
@@ -147,6 +155,7 @@ class Bindless {
     };
     Bindless(const gfx::Context& ctx, UploadContext& upload, Limits limits);
     void writeSampled(uint32_t slot, const gfx::ImageView& view);
+    void writeSampledCube(uint32_t slot, const gfx::ImageView& view);
     void recycle(const std::vector<uint32_t>& slots);
 
     friend auto gfx::backend::vulkan::vkBindlessSet(const ::Bindless&) -> void*;
@@ -160,6 +169,7 @@ class Bindless {
     uint32_t storageCap_;
     uint64_t currentFrame_ = 0;
     SlotAllocator sampled_;
+    SlotAllocator sampledCube_{kMaxSampledCube, 1};
     SlotAllocator samplers_;
     SlotAllocator storage_;
     std::vector<SlotAllocator> heapBuffers_;

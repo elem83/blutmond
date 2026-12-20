@@ -368,7 +368,7 @@ endforeach()
 
 # Raster fallbacks. Shaders that contain ray query code also build without it (BLUTMOND_RASTER), so the pipelines can
 # be created on GPUs without VK_KHR_ray_query (the loader picks these when the feature is absent).
-set(BLUTMOND_RAY_TRACING_SHADERS shade_opaque reflection forward_glass)
+set(BLUTMOND_RAY_TRACING_SHADERS shade_opaque reflection forward_glass volumetric_inject)
 foreach(name ${BLUTMOND_RAY_TRACING_SHADERS})
     set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang)
     set(spv ${CMAKE_BINARY_DIR}/shaders/${name}.raster.spv)
@@ -460,3 +460,25 @@ if(BLUTMOND_BUILD_APP)
     add_dependencies(blutmond blutmond_shaders)
 endif()
 
+
+find_program(CARGO_EXECUTABLE cargo)
+if(CARGO_EXECUTABLE)
+    file(GLOB_RECURSE BLUTMOND_SHADERC_SOURCES CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/shaderc/src/*.rs)
+    set(BLUTMOND_SHADERC_MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/tools/shaderc/Cargo.toml)
+    set(BLUTMOND_SHADERC_BIN ${CMAKE_BINARY_DIR}/shaderc/shaderc)
+    add_custom_command(
+        OUTPUT ${BLUTMOND_SHADERC_BIN}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaderc
+        COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/shaderc-target
+                ${CARGO_EXECUTABLE} build --release --manifest-path ${BLUTMOND_SHADERC_MANIFEST}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CMAKE_BINARY_DIR}/shaderc-target/release/shaderc ${BLUTMOND_SHADERC_BIN}
+        DEPENDS ${BLUTMOND_SHADERC_SOURCES} ${BLUTMOND_SHADERC_MANIFEST}
+        COMMENT "cargo build shaderc"
+        VERBATIM)
+    add_custom_target(blutmond_shaderc ALL DEPENDS ${BLUTMOND_SHADERC_BIN})
+    target_compile_definitions(blutmond_renderer PRIVATE BLUTMOND_SHADERC_EXE="${BLUTMOND_SHADERC_BIN}")
+else()
+    message(WARNING "cargo not found: tools/shaderc is not built (install Rust to build the shader tools)")
+endif()

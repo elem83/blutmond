@@ -142,6 +142,28 @@ float3 skinNormal(GlobalData g, GPUMesh mesh, uint paletteBase, uint vi, float3 
     return len > 1e-12 ? result / len : localNormal;
 }
 
+// Artist vertex-shader hook (project shaders, shader_type spatial). The generated wrapper
+// defines BM_CUSTOM_VERTEX_HOOK and supplies the definition after including the pass shader.
+#ifdef BM_CUSTOM_ALPHA_HOOK
+void bmAlphaHook(inout Alpha a, Fragment f, GlobalData g);
+#endif
+
+#ifdef BM_CUSTOM_VERTEX_HOOK
+void bmVertexHook(inout float3 worldPos, float3 localPos, inout float3 normal, float2 uv,
+                  uint materialIndex, uint entityIndex, GlobalData g);
+void bmVertexHookPrev(inout float3 worldPos, float3 localPos, float2 uv,
+                      uint materialIndex, uint entityIndex, GlobalData g);
+#else
+void bmVertexHook(inout float3 worldPos, float3 localPos, inout float3 normal, float2 uv,
+                  uint materialIndex, uint entityIndex, GlobalData g)
+{
+}
+void bmVertexHookPrev(inout float3 worldPos, float3 localPos, float2 uv,
+                      uint materialIndex, uint entityIndex, GlobalData g)
+{
+}
+#endif
+
 float3 clipBarycentrics(float4 c0, float4 c1, float4 c2, float2 ndc)
 {
     const float3 p0 = c0.xyw;
@@ -160,6 +182,7 @@ struct VisTriangle {
     float4 clip[3];
     float3 normal[3];   // world space, normalised (geometric normal when the mesh has none)
     float2 uv[3];       // 0 when the mesh has no uvs
+    float4 color[3];
     float3 geoNormal;   // world space, normalised, facing like the winding (front face)
     uint material;
     uint entity;
@@ -191,10 +214,12 @@ VisTriangle loadVisTriangle(GlobalData g, BMRef head, uint triangleId, bool need
     r.teleport = teleport;
     const bool hasNormals = !bmIsNull(mesh.normals);
     const bool hasUvs = needUvs && !bmIsNull(mesh.uvs);
+    const bool hasColors = !bmIsNull(mesh.colors);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     for (uint k = 0; k < 3; ++k) {
         const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + local[k]);
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
+        const float2 vertexUv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
         if (skinBase != INVALID_SKIN) {
             r.worldPos[k] = skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos);
             const uint prevBase = g.scene.joint_stride != 0u ? skinBase + g.scene.joint_stride : skinBase;
@@ -212,8 +237,11 @@ VisTriangle loadVisTriangle(GlobalData g, BMRef head, uint triangleId, bool need
             r.normal[k] = hasNormals ? normalize(transformNormal(xf, morphedNormal(g, mesh, mi.entity_index, vi)))
                                      : float3(0.0, 1.0, 0.0);
         }
+        bmVertexHook(r.worldPos[k], localPos, r.normal[k], vertexUv, mi.material_index, mi.entity_index, g);
+        bmVertexHookPrev(r.prevWorldPos[k], localPos, vertexUv, mi.material_index, mi.entity_index, g);
         r.clip[k] = mul(g.camera.view_proj, float4(r.worldPos[k], 1.0));
-        r.uv[k] = hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
+        r.uv[k] = hasUvs ? vertexUv : float2(0.0, 0.0);
+        r.color[k] = hasColors ? bmLoadFloat4(mesh.colors, vi) : float4(1.0, 1.0, 1.0, 1.0);
     }
     r.geoNormal = normalize(cross(r.worldPos[1] - r.worldPos[0], r.worldPos[2] - r.worldPos[0])) * transformHandedness(xf);
     if (!hasNormals) {

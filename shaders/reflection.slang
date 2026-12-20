@@ -237,7 +237,7 @@ void reflectionTrace(uint3 tid : SV_DispatchThreadID)
     const float3 f0 = specularF0Material(s.albedo, s.metalness, s.ior, s.specular_factor, s.specular_color);
     const float3 e = envBrdfApprox(f0, rough, NoV);
     const float3 eCoat = envBrdfApprox(float3(coatF0), coatRough, NoVc);
-    const float ao = reflectionAo(g, full);
+    const float ao = reflectionAo(g, full) * saturate(s.ambient_occlusion);
     const float3 baseWeighted = radiance * e * gtaoMultiBounce(ao, f0);
     float3 weighted = baseWeighted;
     if (coatW > 0.0) {

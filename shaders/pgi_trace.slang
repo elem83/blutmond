@@ -15,7 +15,7 @@
 #include "common/buffer_heap.slang"
 #include "common/pgi.slang"
 #include "common/raytracing.slang"
-#include "common/visbuffer.slang"
+#include "common/visbuffer_decode.slang"
 #include "../src/shared/shading.inl"
 
 [[vk::push_constant]] PgiPush pc;
@@ -53,7 +53,8 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
         q.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, 0xFF, ray);
         while (q.Proceed()) {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
-                if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) {
+                if (rtCandidateBlocks(g, q.CandidateInstanceID(), q.CandidateInstanceIndex(), q.CandidatePrimitiveIndex(),
+                                      q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld4x3())) {
                     q.CommitNonOpaqueTriangleHit();
                 }
             }
@@ -117,6 +118,30 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                 if (!bmIsNull(mesh.uvs)) {
                     uv = bmLoadFloat2(mesh.uvs, i0) * w.x + bmLoadFloat2(mesh.uvs, i1) * w.y + bmLoadFloat2(mesh.uvs, i2) * w.z;
                 }
+                float3 albedo;
+                float3 emissive;
+#ifdef BM_CUSTOM_SURFACE_HOOK
+                TriangleGeometry geo;
+                geo.worldPos = hitPos;
+                geo.prevWorldPos = hitPos;
+                geo.worldNormal = Ns;
+                geo.geometricNormal = Ng;
+                geo.uv = uv;
+                geo.uvDdx = float2(0.0, 0.0);
+                geo.uvDdy = float2(0.0, 0.0);
+                geo.worldPosDdx = float3(0.0, 0.0, 0.0);
+                geo.worldPosDdy = float3(0.0, 0.0, 0.0);
+                const float3 helper = abs(Ns.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                geo.tangent = normalize(cross(helper, Ns));
+                geo.bitangent = cross(Ns, geo.tangent);
+                geo.materialIndex = bmMaterialRow(g.scene, mesh.material_index);
+                geo.entityIndex = rtInst.entity_index;
+                geo.backFacing = backface;
+                const SurfaceSample surf = evalSurfaceRT(g, geo);
+                Ns = dot(surf.normal, Ng) > 0.0 ? surf.normal : Ng;
+                albedo = surf.albedo * (1.0 - saturate(surf.metalness));
+                emissive = surf.emissive;
+#else
                 const float mip = clamp(2.0 + log2(1.0 + t), 0.0, 10.0);
                 const SamplerState s = smp[NonUniformResourceIndex(m.sampler_index)];
                 const float4 base = m.base_color * tex[NonUniformResourceIndex(m.diffuse_tex)].SampleLevel(s, uv, mip);
@@ -125,11 +150,12 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                 if (m.roughness_metalness_tex != 0u) {
                     metalness *= tex[NonUniformResourceIndex(m.roughness_metalness_tex)].SampleLevel(s, uv, mip).b;
                 }
-                const float3 albedo = base.rgb * (1.0 - saturate(metalness));
-                float3 emissive = m.emissive;
+                albedo = base.rgb * (1.0 - saturate(metalness));
+                emissive = m.emissive;
                 if (m.emissive_tex != 0u && any(m.emissive > 0.0)) {
                     emissive *= tex[NonUniformResourceIndex(m.emissive_tex)].SampleLevel(s, uv, mip).rgb;
                 }
+#endif
 
                 // Sun: irradiance on the surface x shadow.
                 const float3 L = g.sun_direction;

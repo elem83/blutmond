@@ -1,9 +1,12 @@
 #include "render/shading.hpp"
 
+#include "render/shader_system.hpp"
+
 #include <cassert>
 #include <cstdlib>
 
 #include <array>
+#include <cstring>
 #include <print>
 
 namespace {
@@ -30,6 +33,23 @@ Shading::Shading(const Context& ctx, Bindless& bindless, gfx::Extent2D /*extent*
     }
     const ShaderModule module = loadShader(ctx, "shade_opaque");
     pipeline_ = createComputePipeline(ctx, bindless, module, hdrShaderEntry(format_, transmittance_), false);
+}
+
+void Shading::setMaterialShader(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
+                                const ShaderEffect* effect) {
+    if (!module) {
+        return;
+    }
+    Pipeline pipeline = createComputePipeline(ctx, bindless, module, hdrShaderEntry(format_, transmittance_), false);
+    if (pipeline) {
+        customPipeline_ = std::move(pipeline);
+        materialEffect_ = effect;
+    }
+}
+
+void Shading::clearMaterialShader() {
+    customPipeline_ = {};
+    materialEffect_ = nullptr;
 }
 
 Shading::~Shading() = default;
@@ -138,8 +158,13 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, Device
                 csmAddress = runtime->csm.data;
             }
             push.csm = csmAddress;
+            if (materialEffect_ != nullptr) {
+                push.artist_params_slot = materialEffect_->paramSlot();
+                push.artist_params_offset = materialEffect_->paramOffsetFloats();
+                push.artist_sampler_slot = materialEffect_->artistSamplerSlot();
+            }
             cmd.bindBindless(gfx::BindPoint::Compute);
-            cmd.bindPipeline(pipeline_);
+            cmd.bindPipeline(materialEffect_ != nullptr && customPipeline_ ? customPipeline_ : pipeline_);
             cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
             cmd.dispatch(groupsX, groupsY, 1);
         });

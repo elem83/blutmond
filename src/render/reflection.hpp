@@ -11,6 +11,8 @@
 #include <array>
 #include <optional>
 
+class ShaderEffect;
+
 inline constexpr gfx::Format kReflectionFormat = gfx::Format::R16G16B16A16Sfloat;
 
 struct ReflectionSettings {
@@ -53,6 +55,10 @@ class Reflection final : public ScreenResources {
 
     void resize(gfx::Extent2D extent) override;
 
+    auto setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                           const ShaderEffect* effect) -> bool;
+    void clearMaterialShader();
+
     auto historyDesc() const -> rg::TextureDesc;
     auto resourceSlot(uint32_t index) const -> frame::ResourceSlot;
 
@@ -77,6 +83,8 @@ class Reflection final : public ScreenResources {
     const Context* ctx_;
     Bindless* bindless_;
     Pipeline trace_;
+    Pipeline traceCustom_;
+    const ShaderEffect* artistEffect_ = nullptr;
     Pipeline temporal_;
     Pipeline spatial_;
     Pipeline upsample_;

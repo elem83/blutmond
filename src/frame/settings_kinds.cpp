@@ -69,7 +69,19 @@ auto diffSettings(const RenderSettings& a, const RenderSettings& b) -> SettingsD
                 a.frameDumpPath != b.frameDumpPath || a.dryRun != b.dryRun ||
                 a.validationStrict != b.validationStrict || a.noRt != b.noRt ||
                 a.headless != b.headless || a.deterministic != b.deterministic ||
-                pgiInteriorChanged(a.pgi, b.pgi);
+                pgiInteriorChanged(a.pgi, b.pgi) ||
+                a.volumetric.range != b.volumetric.range ||
+                a.volumetric.density != b.volumetric.density ||
+                a.volumetric.heightFalloff != b.volumetric.heightFalloff ||
+                a.volumetric.baseHeight != b.volumetric.baseHeight ||
+                a.volumetric.color != b.volumetric.color ||
+                a.volumetric.anisotropy != b.volumetric.anisotropy ||
+                a.volumetric.ambientScale != b.volumetric.ambientScale ||
+                a.volumetric.sunScale != b.volumetric.sunScale ||
+                a.volumetric.temporalBlend != b.volumetric.temporalBlend ||
+                a.volumetric.maxExtinction != b.volumetric.maxExtinction ||
+                a.volumetric.ditherStrength != b.volumetric.ditherStrength ||
+                a.volumetric.punctualShadows != b.volumetric.punctualShadows;
 
     // Size: transients/render targets or histories, structure unchanged.
     d.size = d.size || a.size != b.size || a.aoScale != b.aoScale || a.shadowScale != b.shadowScale ||
@@ -81,7 +93,8 @@ auto diffSettings(const RenderSettings& a, const RenderSettings& b) -> SettingsD
                    a.csmSize != b.csmSize || a.csmCascades != b.csmCascades ||
                    a.hardShadows != b.hardShadows || a.shadowTemporal != b.shadowTemporal ||
                    (a.shadowTemporal && a.shadowFilter != b.shadowFilter) || a.noGi != b.noGi ||
-                   pgiShapeChanged(a.pgi, b.pgi) || a.noBloom != b.noBloom || a.taa != b.taa ||
+                   pgiShapeChanged(a.pgi, b.pgi) || a.noBloom != b.noBloom ||
+                   a.noVolumetrics != b.noVolumetrics || a.volumetric.grid != b.volumetric.grid || a.taa != b.taa ||
                    a.debugView != b.debugView || a.giProbes.has_value() != b.giProbes.has_value() ||
                    a.tier != b.tier || a.transparencyMode != b.transparencyMode ||
                    a.reflectionDenoise != b.reflectionDenoise || a.oit != b.oit ||
@@ -129,6 +142,10 @@ auto structuralHash(const std::string_view builderId, const SceneFrameCaps& caps
     mix(h, s.pgi.cascades);
     mixBool(h, s.pgi.world);
     mixBool(h, s.noBloom);
+    mixBool(h, s.noVolumetrics);
+    mix(h, s.volumetric.grid.x);
+    mix(h, s.volumetric.grid.y);
+    mix(h, s.volumetric.grid.z);
     mixBool(h, s.taa);
     mix(h, s.debugView);
     mixBool(h, s.giProbes.has_value());

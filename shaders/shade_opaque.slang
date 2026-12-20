@@ -279,6 +279,7 @@ float3 shadePixel(uint2 px, bool useTransmittance)
         if (pc.ao_slot != 0u) {
             ao = aoVisibility(g, px, -mul(g.camera.view, float4(geo.worldPos, 1.0)).z, N);
         }
+        ao *= saturate(s.ambient_occlusion);
         if (aoOnly) {
             return float3(ao, ao, ao);
         }

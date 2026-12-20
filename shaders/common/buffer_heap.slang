@@ -6,6 +6,7 @@
 #include "../../src/shared/skinjob.inl"
 #include "../../src/shared/exposure.inl"
 #include "../../src/shared/imgui_vertex.inl"
+#include "../../src/shared/volumetrics.inl"
 
 [[vk::binding(4, 0)]] RWStructuredBuffer<Readback> bmReadbacks[64];
 [[vk::binding(5, 0)]] RWStructuredBuffer<GlobalData> bmGlobalsHeap[64];
@@ -54,6 +55,9 @@ GlobalData bmLoadGlobalsElem(BMRef r, uint i)
 [[vk::binding(39, 0)]] StructuredBuffer<CsmCullMeshletsPush> bmCsmCullMeshlets[64];
 [[vk::binding(40, 0)]] StructuredBuffer<CsmDrawPush> bmCsmDraws[64];
 [[vk::binding(41, 0)]] StructuredBuffer<ImGuiVertex> bmImguiVerts[64];
+[[vk::binding(42, 0)]] StructuredBuffer<float> bmArtistParams[64];
+[[vk::binding(43, 0)]] StructuredBuffer<FogVolume> bmFogVolumes[64];
+[[vk::binding(44, 0)]] StructuredBuffer<VolumetricData> bmVolumetricDatas[64];
 
 GPUMesh bmLoadMesh(BMRef r, uint i)
 {
@@ -75,6 +79,24 @@ uint bmLoadUint(BMRef r, uint i)
     return bmUints[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
 }
 
+uint bmShaderInstanceFor(GlobalData g, uint materialIndex, uint entityIndex)
+{
+    uint id = 0u;
+    if (!bmIsNull(g.scene.material_shader))
+    {
+        id = bmLoadUint(g.scene.material_shader, bmMaterialRow(g.scene, materialIndex));
+    }
+    if (!bmIsNull(g.scene.instance_flags))
+    {
+        const uint e = (bmLoadUint(g.scene.instance_flags, entityIndex) >> 16u) & 0xFFFFu;
+        if (e != 0u)
+        {
+            id = e == 0xFFFFu ? 0u : e;
+        }
+    }
+    return id;
+}
+
 float4 bmLoadFloat4(BMRef r, uint i)
 {
     return bmFloat4s[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
@@ -93,6 +115,31 @@ float3 bmLoadFloat3(BMRef r, uint i)
 float bmLoadFloat(BMRef r, uint i)
 {
     return bmFloats[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+}
+
+float bmLoadArtistParam(uint slot, uint i)
+{
+    return bmArtistParams[NonUniformResourceIndex(slot)][i];
+}
+
+FogVolume bmLoadFogVolume(BMRef r, uint i)
+{
+    return bmFogVolumes[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem + i];
+}
+
+VolumetricData bmLoadVolumetricData(BMRef r)
+{
+    return bmVolumetricDatas[NonUniformResourceIndex(r.slot == 0xFFFFFFFFu ? 0u : r.slot)][r.elem];
+}
+
+int bmLoadArtistParamInt(uint slot, uint i)
+{
+    return asint(bmArtistParams[NonUniformResourceIndex(slot)][i]);
+}
+
+uint bmLoadArtistParamUint(uint slot, uint i)
+{
+    return asuint(bmArtistParams[NonUniformResourceIndex(slot)][i]);
 }
 
 bool bmIsNull(BMRef r)

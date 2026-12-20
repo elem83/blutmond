@@ -5,6 +5,7 @@
 #include "gfx/graph.hpp"
 #include "shared/globals.inl"
 #include "shared/csm.inl"
+#include "shared/volumetrics.inl"
 
 #include <optional>
 #include <string>
@@ -129,6 +130,12 @@ struct LightsRuntime {
     DeviceRef<GlobalData> globals{};
 };
 
+struct VolumetricRuntime {
+    DeviceRef<GlobalData> globals{};
+    DeviceRef<VolumetricData> data{};
+    gfx::Extent2D extent{};
+};
+
 struct ToolingRuntime {
     gfx::TimestampPool timestampPool;
     uint32_t timestampBase = 0;
@@ -144,7 +151,7 @@ struct ToolingRuntime {
 };
 
 struct FrameRuntime {
-    static constexpr uint32_t kVersion = 16;
+    static constexpr uint32_t kVersion = 17;
 
     uint32_t version = kVersion;
     uint64_t frameIndex = 0;
@@ -166,6 +173,7 @@ struct FrameRuntime {
     ReflectionRuntime reflection;
     TransparencyRuntime transparent;
     LightsRuntime lights;
+    VolumetricRuntime volumetrics;
     ToolingRuntime tooling;
 };
 

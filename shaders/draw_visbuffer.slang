@@ -10,12 +10,16 @@ struct MeshVertex {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
     uint triangleId : TEXCOORD1;
+    float3 worldPos : TEXCOORD2;
+    float3 worldNormal : TEXCOORD3;
 };
 
 struct FragIn {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
     uint triangleId : TEXCOORD1;
+    float3 worldPos : TEXCOORD2;
+    float3 worldNormal : TEXCOORD3;
 };
 
 [shader("vertex")]
@@ -47,12 +51,22 @@ MeshVertex vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
     const uint3 idx = loadTriangleIndices(mesh, ml, triangle);
     const uint vi = corner == 0u ? idx.x : (corner == 1u ? idx.y : idx.z);
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
+    const Transform3x4 xf = bmLoadTransform(g.scene.entity_transforms, mi.entity_index);
     const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
-    const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
-                                                  : transformPoint(bmLoadTransform(g.scene.entity_transforms, mi.entity_index), localPos);
+    float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
+                                            : transformPoint(xf, localPos);
+    float3 normal = !bmIsNull(mesh.normals)
+                        ? (skinBase != INVALID_SKIN
+                               ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, mi.entity_index, vi))
+                               : normalize(transformNormal(xf, morphedNormal(g, mesh, mi.entity_index, vi))))
+                        : float3(0.0, 1.0, 0.0);
+    const float2 uv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
+    bmVertexHook(world, localPos, normal, uv, mi.material_index, mi.entity_index, g);
     outv.position = mul(g.camera.view_proj, float4(world, 1.0));
-    outv.uv = !bmIsNull(mesh.uvs) ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
+    outv.uv = uv;
     outv.triangleId = (instanceIndex << TRIANGLE_ID_BITS) | triangle;
+    outv.worldPos = world;
+    outv.worldNormal = normal;
     return outv;
 }
 
@@ -68,7 +82,31 @@ uint fsMasked(FragIn i) : SV_Target0
     const MeshletInstance mi = bmLoadMeshletInstance(bmLoadMeshletHead(pc.head).instances, i.triangleId >> TRIANGLE_ID_BITS);
     const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
-    const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
+    float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
+#ifdef BM_CUSTOM_ALPHA_HOOK
+    {
+        const GlobalData g = bmLoadGlobals(pc.globals);
+        Fragment f;
+        f.world_pos = i.worldPos;
+        f.view_dir = normalize(g.camera.position - i.worldPos);
+        f.uv = i.uv;
+        f.uv_ddx = float2(0.0, 0.0);
+        f.uv_ddy = float2(0.0, 0.0);
+        f.world_pos_ddx = float3(0.0, 0.0, 0.0);
+        f.world_pos_ddy = float3(0.0, 0.0, 0.0);
+        f.pixel_world_size = 0.0;
+        f.normal = i.worldNormal;
+        f.geometric_normal = i.worldNormal;
+        f.tangent = float3(1.0, 0.0, 0.0);
+        f.bitangent = float3(0.0, 0.0, 1.0);
+        f.material_index = mi.material_index;
+        f.entity_index = mi.entity_index;
+        Alpha a;
+        a.alpha = alpha;
+        bmAlphaHook(a, f, g);
+        alpha = a.alpha;
+    }
+#endif
     if (alpha < m.alpha_cutoff) {
         discard;
     }
@@ -80,6 +118,8 @@ uint fsMasked(FragIn i) : SV_Target0
 struct MeshVertex {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
+    float3 worldPos : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
 };
 
 struct MeshPrim {
@@ -90,6 +130,8 @@ struct MeshPrim {
 struct FragIn {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
+    float3 worldPos : TEXCOORD1;
+    float3 worldNormal : TEXCOORD2;
     uint triangleId : SV_PrimitiveID;
 };
 
@@ -122,17 +164,25 @@ void meshMain(uint lane : SV_GroupIndex,
     const uint skinBase = skinPaletteBase(g, mesh, mi.entity_index);
     const uint materialFlags = bmLoadMaterial(g.scene.materials, bmMaterialRow(g.scene, mi.material_index)).flags;
     const bool hasUvs = !bmIsNull(mesh.uvs);
+    const bool hasNormals = !bmIsNull(mesh.normals);
 
     SetMeshOutputCounts(ml.vertex_count, ml.triangle_count);
 
     for (uint v = lane; v < ml.vertex_count; v += 32) {
         const uint vi = bmLoadUint(mesh.indirect_vertices, ml.indirect_vertex_offset + v);
         const float3 localPos = morphedPosition(g, mesh, mi.entity_index, vi);
-        const float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
-                                                      : transformPoint(xf, localPos);
+        float3 world = skinBase != INVALID_SKIN ? skinPoint(g, mesh, mi.entity_index, skinBase, vi, localPos)
+                                                : transformPoint(xf, localPos);
+        float3 normal = hasNormals
+                            ? (skinBase != INVALID_SKIN
+                                   ? skinNormal(g, mesh, skinBase, vi, morphedNormal(g, mesh, mi.entity_index, vi))
+                                   : normalize(transformNormal(xf, morphedNormal(g, mesh, mi.entity_index, vi))))
+                            : float3(0.0, 1.0, 0.0);
+        const float2 uv = hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0);
+        bmVertexHook(world, localPos, normal, uv, mi.material_index, mi.entity_index, g);
         const float4 clip = mul(g.camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
-        verts[v] = MeshVertex(clip, hasUvs ? bmLoadFloat2(mesh.uvs, vi) : float2(0.0, 0.0));
+        verts[v] = MeshVertex(clip, uv, world, normal);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -199,7 +249,31 @@ uint fsMasked(FragIn i) : SV_Target0
     const MeshletInstance mi = bmLoadMeshletInstance(bmLoadMeshletHead(pc.head).instances, i.triangleId >> TRIANGLE_ID_BITS);
     const GPUMaterial m = bmLoadMaterial(bmLoadGlobals(pc.globals).scene.materials, bmMaterialRow(bmLoadGlobals(pc.globals).scene, mi.material_index));
     const uint opacitySlot = m.opacity_tex != 0u ? m.opacity_tex : m.diffuse_tex;
-    const float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
+    float alpha = tex[NonUniformResourceIndex(opacitySlot)].Sample(smp[NonUniformResourceIndex(m.sampler_index)], i.uv).a * m.base_color.a;
+#ifdef BM_CUSTOM_ALPHA_HOOK
+    {
+        const GlobalData g = bmLoadGlobals(pc.globals);
+        Fragment f;
+        f.world_pos = i.worldPos;
+        f.view_dir = normalize(g.camera.position - i.worldPos);
+        f.uv = i.uv;
+        f.uv_ddx = float2(0.0, 0.0);
+        f.uv_ddy = float2(0.0, 0.0);
+        f.world_pos_ddx = float3(0.0, 0.0, 0.0);
+        f.world_pos_ddy = float3(0.0, 0.0, 0.0);
+        f.pixel_world_size = 0.0;
+        f.normal = i.worldNormal;
+        f.geometric_normal = i.worldNormal;
+        f.tangent = float3(1.0, 0.0, 0.0);
+        f.bitangent = float3(0.0, 0.0, 1.0);
+        f.material_index = mi.material_index;
+        f.entity_index = mi.entity_index;
+        Alpha a;
+        a.alpha = alpha;
+        bmAlphaHook(a, f, g);
+        alpha = a.alpha;
+    }
+#endif
     if (alpha < m.alpha_cutoff) {
         discard;
     }

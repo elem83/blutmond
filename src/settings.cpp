@@ -92,6 +92,24 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.validationStrict = true;
         } else if (arg == "--headless") {
             opts.headless = true;
+        } else if (arg == "--post-shader") {
+            auto v = value();
+            if (!v) {
+                return std::unexpected(v.error());
+            }
+            opts.postShaders.emplace_back(*v);
+        } else if (arg == "--material-shader") {
+            auto v = value();
+            if (!v) {
+                return std::unexpected(v.error());
+            }
+            opts.materialShader = std::string{*v};
+        } else if (arg == "--vertex-shader") {
+            auto v = value();
+            if (!v) {
+                return std::unexpected(v.error());
+            }
+            opts.vertexShader = std::string{*v};
         } else if (arg == "--adopt-own-device") {
             opts.adoptOwnDevice = true;
         } else if (arg == "--panel-test") {
@@ -141,6 +159,10 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
             opts.sponzaAddons = true;
         } else if (arg == "--no-bloom") {
             opts.noBloom = true;
+        } else if (arg == "--no-volumetrics") {
+            opts.noVolumetrics = true;
+        } else if (arg == "--volumetric-punctual-shadows") {
+            opts.volumetric.punctualShadows = true;
         } else if (arg == "--no-reflection-denoise") {
             opts.reflectionDenoise = false;
         } else if (arg == "--no-clearcoat-dual-lobe") {
@@ -264,6 +286,11 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                    arg == "--shadow-scale" || arg == "--shadow-debug" || arg == "--sun-angle" || arg == "--csm-size" ||
                    arg == "--csm-cascades" || arg == "--csm-distance" ||
                    arg == "--taa-sharpen" || arg == "--bloom-strength" || arg == "--taa-debug" || arg == "--pgi" ||
+                   arg == "--volumetric-density" || arg == "--volumetric-range" ||
+                   arg == "--volumetric-anisotropy" || arg == "--volumetric-height-falloff" ||
+                   arg == "--volumetric-height" || arg == "--volumetric-ambient" ||
+                   arg == "--volumetric-sun" || arg == "--volumetric-blend" ||
+                   arg == "--volumetric-res" ||
                    arg == "--gi-debug" || arg == "--gi-probes" || arg == "--ao-quality" || arg == "--ao-radius" ||
                    arg == "--debug-lights" || arg == "--mutate-test" || arg == "--asset-test" ||
                    arg == "--ao-falloff" || arg == "--ao-power" || arg == "--ao-thin" || arg == "--ao-denoise" ||
@@ -691,6 +718,86 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                 if (auto err = pgi::parseTune(*v, opts.pgi)) {
                     return std::unexpected(*err);
                 }
+            } else if (arg == "--volumetric-density") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.density); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.density) || opts.volumetric.density < 0.0F) {
+                    return std::unexpected(std::format("{}: '{}' must be >= 0", arg, *v));
+                }
+            } else if (arg == "--volumetric-range") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.range); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.range) || opts.volumetric.range <= 1.0F) {
+                    return std::unexpected(std::format("{}: '{}' must be > 1", arg, *v));
+                }
+            } else if (arg == "--volumetric-anisotropy") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.anisotropy); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.anisotropy) || opts.volumetric.anisotropy < -0.95F ||
+                    opts.volumetric.anisotropy > 0.95F) {
+                    return std::unexpected(std::format("{}: '{}' must be in [-0.95, 0.95]", arg, *v));
+                }
+            } else if (arg == "--volumetric-height-falloff") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.heightFalloff); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.heightFalloff) || opts.volumetric.heightFalloff < 0.0F) {
+                    return std::unexpected(std::format("{}: '{}' must be >= 0", arg, *v));
+                }
+            } else if (arg == "--volumetric-height") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.baseHeight); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.baseHeight)) {
+                    return std::unexpected(std::format("{}: '{}' must be finite", arg, *v));
+                }
+            } else if (arg == "--volumetric-ambient") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.ambientScale); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.ambientScale) || opts.volumetric.ambientScale < 0.0F) {
+                    return std::unexpected(std::format("{}: '{}' must be >= 0", arg, *v));
+                }
+            } else if (arg == "--volumetric-sun") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.sunScale); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.sunScale) || opts.volumetric.sunScale < 0.0F) {
+                    return std::unexpected(std::format("{}: '{}' must be >= 0", arg, *v));
+                }
+            } else if (arg == "--volumetric-blend") {
+                if (auto r = parseNumber(arg, *v, opts.volumetric.temporalBlend); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (!std::isfinite(opts.volumetric.temporalBlend) || opts.volumetric.temporalBlend < 0.01F ||
+                    opts.volumetric.temporalBlend > 1.0F) {
+                    return std::unexpected(std::format("{}: '{}' must be in [0.01, 1]", arg, *v));
+                }
+            } else if (arg == "--volumetric-res") {
+                const size_t x1 = v->find('x');
+                const size_t x2 = x1 == std::string_view::npos ? std::string_view::npos : v->find('x', x1 + 1);
+                if (x1 == std::string_view::npos || x2 == std::string_view::npos) {
+                    return std::unexpected(std::format("{}: expected WxHxD, got '{}'", arg, *v));
+                }
+                uint32_t gx = 0;
+                uint32_t gy = 0;
+                uint32_t gz = 0;
+                if (auto r = parseNumber(arg, v->substr(0, x1), gx); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (auto r = parseNumber(arg, v->substr(x1 + 1, x2 - x1 - 1), gy); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (auto r = parseNumber(arg, v->substr(x2 + 1), gz); !r) {
+                    return std::unexpected(r.error());
+                }
+                if (gx < 16 || gy < 16 || gz < 16 || gx > 512 || gy > 512 || gz > 512) {
+                    return std::unexpected(std::format("{}: dimensions must be in [16, 512]", arg));
+                }
+                opts.volumetric.grid = {gx, gy, gz};
             } else if (arg == "--size") {
                 const size_t x = v->find('x');
                 std::array<uint32_t, 2> wh{};

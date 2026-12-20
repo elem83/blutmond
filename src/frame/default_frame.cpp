@@ -3,6 +3,7 @@
 #include "frame/view_keys.hpp"
 
 #include "render/globals.hpp"
+#include "render/shader_system.hpp"
 #include "render/taa_math.hpp"
 #include "scene/scene_runtime.hpp"
 #include "settings.hpp"
@@ -20,6 +21,16 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     const gfx::Extent2D extent = builder.extent();
     const uint64_t frameIndex = builder.runtime().frameIndex;
     const uint32_t slot = builder.runtime().frameSlot;
+    view.shaders().prepareFrame(slot);
+    if (RtScene* rt = scene.rt(); rt != nullptr) {
+        if (view.shaders().hasDisplacePipeline()) {
+            rt->setDisplacePipeline(view.shaders().displacePipeline(), view.shaders().artistParamSlot(slot),
+                                    view.shaders().fallbackVertexParamOffset(),
+                                    view.shaders().artistSamplerSlot());
+        } else {
+            rt->setDisplacePipeline({}, 0, 0, 0);
+        }
+    }
     gfx::CommandEncoder& cmd = *builder.runtime().tooling.cmd;
     const gfx::TimestampPool timestampPool = builder.runtime().tooling.timestampPool;
     const uint32_t timerBase = builder.runtime().tooling.timestampBase;
@@ -84,7 +95,8 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         slot,
         makeGlobalData(pointers, cameraInfo, view.havePrevCamera ? view.prevCameraInfo : cameraInfo,
                        {extent.width, extent.height}, static_cast<uint32_t>(frameIndex), debugView,
-                       view.cull().statsRef(), view.hiz().info(), sun, &taaFrame));
+                       view.cull().statsRef(), view.hiz().info(), sun, &taaFrame, view.frameTime(),
+                       builder.runtime().dt));
     const InstanceUpload instances =
         scene.collection() != nullptr
             ? scene.buildInstances(cameraInfo, slot, settings.lodThreshold, static_cast<float>(extent.height))
@@ -140,7 +152,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     state.useLightCull = useLightCull;
     state.ldr = builder.importTexture(
         ldr.image(), passes::rgTextureDesc(ldr.image().desc),
-        {.view = ldr.view(), .storageSlot = view.tonemap().ldrStorageSlot()}, view.ldrState(), "tail.ldr");
+        {.view = ldr.view(), .sampledSlot = view.tonemap().ldrSampledSlot(), .storageSlot = view.tonemap().ldrStorageSlot()}, view.ldrState(), "tail.ldr");
     state.ldrImage = &ldr.image();
     state.target = builder.importTexture(
         *builder.runtime().tooling.targetImage,
@@ -224,6 +236,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         if (transparency && view.transparent() != nullptr) {
             passes::transparencyPass(builder, view, scene, settings, state);
         }
+        passes::volumetricsPass(builder, view, scene, settings, state);
         passes::taaPass(builder, view, scene, settings, state);
         if (taaOn) {
             runtime.taa.globals = globals;
@@ -233,6 +246,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         runtime.bloom.globals = globals;
         runtime.bloom.samplerSlot = state.bloomSamplerSlot;
         passes::tonemapPass(builder, view, scene, settings, state);
+        view.shaders().recordPostPasses(graph, state.ldr, globals, extent);
     } else {
         passes::debugViewPass(builder, view, scene, settings, state);
     }

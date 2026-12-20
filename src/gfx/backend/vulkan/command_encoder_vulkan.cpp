@@ -78,7 +78,7 @@ auto vkBuildInfo(const AccelerationStructureBuildDesc& desc, const VkAcceleratio
     if (desc.preferFastTrace) {
         flags |= VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
     }
-    if (desc.update) {
+    if (desc.update || desc.allowUpdate) {
         flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
     }
     if (desc.allowCompaction) {
@@ -497,6 +497,7 @@ auto accelerationStructureBuildSizes(const Context& ctx, const AccelerationStruc
     return AccelerationStructureBuildSizes{
         .accelerationStructureSize = sizes.accelerationStructureSize,
         .buildScratchSize = sizes.buildScratchSize,
+        .updateScratchSize = sizes.updateScratchSize,
     };
 }
 

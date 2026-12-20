@@ -30,6 +30,9 @@ class Tonemap final : public ScreenResources {
     auto ldrStorageSlot() const -> uint32_t {
         return ldrSlot_;
     }
+    auto ldrSampledSlot() const -> uint32_t {
+        return ldrSampledSlot_;
+    }
 
     void record(rg::RenderGraph& graph, rg::TextureHandle ldr, rg::TextureHandle hdr, DeviceRef<GlobalData> globals,
                 std::optional<rg::BufferHandle> exposureState = std::nullopt, const TonemapRgAux& aux = {});
@@ -43,4 +46,5 @@ class Tonemap final : public ScreenResources {
     gfx::Extent2D declareExtent_{};
     Pipeline pipeline_;
     uint32_t ldrSlot_ = 0;
+    uint32_t ldrSampledSlot_ = 0;
 };

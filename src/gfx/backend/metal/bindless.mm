@@ -29,6 +29,7 @@ auto emptySampler() -> const gfx::Sampler& {
 
 struct Bindless::Impl {
     std::vector<gfx::ImageView> sampled;
+    std::vector<gfx::ImageView> sampledCube;
     std::vector<gfx::ImageView> storage;
     std::vector<gfx::Sampler> samplers;
     std::array<std::vector<gfx::Buffer>, static_cast<size_t>(BufferHeapKind::Count)> heapBuffers;
@@ -51,6 +52,7 @@ Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload, Limits caps)
         heapBuffers_.emplace_back(cap);
     }
     impl_->sampled.assign(sampledCap_, gfx::ImageView{});
+    impl_->sampledCube.assign(kMaxSampledCube, gfx::ImageView{});
     impl_->storage.assign(storageCap_, gfx::ImageView{});
     impl_->samplers.assign(samplerCap_, gfx::Sampler{});
     for (uint32_t kind = 0; kind < static_cast<uint32_t>(BufferHeapKind::Count); ++kind) {
@@ -84,6 +86,23 @@ auto Bindless::addSampled(const gfx::ImageView& view) -> std::optional<uint32_t>
         return std::nullopt;
     }
     writeSampled(*slot, view);
+    return slot;
+}
+
+void Bindless::writeSampledCube(uint32_t slot, const gfx::ImageView& view) {
+    if (slot < impl_->sampledCube.size()) {
+        impl_->sampledCube[slot] = view;
+        ++generation_;
+    }
+}
+
+auto Bindless::addSampledCube(const gfx::ImageView& view) -> std::optional<uint32_t> {
+    const auto slot = sampledCube_.alloc();
+    if (!slot) {
+        std::println(stderr, "bindless: out of sampled cube slots ({})", kMaxSampledCube);
+        return std::nullopt;
+    }
+    writeSampledCube(*slot, view);
     return slot;
 }
 
@@ -138,6 +157,11 @@ void Bindless::remove(uint32_t sampledIdx) {
     ++generation_;
 }
 
+void Bindless::removeCube(uint32_t cubeIdx) {
+    sampledCube_.retire(cubeIdx, currentFrame_);
+    ++generation_;
+}
+
 void Bindless::removeStorage(uint32_t storageIdx) {
     storage_.retire(storageIdx, currentFrame_);
     ++generation_;
@@ -158,6 +182,7 @@ void Bindless::recycle(const std::vector<uint32_t>& slots) {
 void Bindless::advanceFrame(uint64_t frame) {
     currentFrame_ = std::max(currentFrame_, frame);
     recycle(sampled_.collect(currentFrame_, kRetireDelay));
+    (void)sampledCube_.collect(currentFrame_, kRetireDelay);
     (void)storage_.collect(currentFrame_, kRetireDelay);
     for (auto& allocator : heapBuffers_) {
         (void)allocator.collect(currentFrame_, kRetireDelay);
@@ -170,6 +195,7 @@ void Bindless::advanceFrame(uint64_t frame) {
 
 void Bindless::flushRetired() {
     recycle(sampled_.collectAll());
+    (void)sampledCube_.collectAll();
     (void)storage_.collectAll();
     for (auto& allocator : heapBuffers_) {
         (void)allocator.collectAll();

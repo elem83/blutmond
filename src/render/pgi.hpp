@@ -54,6 +54,8 @@ struct PgiRgInputs {
     PgiRgTargets targets;
 };
 
+class ShaderEffect;
+
 class Pgi final : public ScreenResources {
    public:
     Pgi(const Context& ctx, Bindless& bindless, UploadContext& upload, gfx::Extent2D extent,
@@ -84,6 +86,10 @@ class Pgi final : public ScreenResources {
     void setFrozen(bool frozen) {
         frozen_ = frozen;
     }
+
+    auto setMaterialShader(const Context& ctx, Bindless& bindless, const ShaderModule& module,
+                           const ShaderEffect* effect) -> bool;
+    void clearMaterialShader();
 
     auto prepare(uint32_t ringSlot, const glm::vec3& camera) -> DeviceRef<PgiData>;
 
@@ -150,6 +156,8 @@ class Pgi final : public ScreenResources {
     uint32_t irrStorage_ = 0;
     uint32_t visStorage_ = 0;
     Pipeline tracePipeline_;
+    Pipeline traceCustom_;
+    const ShaderEffect* artistEffect_ = nullptr;
     Pipeline updatePipeline_;
     Pipeline debugPipeline_;
     Pipeline evalPipeline_;

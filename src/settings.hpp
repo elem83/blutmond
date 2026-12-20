@@ -6,6 +6,7 @@
 #include "render/gtao_math.hpp"
 #include "render/pgi_math.hpp"
 #include "render/shadow_math.hpp"
+#include "render/volumetric_math.hpp"
 #include "scene/animation.hpp"
 #include "scene/camera.hpp"
 #include "scene/material_rules.hpp"
@@ -37,6 +38,9 @@ struct RenderSettings {
     bool sponzaAddons =
         false;  // --sponza-addons: also load the Intel Sponza curtains, ivy and trees add-ons that exist on disk
     std::string screenshot;
+    std::vector<std::string> postShaders;
+    std::string materialShader;
+    std::string vertexShader;
     uint32_t screenshotEvery = 0;
     uint32_t frames = 0;
     bool cameraPath = false;
@@ -147,6 +151,8 @@ struct RenderSettings {
         0;  // --taa-debug N: 1 = motion vectors, 2 = history rejection (TAA_DEBUG_* in shared/globals.inl)
     bool noBloom = false;                         // --no-bloom: no bloom passes, the tonemap reads the HDR image only
     float bloomStrength = kBloomDefaultStrength;  // --bloom-strength S: composite weight of the bloom, [0, 1] (0 = the
+    bool noVolumetrics = false;
+    volumetric::Settings volumetric;
     std::string flickerDir;        // --flicker <dir>: run the measurement, write heat maps / summary into <dir>
     uint32_t flickerWarmup = 240;  // --flicker-warmup N: static frames at the start pose first (probes converge)
     uint32_t flickerMove = 90;     // --flicker-move N: frames of camera motion
