@@ -683,6 +683,9 @@ void Scene::loadMeshes(const CpuScene& scene, const std::vector<std::vector<Buil
                                          ? arena_->refFor<float3>(*range, lod.offsets.morphNormals,
                                                                   BufferHeapKind::Float3)
                                          : DeviceRef<float3>{},
+                    .colors = lod.hasColors
+                                  ? arena_->refFor<float4>(*range, lod.offsets.colors, BufferHeapKind::Float4)
+                                  : DeviceRef<float4>{},
                     .morph_count = lod.morphCount,
                     .pad_ = 0U};
             counts_.meshBytes += lod.blob.size();

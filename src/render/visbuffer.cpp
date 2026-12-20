@@ -116,11 +116,12 @@ void Visbuffer::setVertexShader(const Context& ctx, const Bindless& bindless, co
     if (!module) {
         return;
     }
+    const gfx::CullMode cullMode = (effect == nullptr || effect->isTwoSided()) ? gfx::CullMode::None : gfx::CullMode::Back;
     if (raster_) {
-        Pipeline opaque =
-            createRasterPipeline(ctx, bindless, module, "vsMain", "fsOpaque", kVisbufferFormat, kVisDepthFormat);
-        Pipeline masked =
-            createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", kVisbufferFormat, kVisDepthFormat);
+        Pipeline opaque = createRasterPipeline(ctx, bindless, module, "vsMain", "fsOpaque", kVisbufferFormat,
+                                               kVisDepthFormat, true, {}, cullMode);
+        Pipeline masked = createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", kVisbufferFormat,
+                                               kVisDepthFormat, true, {}, cullMode);
         if (opaque && masked) {
             rasterOpaqueCustom_ = std::move(opaque);
             rasterMaskedCustom_ = std::move(masked);
@@ -128,7 +129,7 @@ void Visbuffer::setVertexShader(const Context& ctx, const Bindless& bindless, co
         }
         return;
     }
-    const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat};
+    const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat, .cullMode = cullMode};
     Pipeline opaque = createMeshPipeline(ctx, bindless, module, "meshMain", "fsOpaque", desc);
     Pipeline masked = createMeshPipeline(ctx, bindless, module, "meshMain", "fsMasked", desc);
     if (opaque && masked) {
@@ -151,16 +152,17 @@ void Visbuffer::setAlphaShader(const Context& ctx, const Bindless& bindless, con
     if (!module) {
         return;
     }
+    const gfx::CullMode cullMode = (effect == nullptr || effect->isTwoSided()) ? gfx::CullMode::None : gfx::CullMode::Back;
     if (raster_) {
-        Pipeline alpha =
-            createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", kVisbufferFormat, kVisDepthFormat);
+        Pipeline alpha = createRasterPipeline(ctx, bindless, module, "vsMain", "fsMasked", kVisbufferFormat,
+                                              kVisDepthFormat, true, {}, cullMode);
         if (alpha) {
             rasterAlphaCustom_ = std::move(alpha);
             alphaEffect_ = effect;
         }
         return;
     }
-    const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat};
+    const MeshPipelineDesc desc{.colorFormat = kVisbufferFormat, .depthFormat = kVisDepthFormat, .cullMode = cullMode};
     Pipeline alpha = createMeshPipeline(ctx, bindless, module, "meshMain", "fsMasked", desc);
     if (alpha) {
         alphaCustom_ = std::move(alpha);

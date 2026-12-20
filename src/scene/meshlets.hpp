@@ -10,6 +10,7 @@ struct MeshInput {
     std::vector<float3> positions;
     std::vector<float3> normals;    // empty or one per position
     std::vector<float2> uvs;        // empty or one per position
+    std::vector<float4> colors;
     std::vector<uint4> joints;
     std::vector<float4> weights;
     std::vector<uint4> joints2;
@@ -30,6 +31,7 @@ struct BuiltLod {
     std::vector<uint32_t> primitiveIndices;  // same data as the `primitive` section (indices local to this LOD)
     bool hasUvs = false;
     bool hasNormals = false;
+    bool hasColors = false;
     bool hasJoints = false;
     uint32_t morphCount = 0;
     struct Offsets {
@@ -42,6 +44,7 @@ struct BuiltLod {
         uint64_t positions = 0;
         uint64_t uvs = 0;
         uint64_t normals = 0;
+        uint64_t colors = 0;
         uint64_t joints = 0;
         uint64_t weights = 0;
         uint64_t morphPositions = 0;

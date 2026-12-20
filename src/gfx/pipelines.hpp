@@ -45,6 +45,7 @@ struct MeshPipelineDesc {
     Format depthFormat = Format::D32Sfloat;
     const char* taskEntry = nullptr;
     bool depthWrite = true;
+    CullMode cullMode = CullMode::None;
     uint32_t colorAttachmentCount = 1;
     std::array<ColorAttachmentDesc, kMaxMeshColorAttachments> colorAttachments{};
 };
@@ -55,7 +56,7 @@ auto createFullscreenPipeline(const Context& ctx, const Bindless& bindless, cons
                               const char* vertEntry, const char* fragEntry, Format colorFormat) -> Pipeline;
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module, const char* vertEntry,
                           const char* fragEntry, Format colorFormat, Format depthFormat, bool depthWrite = true,
-                          const BlendDesc& blend = {}) -> Pipeline;
+                          const BlendDesc& blend = {}, CullMode cullMode = CullMode::None) -> Pipeline;
 
 }
 

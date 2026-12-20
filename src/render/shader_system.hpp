@@ -52,6 +52,17 @@ class View;
 
 enum class ShaderType : uint8_t { Post, Spatial };
 
+enum class ShaderRenderMode : uint32_t {
+    None = 0,
+    Unlit = 1U << 0,
+    Masked = 1U << 1,
+    Translucent = 1U << 2,
+    Additive = 1U << 3,
+    TwoSided = 1U << 4,
+    DepthWrite = 1U << 5,
+    NoShadow = 1U << 6,
+};
+
 struct ShaderFileInfo {
     ShaderType type = ShaderType::Post;
     bool hasPost = false;
@@ -114,6 +125,30 @@ class ShaderEffect {
     [[nodiscard]] auto hasAlphaHook() const -> bool {
         return hasAlpha_;
     }
+    [[nodiscard]] auto renderModes() const -> uint32_t {
+        return renderModes_;
+    }
+    [[nodiscard]] auto hasRenderMode(ShaderRenderMode mode) const -> bool {
+        return (renderModes_ & static_cast<uint32_t>(mode)) != 0U;
+    }
+    [[nodiscard]] auto isUnlit() const -> bool {
+        return hasRenderMode(ShaderRenderMode::Unlit);
+    }
+    [[nodiscard]] auto isMasked() const -> bool {
+        return hasRenderMode(ShaderRenderMode::Masked);
+    }
+    [[nodiscard]] auto isTranslucent() const -> bool {
+        return hasRenderMode(ShaderRenderMode::Translucent);
+    }
+    [[nodiscard]] auto isAdditive() const -> bool {
+        return hasRenderMode(ShaderRenderMode::Additive);
+    }
+    [[nodiscard]] auto isTwoSided() const -> bool {
+        return hasRenderMode(ShaderRenderMode::TwoSided);
+    }
+    [[nodiscard]] auto disablesShadow() const -> bool {
+        return hasRenderMode(ShaderRenderMode::NoShadow);
+    }
     [[nodiscard]] auto kindCode() const -> uint32_t {
         return kindCode_;
     }
@@ -155,6 +190,7 @@ class ShaderEffect {
     bool hasSurface_ = false;
     bool hasPost_ = false;
     bool hasAlpha_ = false;
+    uint32_t renderModes_ = 0;
     uint32_t paramSize_ = 0;
     uint32_t maxParamBytes_ = kShaderParamBudget;
     uint32_t paramBlock_ = 0xFFFFFFFFU;

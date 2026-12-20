@@ -175,6 +175,18 @@ auto blendState(const BlendDesc& b) -> VkPipelineColorBlendAttachmentState {
 
 }  // namespace
 
+auto toVkCullMode(CullMode mode) -> VkCullModeFlags {
+    switch (mode) {
+        case CullMode::Back:
+            return VK_CULL_MODE_BACK_BIT;
+        case CullMode::Front:
+            return VK_CULL_MODE_FRONT_BIT;
+        case CullMode::None:
+        default:
+            return VK_CULL_MODE_NONE;
+    }
+}
+
 auto createMeshPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                         const char* meshEntry, const char* fragEntry, const MeshPipelineDesc& desc) -> Pipeline {
     std::array<VkPipelineShaderStageCreateInfo, 3> stages{};
@@ -186,6 +198,7 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, const Shad
     stages[stageCount++] = stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry);
 
     FixedState fixed;
+    fixed.raster.cullMode = toVkCullMode(desc.cullMode);
     const uint32_t attachmentCount = std::clamp(desc.colorAttachmentCount, 0U, kMaxMeshColorAttachments);
     std::array<VkFormat, kMaxMeshColorAttachments> colorFormats{};
     std::array<VkPipelineColorBlendAttachmentState, kMaxMeshColorAttachments> blendAttachments{};
@@ -232,10 +245,11 @@ auto createMeshPipeline(const Context& ctx, const Bindless& bindless, const Shad
 
 auto createRasterPipeline(const Context& ctx, const Bindless& bindless, const ShaderModule& module,
                           const char* vertEntry, const char* fragEntry, Format colorFormat, Format depthFormat,
-                          bool depthWrite, const BlendDesc& blend) -> Pipeline {
+                          bool depthWrite, const BlendDesc& blend, CullMode cullMode) -> Pipeline {
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{stage(VK_SHADER_STAGE_VERTEX_BIT, module, vertEntry),
                                                                 stage(VK_SHADER_STAGE_FRAGMENT_BIT, module, fragEntry)};
     FixedState fixed;
+    fixed.raster.cullMode = toVkCullMode(cullMode);
     const VkPipelineVertexInputStateCreateInfo vertexInput{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     const VkPipelineInputAssemblyStateCreateInfo inputAssembly{

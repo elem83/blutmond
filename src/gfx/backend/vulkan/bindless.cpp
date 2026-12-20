@@ -131,6 +131,11 @@ Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload, Limits caps)
                             .stageFlags = kStages});
         flags.push_back(kBindingFlags);
     }
+    bindings.push_back({.binding = kSampledCubeBinding,
+                        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                        .descriptorCount = kMaxSampledCube,
+                        .stageFlags = kStages});
+    flags.push_back(kBindingFlags);
     const VkDescriptorSetLayoutBindingFlagsCreateInfo flagsCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
         .bindingCount = static_cast<uint32_t>(flags.size()),
@@ -173,6 +178,7 @@ Bindless::Bindless(const gfx::Context& ctx, UploadContext& upload, Limits caps)
     for (uint32_t i = 0; i < static_cast<uint32_t>(BufferHeapKind::Count); ++i) {
         poolSizes.push_back({.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = kBufferHeapCaps[i]});
     }
+    poolSizes.push_back({.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .descriptorCount = kMaxSampledCube});
     const VkDescriptorPoolCreateInfo poolCI{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
@@ -214,6 +220,31 @@ auto Bindless::addSampled(const gfx::ImageView& view) -> std::optional<uint32_t>
         return std::nullopt;
     }
     writeSampled(*slot, view);
+    return slot;
+}
+
+void Bindless::writeSampledCube(uint32_t slot, const gfx::ImageView& view) {
+    const VkDescriptorImageInfo info{.imageView = gfx::backend::vulkan::vkImageView(view),
+                                   .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkWriteDescriptorSet write{
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = impl_->set,
+        .dstBinding = kSampledCubeBinding,
+        .dstArrayElement = slot,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+        .pImageInfo = &info,
+    };
+    vkUpdateDescriptorSets(gfx::vulkanImpl(*ctx_).device.get(), 1, &write, 0, nullptr);
+}
+
+auto Bindless::addSampledCube(const gfx::ImageView& view) -> std::optional<uint32_t> {
+    const auto slot = sampledCube_.alloc();
+    if (!slot) {
+        std::println(stderr, "bindless: out of sampled cube slots ({})", kMaxSampledCube);
+        return std::nullopt;
+    }
+    writeSampledCube(*slot, view);
     return slot;
 }
 
@@ -317,6 +348,10 @@ void Bindless::remove(uint32_t sampledIdx) {
     sampled_.retire(sampledIdx, currentFrame_);  // slot 0 / invalid / already retired: ignored
 }
 
+void Bindless::removeCube(uint32_t cubeIdx) {
+    sampledCube_.retire(cubeIdx, currentFrame_);
+}
+
 void Bindless::removeStorage(uint32_t storageIdx) {
     storage_.retire(storageIdx, currentFrame_);
 }
@@ -330,6 +365,7 @@ void Bindless::recycle(const std::vector<uint32_t>& slots) {
 void Bindless::advanceFrame(uint64_t frame) {
     currentFrame_ = std::max(currentFrame_, frame);
     recycle(sampled_.collect(currentFrame_, kRetireDelay));
+    (void)sampledCube_.collect(currentFrame_, kRetireDelay);
     (void)storage_.collect(currentFrame_, kRetireDelay);
     for (auto& allocator : heapBuffers_) {
         (void)allocator.collect(currentFrame_, kRetireDelay);
@@ -338,6 +374,7 @@ void Bindless::advanceFrame(uint64_t frame) {
 
 void Bindless::flushRetired() {
     recycle(sampled_.collectAll());
+    (void)sampledCube_.collectAll();
     (void)storage_.collectAll();
     for (auto& allocator : heapBuffers_) {
         (void)allocator.collectAll();

@@ -37,6 +37,23 @@ fn type_code(ty: UniformType) -> u8 {
     }
 }
 
+fn render_mode_mask(refl: &Reflection) -> u32 {
+    let mut mask = 0u32;
+    for mode in &refl.render_modes {
+        mask |= match mode.as_str() {
+            "unlit" => 1,
+            "masked" => 2,
+            "translucent" => 4,
+            "additive" => 8,
+            "two_sided" => 16,
+            "depth_write" => 32,
+            "no_shadow" => 64,
+            _ => 0,
+        };
+    }
+    mask
+}
+
 fn hook_mask(refl: &Reflection) -> u32 {
     let mut mask = 0u32;
     for hook in &refl.hooks {
@@ -67,7 +84,7 @@ fn write_uniform(out: &mut Vec<u8>, u: &ReflectedUniform) {
 pub fn encode_reflection(refl: &Reflection) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"BMREFL01");
-    push_u32(&mut out, 1);
+    push_u32(&mut out, 2);
     push_u32(&mut out, match refl.kind {
         ShaderKind::Post => 0,
         ShaderKind::Spatial => 1,
@@ -78,6 +95,7 @@ pub fn encode_reflection(refl: &Reflection) -> Vec<u8> {
     push_u32(&mut out, refl.max_param_bytes);
     push_u32(&mut out, refl.param_size);
     push_u32(&mut out, hook_mask(refl));
+    push_u32(&mut out, render_mode_mask(refl));
     push_str(&mut out, &refl.name);
     push_u32(&mut out, refl.features.len() as u32);
     for feature in &refl.features {

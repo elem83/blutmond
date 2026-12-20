@@ -75,6 +75,7 @@ fn artist_structs() -> &'static str {
          float3 world_pos;\n\
          float3 view_dir;\n\
          float2 uv;\n\
+         float4 color;\n\
          float2 uv_ddx;\n\
          float2 uv_ddy;\n\
          float3 world_pos_ddx;\n\
@@ -203,10 +204,6 @@ fn uniform_macros(refl: &Reflection) -> Result<String, Diagnostic> {
     for u in &refl.uniforms {
         let base = u.offset.unwrap_or(0) / 4;
         if u.ty.is_sampler() {
-            if u.ty == UniformType::SamplerCube {
-                return Err(Diagnostic::new(u.line, u.column,
-                    format!("uniform '{}': samplerCube is not supported yet", u.name)));
-            }
             out.push_str(&format!(
                 "uint bmArtistSlot_{}() {{ return BM_ARTIST_PARAM_UINT({}); }}\n",
                 u.name, base
@@ -258,8 +255,12 @@ fn common_artist_block(shader: &ParsedShader, refl: &Reflection,
     if post || any_sampler || extra_sampler {
         out.push_str("float4 bmArtistSample2D(uint slot, float2 uv) { return tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], uv, 0.0); }\n");
         out.push_str("float4 bmArtistSample2DLod(uint slot, float2 uv, float lod) { return tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], uv, lod); }\n");
+        out.push_str("float4 bmArtistSampleCube(uint slot, float3 dir) { return texCube[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], dir, 0.0); }\n");
+        out.push_str("float4 bmArtistSampleCubeLod(uint slot, float3 dir, float lod) { return texCube[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], dir, lod); }\n");
         out.push_str("#define texture(slot, uv) bmArtistSample2D(uint(slot), uv)\n");
         out.push_str("#define texture_lod(slot, uv, lod) bmArtistSample2DLod(uint(slot), uv, lod)\n");
+        out.push_str("#define texture_cube(slot, dir) bmArtistSampleCube(uint(slot), dir)\n");
+        out.push_str("#define texture_cube_lod(slot, dir, lod) bmArtistSampleCubeLod(uint(slot), dir, lod)\n");
         out.push_str("float bmParallaxHeight(uint slot, float2 uv, float lod, float contrast) { return saturate((texture_lod(slot, uv, lod).r - 0.5) * contrast + 0.5); }\n");
         out.push_str("float2 bmParallaxOcclusion(uint heightSlot, float2 uv, float3 viewTS, float heightScale, float minSteps, float maxSteps, float lod, float heightContrast, out float heightOut) {\n");
         out.push_str("    const float vz = max(abs(viewTS.z), 0.12);\n");
@@ -345,10 +346,6 @@ fn emit_layer_macros(out: &mut String, layers: &[MaterialLayerSpec], root: &str)
     for (index, layer) in layers.iter().enumerate() {
         let prefix = layer_macro_prefix(root, index, false);
         for u in &layer.refl.uniforms {
-            if u.ty == UniformType::SamplerCube {
-                return Err(Diagnostic::new(u.line, u.column,
-                    format!("uniform '{}': samplerCube is not supported yet", u.name)));
-            }
             if u.ty.is_sampler() {
                 let base = u.offset.unwrap_or(0) / 4;
                 out.push_str(&format!("#define {}{} (BM_ARTIST_PARAM_UINT({}))\n", prefix, u.name, base));
@@ -359,10 +356,6 @@ fn emit_layer_macros(out: &mut String, layers: &[MaterialLayerSpec], root: &str)
         if let Some(blend) = &layer.blend {
             let prefix = layer_macro_prefix(root, index, true);
             for u in &blend.refl.uniforms {
-                if u.ty == UniformType::SamplerCube {
-                    return Err(Diagnostic::new(u.line, u.column,
-                        format!("uniform '{}': samplerCube is not supported yet", u.name)));
-                }
                 if u.ty.is_sampler() {
                     let base = u.offset.unwrap_or(0) / 4;
                     out.push_str(&format!("#define {}{} (BM_ARTIST_PARAM_UINT({}))\n", prefix, u.name, base));
@@ -601,7 +594,7 @@ fn generate_surface(shader: &ParsedShader, refl: &Reflection, features: &BTreeMa
     out.push_str("    a.specular_factor = s.specular_factor;\n    a.specular_color = s.specular_color;\n    a.ambient_occlusion = s.ambient_occlusion;\n");
     out.push_str("    Fragment f;\n    f.world_pos = geo.worldPos;\n");
     out.push_str("    f.view_dir = normalize(g.camera.position - geo.worldPos);\n");
-    out.push_str("    f.uv = geo.uv;\n    f.uv_ddx = geo.uvDdx;\n    f.uv_ddy = geo.uvDdy;\n    f.world_pos_ddx = geo.worldPosDdx;\n    f.world_pos_ddy = geo.worldPosDdy;\n    f.pixel_world_size = max(length(geo.worldPosDdx), length(geo.worldPosDdy));\n    f.normal = geo.worldNormal;\n    f.geometric_normal = geo.geometricNormal;\n    f.tangent = geo.tangent;\n    f.bitangent = geo.bitangent;\n");
+    out.push_str("    f.uv = geo.uv;\n    f.color = geo.color;\n    f.uv_ddx = geo.uvDdx;\n    f.uv_ddy = geo.uvDdy;\n    f.world_pos_ddx = geo.worldPosDdx;\n    f.world_pos_ddy = geo.worldPosDdy;\n    f.pixel_world_size = max(length(geo.worldPosDdx), length(geo.worldPosDdy));\n    f.normal = geo.worldNormal;\n    f.geometric_normal = geo.geometricNormal;\n    f.tangent = geo.tangent;\n    f.bitangent = geo.bitangent;\n");
     out.push_str("    f.material_index = geo.materialIndex;\n    f.entity_index = geo.entityIndex;\n");
     out.push_str("    const uint id = bmShaderInstanceFor(g, geo.materialIndex, geo.entityIndex);\n");
     out.push_str("    if (id == 0u) { return; }\n");
@@ -670,7 +663,7 @@ fn generate_surface_wrapped(shader: &ParsedShader, refl: &Reflection, features: 
     out.push_str("    a.specular_factor = s.specular_factor;\n    a.specular_color = s.specular_color;\n    a.ambient_occlusion = s.ambient_occlusion;\n");
     out.push_str("    Fragment f;\n    f.world_pos = geo.worldPos;\n");
     out.push_str("    f.view_dir = normalize(g.camera.position - geo.worldPos);\n");
-    out.push_str("    f.uv = geo.uv;\n    f.uv_ddx = geo.uvDdx;\n    f.uv_ddy = geo.uvDdy;\n    f.world_pos_ddx = geo.worldPosDdx;\n    f.world_pos_ddy = geo.worldPosDdy;\n    f.pixel_world_size = max(length(geo.worldPosDdx), length(geo.worldPosDdy));\n    f.normal = geo.worldNormal;\n    f.geometric_normal = geo.geometricNormal;\n    f.tangent = geo.tangent;\n    f.bitangent = geo.bitangent;\n");
+    out.push_str("    f.uv = geo.uv;\n    f.color = geo.color;\n    f.uv_ddx = geo.uvDdx;\n    f.uv_ddy = geo.uvDdy;\n    f.world_pos_ddx = geo.worldPosDdx;\n    f.world_pos_ddy = geo.worldPosDdy;\n    f.pixel_world_size = max(length(geo.worldPosDdx), length(geo.worldPosDdy));\n    f.normal = geo.worldNormal;\n    f.geometric_normal = geo.geometricNormal;\n    f.tangent = geo.tangent;\n    f.bitangent = geo.bitangent;\n");
     out.push_str("    f.material_index = geo.materialIndex;\n    f.entity_index = geo.entityIndex;\n");
     out.push_str("    const uint id = bmShaderInstanceFor(g, geo.materialIndex, geo.entityIndex);\n");
     out.push_str("    if (id == 0u) { return; }\n");
@@ -785,10 +778,6 @@ fn write_collection_members(out: &mut String, members: &[Member<'_>], with_layer
             let base = u.offset.unwrap_or(0) / 4;
             let macro_name = collection_macro_name(slot, &u.name);
             if u.ty.is_sampler() {
-                if u.ty == UniformType::SamplerCube {
-                    return Err(Diagnostic::new(u.line, u.column,
-                        format!("uniform '{}': samplerCube is not supported yet", u.name)));
-                }
                 out.push_str(&format!("#define {} (BM_ARTIST_PARAM_UINT({}))\n", macro_name, base));
                 continue;
             }
@@ -949,8 +938,12 @@ fn write_collection_common(out: &mut String, members: &[Member<'_>], with_layers
     if any_sampler {
         out.push_str("float4 bmArtistSample2D(uint slot, float2 uv) { return tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], uv, 0.0); }\n");
         out.push_str("float4 bmArtistSample2DLod(uint slot, float2 uv, float lod) { return tex[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], uv, lod); }\n");
+        out.push_str("float4 bmArtistSampleCube(uint slot, float3 dir) { return texCube[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], dir, 0.0); }\n");
+        out.push_str("float4 bmArtistSampleCubeLod(uint slot, float3 dir, float lod) { return texCube[NonUniformResourceIndex(slot)].SampleLevel(smp[NonUniformResourceIndex(pc.artist_sampler_slot)], dir, lod); }\n");
         out.push_str("#define texture(slot, uv) bmArtistSample2D(uint(slot), uv)\n");
         out.push_str("#define texture_lod(slot, uv, lod) bmArtistSample2DLod(uint(slot), uv, lod)\n");
+        out.push_str("#define texture_cube(slot, dir) bmArtistSampleCube(uint(slot), dir)\n");
+        out.push_str("#define texture_cube_lod(slot, dir, lod) bmArtistSampleCubeLod(uint(slot), dir, lod)\n");
         out.push_str("float bmParallaxHeight(uint slot, float2 uv, float lod, float contrast) { return saturate((texture_lod(slot, uv, lod).r - 0.5) * contrast + 0.5); }\n");
         out.push_str("float2 bmParallaxOcclusion(uint heightSlot, float2 uv, float3 viewTS, float heightScale, float minSteps, float maxSteps, float lod, float heightContrast, out float heightOut) {\n");
         out.push_str("    const float vz = max(abs(viewTS.z), 0.12);\n");
@@ -1077,7 +1070,7 @@ fn write_collection_surface_dispatch(out: &mut String, members: &[Member<'_>]) {
     out.push_str("    a.specular_factor = s.specular_factor;\n    a.specular_color = s.specular_color;\n    a.ambient_occlusion = s.ambient_occlusion;\n");
     out.push_str("    Fragment f;\n    f.world_pos = geo.worldPos;\n");
     out.push_str("    f.view_dir = normalize(g.camera.position - geo.worldPos);\n");
-    out.push_str("    f.uv = geo.uv;\n    f.uv_ddx = geo.uvDdx;\n    f.uv_ddy = geo.uvDdy;\n    f.world_pos_ddx = geo.worldPosDdx;\n    f.world_pos_ddy = geo.worldPosDdy;\n    f.pixel_world_size = max(length(geo.worldPosDdx), length(geo.worldPosDdy));\n    f.normal = geo.worldNormal;\n    f.geometric_normal = geo.geometricNormal;\n    f.tangent = geo.tangent;\n    f.bitangent = geo.bitangent;\n");
+    out.push_str("    f.uv = geo.uv;\n    f.color = geo.color;\n    f.uv_ddx = geo.uvDdx;\n    f.uv_ddy = geo.uvDdy;\n    f.world_pos_ddx = geo.worldPosDdx;\n    f.world_pos_ddy = geo.worldPosDdy;\n    f.pixel_world_size = max(length(geo.worldPosDdx), length(geo.worldPosDdy));\n    f.normal = geo.worldNormal;\n    f.geometric_normal = geo.geometricNormal;\n    f.tangent = geo.tangent;\n    f.bitangent = geo.bitangent;\n");
     out.push_str("    f.material_index = geo.materialIndex;\n    f.entity_index = geo.entityIndex;\n");
     out.push_str("    const uint entry = bmShaderInstanceFor(g, geo.materialIndex, geo.entityIndex);\n");
     out.push_str("    const uint block = entry & 0xFFu;\n");
