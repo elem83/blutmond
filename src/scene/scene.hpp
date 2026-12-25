@@ -154,6 +154,7 @@ class Scene {
     std::vector<float> cpuEntityRadius_;  // worldRadiusScale of every entity
     std::array<Buffer, kFramesInFlight>
         instanceRing_;  // MeshInstancesHead + MeshInstance[entities], per frame in flight
+    std::vector<MeshInstance> instancesScratch_;
     std::array<Sampler, 3> samplers_;
     std::array<uint32_t, 3> samplerSlots_{};
 };

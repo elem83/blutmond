@@ -49,7 +49,7 @@ constexpr auto nextPow2(uint32_t v) -> uint32_t {
 
 SceneRuntime::SceneRuntime(const Context& ctx, Bindless& bindless, UploadContext& upload)
     : ctx_(&ctx), bindless_(&bindless), upload_(&upload), pool_(std::make_unique<ThreadPool>()),
-      lights_(std::make_unique<LightsPool>(ctx, bindless)) {}
+      lights_(std::make_unique<LightsPool>(ctx, bindless, upload)) {}
 
 SceneRuntime::SceneRuntime(frame::CreateMode mode, frame::SceneFrameCaps caps)
     : declareMode_(true), caps_(caps), lights_(std::make_unique<LightsPool>(mode)) {
@@ -1816,7 +1816,8 @@ auto SceneRuntime::buildInstances(const CameraInfo& camera, const uint32_t frame
         return {};
     }
     const InstanceSource source = instanceSource();
-    std::vector<MeshInstance> instances = buildMeshInstances(source, camera, pixelErrorThreshold, viewportHeight);
+    std::vector<MeshInstance>& instances = instancesScratch_;
+    buildMeshInstances(source, camera, pixelErrorThreshold, viewportHeight, instances);
     const size_t capacity = (ring.size - kInstanceHeadBytes) / sizeof(MeshInstance);
     instances.resize(std::min(instances.size(), capacity));
     const MeshInstancesHead head{.count = static_cast<uint32_t>(instances.size()),
@@ -1895,17 +1896,29 @@ void SceneRuntime::submitAssetJob(const scene::runtime::AssetHandle handle, std:
                 if (builtin) {
                     loaded.cpu = builtinCpuScene(path.string());
                 } else {
-                    auto cpu = loadGltf(path);
-                    if (!cpu) {
-                        return std::unexpected(cpu.error());
+                    bool loadedCustom = false;
+                    if (settings.customCpuSceneLoader) {
+                        std::string loaderError;
+                        if (auto custom = settings.customCpuSceneLoader(path, loaderError)) {
+                            loaded.cpu = std::move(*custom);
+                            loadedCustom = true;
+                        } else if (!loaderError.empty()) {
+                            return std::unexpected(std::move(loaderError));
+                        }
                     }
-                    loaded.cpu = std::move(*cpu);
-                    const scene::cache::Options cacheOptions{
-                        .dir = settings.assetCacheDir,
-                        .enabled = settings.useAssetCache,
-                        .rebuild = settings.rebuildAssetCache,
-                    };
-                    loaded.lods = scene::cache::loadLods(path, loaded.cpu, cacheOptions, &loaded.stats);
+                    if (!loadedCustom) {
+                        auto cpu = loadGltf(path);
+                        if (!cpu) {
+                            return std::unexpected(cpu.error());
+                        }
+                        loaded.cpu = std::move(*cpu);
+                        const scene::cache::Options cacheOptions{
+                            .dir = settings.assetCacheDir,
+                            .enabled = settings.useAssetCache,
+                            .rebuild = settings.rebuildAssetCache,
+                        };
+                        loaded.lods = scene::cache::loadLods(path, loaded.cpu, cacheOptions, &loaded.stats);
+                    }
                 }
                 if (loaded.lods.size() != loaded.cpu.meshGroups.size()) {
                     loaded.lods = scene::cache::buildLods(loaded.cpu);

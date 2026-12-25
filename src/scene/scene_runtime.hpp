@@ -51,6 +51,8 @@ struct EnvironmentValues {
 inline constexpr const char* kDefaultScenePath = "assets/scenes/intel-sponza/scene.gltf";
 
 struct SceneLoadSettings {
+    using CpuSceneLoader =
+        std::function<std::optional<CpuScene>(const std::filesystem::path&, std::string& error)>;
     std::string scene;                   // --scene <path | name>
     std::vector<std::string> sceneAdds;  // --scene-add / repeated --scene / "a+b"
     bool sponzaAddons = false;           // --sponza-addons
@@ -75,6 +77,7 @@ struct SceneLoadSettings {
     bool spawnLoadedInstances = true;
     uint32_t debugLights = 0;  // --debug-lights N
     TransparencyMode transparencyMode = TransparencyMode::LegacyCutout;  // --transparency: load-time routing
+    CpuSceneLoader customCpuSceneLoader;
 };
 
 class SceneRuntime {
@@ -430,6 +433,7 @@ class SceneRuntime {
     std::vector<int32_t> packedSkins_;
     std::vector<uint32_t> packedScenes_;
     std::vector<uint32_t> packedAssetGroups_;
+    std::vector<MeshInstance> instancesScratch_;
     std::vector<Retired> retired_;
     uint32_t frameSlot_ = 0;
     uint64_t frameIndex_ = 0;

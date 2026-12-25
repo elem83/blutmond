@@ -26,9 +26,10 @@ LightsPool::LightsPool(frame::CreateMode mode) {
     assert(mode == frame::CreateMode::Declare);
 }
 
-LightsPool::LightsPool(const Context& ctx, Bindless& bindless) : bindless_(&bindless) {
+LightsPool::LightsPool(const Context& ctx, Bindless& bindless, UploadContext& upload)
+    : bindless_(&bindless), upload_(&upload) {
     for (uint32_t i = 0; i < kFramesInFlight; ++i) {
-        buffers_[i] = createBuffer(ctx, sizeof(LightsRegion), gfx::BufferUsage::Storage, MemKind::HostSequential);
+        buffers_[i] = createBuffer(ctx, sizeof(LightsRegion), gfx::BufferUsage::Storage, MemKind::Device);
         registerHeapBuffer(bindless_, BufferHeapKind::GpuLight, buffers_[i], lightsSlots_[i]);
         registerHeapBuffer(bindless_, BufferHeapKind::Uint, buffers_[i], maskSlots_[i], offsetof(LightsRegion, mask));
     }
@@ -37,15 +38,20 @@ LightsPool::LightsPool(const Context& ctx, Bindless& bindless) : bindless_(&bind
 }
 
 void LightsPool::upload(const Context& ctx, const std::span<const GpuLight> lights) {
+    (void)ctx;
     count_ = static_cast<uint32_t>(std::min(lights.size(), size_t{MAX_LIGHTS}));
     if (lights.size() > MAX_LIGHTS) {
         std::println(stderr, "lights: {} KHR_lights_punctual lights exceed the pool of {}, dropping the rest",
                      lights.size(), MAX_LIGHTS);
     }
-    for (Buffer& b : buffers_) {
-        std::memcpy(b.mapped, lights.data(), count_ * sizeof(GpuLight));
-        flushBuffer(ctx, b, 0, sizeof(GpuLight) * count_);
+    if (upload_ == nullptr || count_ == 0) {
+        return;
     }
+    const std::span<const std::byte> bytes = std::as_bytes(std::span{lights.data(), count_});
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        upload_->uploadBuffer(buffers_[i], 0, bytes);
+    }
+    upload_->flush();
 }
 
 auto LightsPool::prepare(const uint32_t ringSlot) -> LightsFrame {

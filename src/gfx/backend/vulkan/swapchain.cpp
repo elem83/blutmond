@@ -10,6 +10,8 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <string_view>
 
 using vkw::chk;
 
@@ -165,6 +167,30 @@ void Swapchain::build(uint32_t w, uint32_t h) {
         imageCount = std::min(imageCount, caps.maxImageCount);
     }
 
+    uint32_t presentModeCount = 0;
+    chk(vkGetPhysicalDeviceSurfacePresentModesKHR(raw.phys, impl.surface.get(), &presentModeCount, nullptr));
+    std::vector<VkPresentModeKHR> presentModes(presentModeCount);
+    chk(vkGetPhysicalDeviceSurfacePresentModesKHR(raw.phys, impl.surface.get(), &presentModeCount,
+                                                 presentModes.data()));
+    auto supportsPresentMode = [&](const VkPresentModeKHR mode) {
+        return std::find(presentModes.begin(), presentModes.end(), mode) != presentModes.end();
+    };
+    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    if (const char* env = std::getenv("BLUTMOND_PRESENT_MODE"); env != nullptr) {
+        const std::string_view requested{env};
+        if (requested == "immediate") {
+            presentMode = supportsPresentMode(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                                                              : VK_PRESENT_MODE_FIFO_KHR;
+        } else if (requested == "mailbox") {
+            presentMode = supportsPresentMode(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR
+                                                                            : VK_PRESENT_MODE_FIFO_KHR;
+        } else if (requested == "fifo" || requested == "vsync") {
+            presentMode = VK_PRESENT_MODE_FIFO_KHR;
+        } else if (requested == "relaxed") {
+            presentMode = supportsPresentMode(VK_PRESENT_MODE_FIFO_RELAXED_KHR) ? VK_PRESENT_MODE_FIFO_RELAXED_KHR
+                                                                                 : VK_PRESENT_MODE_FIFO_KHR;
+        }
+    }
     const VkSwapchainCreateInfoKHR ci{
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
         .surface = impl.surface.get(),
@@ -177,7 +203,7 @@ void Swapchain::build(uint32_t w, uint32_t h) {
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
-        .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+        .presentMode = presentMode,
         .clipped = VK_TRUE,
         .oldSwapchain = impl.swapchain.get(),
     };

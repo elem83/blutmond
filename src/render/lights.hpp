@@ -29,7 +29,7 @@ struct LightsFrame {
 
 class LightsPool {
    public:
-    LightsPool(const Context& ctx, Bindless& bindless);
+    LightsPool(const Context& ctx, Bindless& bindless, UploadContext& upload);
     // Declare mode: no device objects.
     explicit LightsPool(frame::CreateMode mode);
     auto operator=(const LightsPool&) -> LightsPool& = delete;
@@ -57,6 +57,7 @@ class LightsPool {
 
    private:
     Bindless* bindless_ = nullptr;
+    UploadContext* upload_ = nullptr;
     Pipeline cullPipeline_;
     uint32_t count_ = 0;
     std::array<Buffer, kFramesInFlight> buffers_;

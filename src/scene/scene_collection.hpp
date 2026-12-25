@@ -125,6 +125,7 @@ class SceneCollection {
     std::vector<float> combinedEntityRadius_;
     std::vector<uint8_t> combinedLodCounts_;  // per combined mesh group
     std::array<Buffer, kFramesInFlight> instanceRing_;
+    std::vector<MeshInstance> instancesScratch_;
 
     bool built_ = false;
 };

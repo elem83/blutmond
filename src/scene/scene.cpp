@@ -472,7 +472,8 @@ auto Scene::buildInstances(const CameraInfo& camera, uint32_t frameIndex, float 
         return {};
     }
     const InstanceSource source = instanceSource();
-    std::vector<MeshInstance> instances = buildMeshInstances(source, camera, pixelErrorThreshold, viewportHeight);
+    std::vector<MeshInstance>& instances = instancesScratch_;
+    buildMeshInstances(source, camera, pixelErrorThreshold, viewportHeight, instances);
     const size_t capacity = (ring.size - kInstanceHeadBytes) / sizeof(MeshInstance);
     instances.resize(
         std::min(instances.size(), capacity));  // cannot happen (one per entity), but never write past the buffer

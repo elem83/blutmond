@@ -60,11 +60,13 @@ auto selectLod(const Aabb& aabb, const glm::mat4& world, const CameraInfo& camer
                      viewportHeight);
 }
 
-auto buildMeshInstances(const InstanceSource& source, const CameraInfo& camera, float pixelErrorThreshold,
-                        float viewportHeight) -> std::vector<MeshInstance> {
-    std::vector<MeshInstance> out;
+void buildMeshInstances(const InstanceSource& source, const CameraInfo& camera, const float pixelErrorThreshold,
+                        const float viewportHeight, std::vector<MeshInstance>& out) {
+    out.clear();
     const size_t entityCount = std::min(source.entityGroups.size(), source.entityWorld.size());
-    out.reserve(entityCount);
+    if (out.capacity() < entityCount) {
+        out.reserve(entityCount);
+    }
     std::array<float, MAX_LODS> errors{};
     for (size_t e = 0; e < entityCount; ++e) {
         const uint32_t group = source.entityGroups[e];
@@ -104,7 +106,6 @@ auto buildMeshInstances(const InstanceSource& source, const CameraInfo& camera, 
                        .radius_scale = e < source.entityRadiusScale.size() ? source.entityRadiusScale[e]
                                                                            : worldRadiusScale(source.entityWorld[e])});
     }
-    return out;
 }
 
 namespace {

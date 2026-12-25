@@ -24,8 +24,8 @@ auto selectLod(const Aabb& aabb, const glm::mat4& world, const CameraInfo& camer
 
 auto worldRadiusScale(const glm::mat4& world) -> float;
 
-auto buildMeshInstances(const InstanceSource& source, const CameraInfo& camera, float pixelErrorThreshold,
-                        float viewportHeight = 1080.0F) -> std::vector<MeshInstance>;
+void buildMeshInstances(const InstanceSource& source, const CameraInfo& camera, float pixelErrorThreshold,
+                        float viewportHeight, std::vector<MeshInstance>& out);
 
 auto maxMeshletsPerMesh(std::span<const MeshInstance> instances, std::span<const GPUMesh> meshes) -> uint32_t;
 

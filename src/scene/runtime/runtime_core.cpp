@@ -129,7 +129,7 @@ void RuntimeCore::apply(const uint64_t frame) {
             }
             case Kind::Despawn: {
                 const InstanceRecord* record = instances_.tryGet(cmd.instance);
-                if (record == nullptr || record->loaded) {
+                if (record == nullptr) {
                     ++stats_.droppedStale;
                     break;
                 }
@@ -140,7 +140,7 @@ void RuntimeCore::apply(const uint64_t frame) {
             }
             case Kind::Transform: {
                 InstanceRecord* record = instances_.tryGet(cmd.instance);
-                if (record == nullptr || record->loaded) {
+                if (record == nullptr) {
                     ++stats_.droppedStale;
                     break;
                 }
@@ -157,7 +157,7 @@ void RuntimeCore::apply(const uint64_t frame) {
             }
             case Kind::Material: {
                 InstanceRecord* record = instances_.tryGet(cmd.instance);
-                if (record == nullptr || record->loaded) {
+                if (record == nullptr) {
                     ++stats_.droppedStale;
                     break;
                 }
@@ -168,7 +168,7 @@ void RuntimeCore::apply(const uint64_t frame) {
             }
             case Kind::Visible: {
                 InstanceRecord* record = instances_.tryGet(cmd.instance);
-                if (record == nullptr || record->loaded) {
+                if (record == nullptr) {
                     ++stats_.droppedStale;
                     break;
                 }
@@ -179,7 +179,7 @@ void RuntimeCore::apply(const uint64_t frame) {
             }
             case Kind::Shadows: {
                 InstanceRecord* record = instances_.tryGet(cmd.instance);
-                if (record == nullptr || record->loaded) {
+                if (record == nullptr) {
                     ++stats_.droppedStale;
                     break;
                 }
