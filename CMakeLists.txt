@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(blutmond VERSION 0.1.0 LANGUAGES CXX)
+project(blutmond VERSION 0.1.0 LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJC)
     enable_language(OBJCXX)
@@ -110,6 +110,15 @@ CPMAddPackage("gh:jkuhlmann/cgltf#v1.13")
 CPMAddPackage("gh:nothings/stb#6b5799bae8a1fe3792691ef4b72ae26434c3e799")
 CPMAddPackage("gh:g-truc/glm#1.0.1")
 CPMAddPackage("gh:zeux/meshoptimizer#v0.22")
+CPMAddPackage(
+    NAME ufbx
+    GITHUB_REPOSITORY ufbx/ufbx
+    GIT_TAG v0.25.0
+    DOWNLOAD_ONLY YES)
+add_library(ufbx STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
+set_target_properties(ufbx PROPERTIES POSITION_INDEPENDENT_CODE ON LINKER_LANGUAGE C)
+target_include_directories(ufbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
+target_compile_options(ufbx PRIVATE $<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang,GNU>:-w>)
 # windows seems to not support 16-bit floats? when removing this, compilation fails with `error: undefined symbol: __extendhfsf2`
 if(WIN32)
     add_compile_options("-U__FLT16_MAX__")
@@ -268,7 +277,7 @@ set_source_files_properties(${BLUTMOND_BC7ENC_SOURCES} PROPERTIES COMPILE_OPTION
 target_include_directories(blutmond_scene SYSTEM PUBLIC
     ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${bc7enc_rdo_SOURCE_DIR})
 target_link_libraries(blutmond_scene PUBLIC
-    blutmond_renderer meshoptimizer fastgltf blutmond_scene_cpu)
+    blutmond_renderer meshoptimizer fastgltf blutmond_scene_cpu ufbx)
 
 add_library(blutmond_lib STATIC
     src/blutmond.cpp

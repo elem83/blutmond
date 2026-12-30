@@ -80,7 +80,7 @@ void transmittanceTrace(uint3 tid : SV_DispatchThreadID)
                 sum += float3(1.0, 1.0, 1.0);
                 continue;
             }
-            sum += rayShadowTransmittance(g, geo.worldPos, dir, SHADOW_RAY_MAX_T, geo.geometricNormal,
+            sum += rayShadowTransmittance(g, geo.worldPos, dir, shadowRayMaxT(g), geo.geometricNormal,
                                           pc.max_glass_layers, RT_MASK_TRANSMISSIVE);
         }
         transmittance = sum / float(rays);

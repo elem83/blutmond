@@ -163,7 +163,7 @@ void pgiTrace(uint3 gid : SV_GroupID, uint tid : SV_GroupIndex)
                 const float NoL = max(dot(Ns, L), 0.0);
                 const float guard = smoothstep(0.0, 0.1, dot(Ng, L));
                 if (NoL * guard > 0.0) {
-                    const bool shadowed = g.enable_shadows != 0u && rayShadow(g, hitPos, L, SHADOW_RAY_MAX_T, Ng);
+                    const bool shadowed = g.enable_shadows != 0u && rayShadow(g, hitPos, L, shadowRayMaxT(g), Ng);
                     if (!shadowed) {
                         irradianceSun = g.sun_color * (NoL * guard);
                     }

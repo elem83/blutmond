@@ -112,7 +112,7 @@ struct GlobalData {
     float sun_tan_radius;           // tan of the sun disk's angular radius (--sun-angle, default 1 degree): the shadow rays are spread over this cone
     uint shadow_filter_iterations;  // a-trous filter iterations after the temporal accumulation, 0..5 (--shadow-filter)
     uint shadow_flags;              // SHADOW_FLAG_*
-    uint shadow_pad;
+    float shadow_max_t;
     BM_REF(GpuLight) lights;
     BM_REF(uint) lights_mask;
     uint light_count;
@@ -175,7 +175,7 @@ static_assert(offsetof(GlobalData, taa_pad) == 1096);
 static_assert(offsetof(GlobalData, sun_tan_radius) == 1100);
 static_assert(offsetof(GlobalData, shadow_filter_iterations) == 1104);
 static_assert(offsetof(GlobalData, shadow_flags) == 1108);
-static_assert(offsetof(GlobalData, shadow_pad) == 1112);
+static_assert(offsetof(GlobalData, shadow_max_t) == 1112);
 static_assert(offsetof(GlobalData, lights) == 1116 && alignof(BM_REF(GpuLight)) == 4);
 static_assert(offsetof(GlobalData, lights_mask) == 1124);
 static_assert(offsetof(GlobalData, light_count) == 1132);

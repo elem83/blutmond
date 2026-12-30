@@ -137,7 +137,7 @@ float3 traceShadeOpaque(GlobalData g, TraceParams p, SurfaceSample s, TriangleGe
         sunCoat = g.sun_color * clearcoatDirect(Nc, V, L, s.clearcoat_roughness) * guard;
     }
     if (g.enable_shadows != 0u && p.shadow_rays != 0u && guard > 0.0 && any(radiance > 0.0 || sunCoat > 0.0)) {
-        if (rayShadow(g, geo.worldPos, L, SHADOW_RAY_MAX_T, geo.geometricNormal)) {
+        if (rayShadow(g, geo.worldPos, L, shadowRayMaxT(g), geo.geometricNormal)) {
             radiance = float3(0.0, 0.0, 0.0);
             sunCoat = float3(0.0, 0.0, 0.0);
         }

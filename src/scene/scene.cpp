@@ -2,7 +2,9 @@
 
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstring>
+#include <fstream>
 
 #include "render/cull.hpp"
 #include "scene/bc_encode.hpp"
@@ -101,6 +103,149 @@ void limitSize(DecodedImage& image, uint32_t maxSize, bool srgb) {
     while (std::max(image.width, image.height) > maxSize && (image.width > 1 || image.height > 1)) {
         image = boxDownscale(image, srgb);
     }
+}
+
+auto readU32Le(const std::byte* p) -> uint32_t {
+    uint32_t v = 0;
+    std::memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+auto isDdsTexture(const CpuTexture& texture) -> bool {
+    if (!texture.path.empty()) {
+        std::string ext = texture.path.extension().string();
+        for (char& ch : ext) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        return ext == ".dds";
+    }
+    if (texture.embedded.size() >= 4) {
+        return std::memcmp(texture.embedded.data(), "DDS ", 4) == 0;
+    }
+    return false;
+}
+
+auto ddsFormatOf(const std::byte* hdr, size_t size, bool srgb, size_t& dataOffset) -> gfx::Format {
+    const uint32_t fourcc = readU32Le(hdr + 84);
+    auto makeFourCc = [](const char a, const char b, const char c, const char d) -> uint32_t {
+        return static_cast<uint32_t>(static_cast<uint8_t>(a)) |
+               (static_cast<uint32_t>(static_cast<uint8_t>(b)) << 8U) |
+               (static_cast<uint32_t>(static_cast<uint8_t>(c)) << 16U) |
+               (static_cast<uint32_t>(static_cast<uint8_t>(d)) << 24U);
+    };
+    dataOffset = 128;
+    if (fourcc == makeFourCc('D', 'X', 'T', '1')) {
+        return srgb ? gfx::Format::Bc1RgbaSrgbBlock : gfx::Format::Bc1RgbaUnormBlock;
+    }
+    if (fourcc == makeFourCc('D', 'X', 'T', '5')) {
+        return srgb ? gfx::Format::Bc3SrgbBlock : gfx::Format::Bc3UnormBlock;
+    }
+    if (fourcc == makeFourCc('A', 'T', 'I', '2') ||
+        fourcc == makeFourCc('B', 'C', '5', 'U')) {
+        return gfx::Format::Bc5UnormBlock;
+    }
+    if (fourcc == makeFourCc('B', 'C', '5', 'S')) {
+        return gfx::Format::Bc5SnormBlock;
+    }
+    if (fourcc == makeFourCc('D', 'X', '1', '0') && size >= 148) {
+        dataOffset = 148;
+        const uint32_t dxgi = readU32Le(hdr + 128);
+        switch (dxgi) {
+            case 70:
+            case 71:
+                return srgb ? gfx::Format::Bc1RgbaSrgbBlock : gfx::Format::Bc1RgbaUnormBlock;
+            case 72:
+                return gfx::Format::Bc1RgbaSrgbBlock;
+            case 76:
+            case 77:
+                return srgb ? gfx::Format::Bc3SrgbBlock : gfx::Format::Bc3UnormBlock;
+            case 78:
+                return gfx::Format::Bc3SrgbBlock;
+            case 82:
+            case 83:
+                return gfx::Format::Bc5UnormBlock;
+            case 84:
+                return gfx::Format::Bc5SnormBlock;
+            case 97:
+            case 98:
+                return srgb ? gfx::Format::Bc7SrgbBlock : gfx::Format::Bc7UnormBlock;
+            case 99:
+                return gfx::Format::Bc7SrgbBlock;
+            default:
+                return gfx::Format::Undefined;
+        }
+    }
+    return gfx::Format::Undefined;
+}
+
+auto loadDdsTexture(const CpuTexture& texture, uint32_t maxSize) -> std::optional<BcImage> {
+    if (!texture.valid || !isDdsTexture(texture)) {
+        return std::nullopt;
+    }
+    std::vector<std::byte> fileBytes;
+    const std::byte* bytes = nullptr;
+    size_t size = 0;
+    if (!texture.path.empty()) {
+        std::ifstream in(texture.path, std::ios::binary | std::ios::ate);
+        if (!in) {
+            return std::nullopt;
+        }
+        const std::streamsize fileSize = in.tellg();
+        if (fileSize < 128) {
+            return std::nullopt;
+        }
+        fileBytes.resize(static_cast<size_t>(fileSize));
+        in.seekg(0, std::ios::beg);
+        if (!in.read(reinterpret_cast<char*>(fileBytes.data()), fileSize)) {
+            return std::nullopt;
+        }
+        bytes = fileBytes.data();
+        size = fileBytes.size();
+    } else {
+        bytes = texture.embedded.data();
+        size = texture.embedded.size();
+    }
+    if (size < 128 || std::memcmp(bytes, "DDS ", 4) != 0) {
+        return std::nullopt;
+    }
+    const uint32_t headerSize = readU32Le(bytes + 4);
+    if (headerSize != 124) {
+        return std::nullopt;
+    }
+    uint32_t height = readU32Le(bytes + 12);
+    uint32_t width = readU32Le(bytes + 16);
+    uint32_t mips = std::max(1U, readU32Le(bytes + 28));
+    if (width == 0 || height == 0) {
+        return std::nullopt;
+    }
+    size_t offset = 128;
+    const gfx::Format format = ddsFormatOf(bytes, size, texture.srgb, offset);
+    if (format == gfx::Format::Undefined || offset >= size) {
+        return std::nullopt;
+    }
+    const uint64_t totalChain = gfx::blockChainBytes(format, width, height, mips);
+    if (offset + totalChain > size) {
+        return std::nullopt;
+    }
+    maxSize = std::max(1U, maxSize);
+    while (std::max(width, height) > maxSize && mips > 1) {
+        const uint64_t skip = gfx::blockMipBytes(format, width, height, 0);
+        offset += static_cast<size_t>(skip);
+        width = std::max(1U, width / 2U);
+        height = std::max(1U, height / 2U);
+        --mips;
+    }
+    const uint64_t usedBytes = gfx::blockChainBytes(format, width, height, mips);
+    if (offset + usedBytes > size) {
+        return std::nullopt;
+    }
+    BcImage out;
+    out.format = format;
+    out.width = width;
+    out.height = height;
+    out.mips = mips;
+    out.data.assign(bytes + offset, bytes + offset + usedBytes);
+    return out;
 }
 
 auto decodeTexture(const CpuTexture& texture, uint32_t maxSize) -> std::optional<DecodedImage> {
@@ -532,6 +677,10 @@ void Scene::loadTextures(const CpuScene& scene, uint32_t maxTextureSize, bool co
                 {.index = i,
                  .result = pool.submit([tex, maxTextureSize, compress, usage, srgb, cacheDirCopy, allowEncode] {
                      Prepared prepared;
+                     if (std::optional<BcImage> dds = loadDdsTexture(*tex, maxTextureSize)) {
+                         prepared.bc = std::move(dds);
+                         return prepared;
+                     }
                      std::optional<DecodedImage> decoded = decodeTexture(*tex, maxTextureSize);
                      if (!decoded) {
                          return prepared;

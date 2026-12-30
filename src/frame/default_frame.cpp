@@ -68,6 +68,11 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     const bool useShadowChain =
         !settings.noShadows && scene.shadow() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
     sun.shadowRays = useShadowChain ? settings.effectiveShadowRays() : 0U;
+    if (const auto& b = scene.bounds()) {
+        sun.shadowMaxT = glm::length(b->max - b->min) + 1.0F;
+    } else {
+        sun.shadowMaxT = 0.0F;
+    }
     const std::optional<float>& frozenExposure = view.frozenExposure();
     sun.exposureState = frozenExposure ? DeviceRef<AutoExposureState>{}
                                         : view.exposure().stateRef(

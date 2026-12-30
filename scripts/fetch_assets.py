@@ -18,6 +18,7 @@ KNOWN_ASSETS = (
     "intel-sponza-candles",
     "commercial-refrigerator",
     "cesium-man",
+    "nvidia-bistro",
 )
 ROOT = Path(__file__).resolve().parent.parent
 SCENES_DIR = Path(os.environ.get("BLUTMOND_SCENES_DIR", ROOT / "assets" / "scenes"))
@@ -304,6 +305,98 @@ def fetch_cesium_man():
     )
 
 
+def ensure_symlink(link, target, rel):
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    try:
+        os.symlink(rel, link)
+    except OSError:
+        try:
+            os.link(target, link)
+        except OSError:
+            shutil.copy2(target, link)
+
+
+def link_fbx_variants(directory):
+    fbxs = sorted(directory.rglob("*.fbx"))
+    if not fbxs:
+        return None
+    exterior = next((p for p in fbxs if "exterior" in p.name.lower()), None)
+    interior_wine = next(
+        (p for p in fbxs if "interior" in p.name.lower() and "wine" in p.name.lower()),
+        None,
+    )
+    interior = next(
+        (p for p in fbxs if "interior" in p.name.lower() and "wine" not in p.name.lower()),
+        None,
+    )
+    preferred = exterior or fbxs[0]
+    ensure_symlink(directory / "scene.fbx", preferred, preferred.relative_to(directory).as_posix())
+    if exterior is not None:
+        ensure_symlink(directory / "exterior.fbx", exterior, exterior.relative_to(directory).as_posix())
+    if interior is not None:
+        ensure_symlink(directory / "interior.fbx", interior, interior.relative_to(directory).as_posix())
+    if interior_wine is not None:
+        ensure_symlink(directory / "interior_wine.fbx", interior_wine, interior_wine.relative_to(directory).as_posix())
+    return preferred
+
+
+def fetch_fbx_package(name, url, zipname, approx, min_free_kb):
+    directory = SCENES_DIR / name
+    archive = directory / zipname
+    directory.mkdir(parents=True, exist_ok=True)
+    link = directory / "scene.fbx"
+    if link.is_symlink() and link.exists():
+        link_fbx_variants(directory)
+        print(f"{name}: already present ({os.readlink(link)})")
+        return 0
+    if link.is_file():
+        print(f"{name}: already present ({link})")
+        return 0
+    if archive.exists() and not zip_ok(archive):
+        print(f"{name}: existing {archive} is corrupt, deleting it")
+        archive.unlink()
+    if not archive.exists():
+        if not check_free(directory, min_free_kb, "GB"):
+            return 1
+        print(f"{name}: downloading {url} ({approx})")
+        part = archive.with_name(archive.name + ".part")
+        if not download(name, url, part):
+            return 1
+        part.replace(archive)
+        if not zip_ok(archive):
+            print(
+                f"error: downloaded file from {url} is not a valid zip archive; "
+                "set BLUTMOND_BISTRO_URL to the direct archive URL and rerun",
+                file=sys.stderr,
+            )
+            archive.unlink(missing_ok=True)
+            return 1
+    print(f"{name}: extracting the FBX scene")
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(directory)
+    except Exception as error:
+        print(f"error: extraction failed ({error})", file=sys.stderr)
+        return 1
+    preferred = link_fbx_variants(directory)
+    if preferred is None:
+        print(f"error: no .fbx found in {archive}", file=sys.stderr)
+        return 1
+    print(f"{name}: scene.fbx -> {preferred.relative_to(directory).as_posix()}")
+    return 0
+
+
+def fetch_nvidia_bistro():
+    return fetch_fbx_package(
+        "nvidia-bistro",
+        os.environ.get("BLUTMOND_BISTRO_URL", "https://developer.nvidia.com/bistro"),
+        "bistro.zip",
+        "~1 GB",
+        MIN_FREE_KB,
+    )
+
+
 def main(argv):
     names = argv[1:] or list(KNOWN_ASSETS)
     for name in names:
@@ -318,6 +411,7 @@ def main(argv):
         "intel-sponza-candles": fetch_intel_sponza_candles,
         "commercial-refrigerator": fetch_commercial_refrigerator,
         "cesium-man": fetch_cesium_man,
+        "nvidia-bistro": fetch_nvidia_bistro,
     }
     for name in names:
         rc = fetchers[name]()

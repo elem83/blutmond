@@ -161,6 +161,8 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
                   gfx::ImageState::ShaderReadOnly, kColorAll);
         u.texture(scatterWrite, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
                   gfx::ImageState::General, kColorAll);
+        u.texture(in.depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                  gfx::ImageState::ShaderReadOnly, kDepthAll);
         if (in.lights) {
             u.buffer(*in.lights, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         }
@@ -178,7 +180,7 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
         }
         graph.addPass(
             "volumetric_inject", std::move(u),
-            [this, globals, data, histParity, writeParity, gx, gy, gz](gfx::CommandEncoder& cmd,
+            [this, globals, data, histParity, writeParity, gx, gy, in](gfx::CommandEncoder& cmd,
                                                                        const rg::PassContext& ctx) {
                 const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>();
                 VolumetricInjectPush p{};
@@ -187,10 +189,11 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
                 p.scatter_write_slot = scatterStorageSlots_[writeParity];
                 p.scatter_hist_slot = scatterSampledSlots_[histParity & 1U];
                 p.sampler_slot = samplerSlot_;
+                p.depth_slot = ctx.sampledSlot(in.depth);
                 cmd.bindBindless(gfx::BindPoint::Compute);
                 cmd.bindPipeline(injectPipeline_);
                 cmd.pushConstants({reinterpret_cast<const std::byte*>(&p), sizeof(p)});
-                cmd.dispatch(gx, gy, gz);
+                cmd.dispatch(gx, gy, 1);
             });
     }
 

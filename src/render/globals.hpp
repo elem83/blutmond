@@ -54,6 +54,7 @@ struct SunSettings {
     float sunTanRadius = 0.0174551F;  // tan(1 degree)
     uint32_t shadowFilterIterations = 3;
     uint32_t shadowFlags = 0;
+    float shadowMaxT = 0.0F;
     float shadowBias = 1.0e-3F;         // world units, see GlobalData::shadow_bias
     DeviceRef<AutoExposureState> exposureState{};  // previous frame's AutoExposureState (render/exposure.hpp), 0 = none
     DeviceRef<PgiData> pgi{};            // this frame's PgiData (render/pgi.hpp, Pgi::prepare), 0 = no probe GI

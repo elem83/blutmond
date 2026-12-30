@@ -35,7 +35,7 @@ bool traceDiskRay(GlobalData g, float3 worldPos, float3 Ng, uint k, uint rays, f
     if (dot(dir, Ng) <= 0.0) {
         return false;
     }
-    return rayShadowHit(g, worldPos, dir, SHADOW_RAY_MAX_T, Ng, hitT);
+    return rayShadowHit(g, worldPos, dir, shadowRayMaxT(g), Ng, hitT);
 }
 
 [shader("compute")]
@@ -73,10 +73,22 @@ void shadowTraceSpatial(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
         sVoteLit = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
+    float blocked = 0.0;
+    float distSum = 0.0;
     if (needRays) {
-        float blocked = 0.0;
-        float distSum = 0.0;
-        for (uint k = 0u; k < rays; ++k) {
+        float hitT;
+        if (traceDiskRay(g, worldPos, Ng, 0u, rays, rotation, hitT)) {
+            blocked += 1.0;
+            distSum += hitT;
+            InterlockedAdd(sVoteBlocked, 1u);
+        } else {
+            InterlockedAdd(sVoteLit, 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const bool uniformTile = (sVoteBlocked == 0u || sVoteLit == 0u);
+    if (needRays && !uniformTile && rays > 1u) {
+        for (uint k = 1u; k < rays; ++k) {
             float hitT;
             if (traceDiskRay(g, worldPos, Ng, k, rays, rotation, hitT)) {
                 blocked += 1.0;
@@ -84,7 +96,14 @@ void shadowTraceSpatial(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
             }
         }
         result = float2(1.0 - blocked / float(rays), blocked > 0.0 ? distSum / blocked : 0.0);
+    } else if (needRays) {
+        result = float2(1.0 - blocked, blocked > 0.0 ? distSum : 0.0);
     }
+    if (groupIndex == 0u) {
+        sVoteBlocked = 0u;
+        sVoteLit = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (inside) {
         rawImg[pc.out_slot][px] = result;
         if (result.x < 0.999) {
@@ -155,7 +174,7 @@ void shadowTrace(uint3 tid : SV_DispatchThreadID)
                     continue;
                 }
                 float hitT;
-                if (rayShadowHit(g, worldPos, dir, SHADOW_RAY_MAX_T, Ng, hitT)) {
+                if (rayShadowHit(g, worldPos, dir, shadowRayMaxT(g), Ng, hitT)) {
                     blocked += 1.0;
                     distSum += hitT;
                 }

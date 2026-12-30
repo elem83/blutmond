@@ -2,6 +2,7 @@
 
 #include "scene/bc_encode.hpp"
 #include "scene/gltf_loader.hpp"
+#include "scene/fbx_loader.hpp"
 #include "scene/scene.hpp"
 
 #include <chrono>
@@ -17,7 +18,7 @@ auto cookTextures(std::span<const std::string> scenePaths, uint32_t maxTextureSi
     CookStats stats;
 
     for (const std::string& path : scenePaths) {
-        const auto cpu = loadGltf(path);
+        const auto cpu = loadScene(path);
         if (!cpu) {
             std::println(stderr, "bc-cook: {}: {}", path, cpu.error());
             ++stats.failed;

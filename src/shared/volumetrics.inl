@@ -81,7 +81,7 @@ struct VolumetricInjectPush {
     uint scatter_write_slot;
     uint scatter_hist_slot;
     uint sampler_slot;
-    uint pad0;
+    uint depth_slot;
 };
 
 struct VolumetricIntegratePush {

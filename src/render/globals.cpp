@@ -50,6 +50,7 @@ auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, con
     g.sun_tan_radius = sun.sunTanRadius;
     g.shadow_filter_iterations = sun.shadowFilterIterations;
     g.shadow_flags = sun.shadowFlags;
+    g.shadow_max_t = sun.shadowMaxT;
     g.pgi = sun.pgi;
     g.lights = sun.lights;
     g.lights_mask = sun.lightsMask;

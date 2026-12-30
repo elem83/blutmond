@@ -31,6 +31,11 @@
 
 static const float RAY_BIAS_PER_METER = 1.0e-4;
 static const float SHADOW_RAY_MAX_T = 1.0e4;
+
+float shadowRayMaxT(GlobalData g)
+{
+    return g.shadow_max_t > 0.0 ? g.shadow_max_t : SHADOW_RAY_MAX_T;
+}
 static const float RT_ALPHA_MIP = 1.0;
 
 #if defined(BLUTMOND_RASTER)
@@ -171,7 +176,7 @@ bool rayShadowHit(GlobalData g, float3 origin, float3 dir, float tMax, float3 no
     ray.Direction = dir;
     ray.TMax = tMax;
 
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> q;
     q.TraceRayInline(sceneTlas[g.frame_index & 1u], RAY_FLAG_NONE, RT_MASK_SHADOW, ray);
     while (q.Proceed()) {
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
@@ -195,7 +200,7 @@ bool rayShadow(GlobalData g, float3 origin, float3 dir, float tMax, float3 norma
 
 bool sunShadowed(GlobalData g, float3 worldPos, float3 Ng, float3 L)
 {
-    return rayShadow(g, worldPos, L, SHADOW_RAY_MAX_T, Ng);
+    return rayShadow(g, worldPos, L, shadowRayMaxT(g), Ng);
 }
 
 float3 rayShadowTransmittance(GlobalData g, float3 origin, float3 dir, float tMax, float3 normal, uint maxLayers,

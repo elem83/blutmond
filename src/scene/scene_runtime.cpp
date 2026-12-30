@@ -17,6 +17,7 @@
 #include "render/shader_system.hpp"
 #include "scene/builtin_scenes.hpp"
 #include "scene/gltf_loader.hpp"
+#include "scene/fbx_loader.hpp"
 #include "scene/scene_merge.hpp"
 #include "settings.hpp"
 
@@ -1907,7 +1908,7 @@ void SceneRuntime::submitAssetJob(const scene::runtime::AssetHandle handle, std:
                         }
                     }
                     if (!loadedCustom) {
-                        auto cpu = loadGltf(path);
+                        auto cpu = loadScene(path);
                         if (!cpu) {
                             return std::unexpected(cpu.error());
                         }

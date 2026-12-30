@@ -1,3 +1,4 @@
+#include "scene/fbx_loader.hpp"
 #include "scene/scene_merge.hpp"
 
 #include <chrono>
@@ -223,7 +224,7 @@ auto loadSceneSet(std::span<const std::string> paths, const SceneLimits& limits,
     for (size_t i = 0; i < paths.size(); ++i) {
         jobs[i] = std::async(std::launch::async, [&paths, &seconds, i]() -> Result {
             const auto t0 = std::chrono::steady_clock::now();
-            auto r = loadGltf(std::filesystem::path{paths[i]});
+            auto r = loadScene(std::filesystem::path{paths[i]});
             seconds[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             return r;
         });

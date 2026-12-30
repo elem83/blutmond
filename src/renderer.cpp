@@ -306,7 +306,8 @@ void Renderer::renderView(View& view, const FrameContext& frame) {
         (targetKey * 0xbf58476d1ce4e5b9ULL) ^
         ((static_cast<uint64_t>(target.extent.width) << 32U | target.extent.height) * 0x94d049bb133111ebULL) ^
         (static_cast<uint64_t>(view.id()) * 0x2545f4914f6cdd1dULL) ^
-        (view.shaders().revision() * 0x9e3779b97f4a7c15ULL);
+        (view.shaders().revision() * 0x9e3779b97f4a7c15ULL) ^
+        (static_cast<uint64_t>(view.debugView().view) * 0x517cc1b727220a95ULL);
     const frame::FrameKey key{
         .builderId = activeFrameId, .structuralHash = keyHash, .width = extent.width, .height = extent.height};
     const bool extentChanged = extent.width != vs.lastExtent.width || extent.height != vs.lastExtent.height;
