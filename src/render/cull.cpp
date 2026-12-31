@@ -162,7 +162,7 @@ CullPasses::CullPasses(const Context& ctx, Bindless& bindless, uint32_t maxMeshI
     const ShaderModule meshesModule = loadShader(ctx, "cull_meshes");
     const ShaderModule meshletsModule = loadShader(ctx, "cull_meshlets");
     const ShaderModule commandsModule = loadShader(ctx, "write_commands");
-    cullMeshes_ = createComputePipeline(ctx, bindless, meshesModule, "cullMeshes", false);
+    cullMeshes_ = createComputePipeline(ctx, bindless, meshesModule, "cullMeshes", true);
     cullMeshlets_ = createComputePipeline(ctx, bindless, meshletsModule, "cullMeshlets", true);
     writeCommands_ = createComputePipeline(ctx, bindless, commandsModule, "writeCommands", false);
 }

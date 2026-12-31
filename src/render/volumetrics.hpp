@@ -17,15 +17,19 @@
 #include "shared/volumetrics.inl"
 #include "vkwrapper.hpp"
 
+class Brixelizer;
+
 inline constexpr gfx::Format kVolumetricFormat = gfx::Format::R16G16B16A16Sfloat;
 
 struct VolumetricRgInputs {
     rg::TextureHandle depth{};
     rg::TextureHandle hdr{};
+    std::optional<rg::TextureHandle> hiz;
     std::optional<rg::BufferHandle> lights;
     std::optional<rg::BufferHandle> tlas;
     std::optional<rg::BufferHandle> csmData;
     std::array<rg::TextureHandle, 4> csmDepth{};
+    const Brixelizer* brixelizer = nullptr;
 };
 
 class Volumetrics final : public ScreenResources {
@@ -66,8 +70,9 @@ class Volumetrics final : public ScreenResources {
         return samplerSlot_;
     }
 
-    auto prepare(uint32_t ringSlot, uint64_t frameIndex, float nearZ, bool useRtShadows, DeviceRef<CsmData> csm,
-                 const volumetric::Settings& settings, std::span<const FogVolume> volumes) -> DeviceRef<VolumetricData>;
+    auto prepare(uint32_t ringSlot, uint64_t frameIndex, float nearZ, bool useRtShadows, bool useHiz,
+                 DeviceRef<CsmData> csm, const volumetric::Settings& settings,
+                 std::span<const FogVolume> volumes) -> DeviceRef<VolumetricData>;
 
     void record(rg::RenderGraph& graph, rg::TextureHandle scatterHist, rg::TextureHandle scatterWrite,
                 rg::TextureHandle integrated, const VolumetricRgInputs& in, DeviceRef<GlobalData> globals,
@@ -99,4 +104,5 @@ class Volumetrics final : public ScreenResources {
     Pipeline injectPipeline_{};
     Pipeline integratePipeline_{};
     Pipeline applyPipeline_{};
+    Pipeline applyPipelineF16_{};
 };

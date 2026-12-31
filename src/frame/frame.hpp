@@ -74,6 +74,9 @@ struct PgiRuntime {
 
 struct TaaRuntime {
     DeviceRef<GlobalData> globals{};
+    float jitterX = 0.0F;
+    float jitterY = 0.0F;
+    bool reset = false;
 };
 
 struct ExposureRuntime {

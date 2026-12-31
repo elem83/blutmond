@@ -41,15 +41,36 @@ void shadingPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSe
 
 void taaPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state) {
     (void)scene;
-    (void)settings;
     if (!state.taaOn) {
+        return;
+    }
+    state.velocity = state.gbuffer.velocity;
+    builder.timestamp(6);
+    if (settings.upscalerMode != UpscalerMode::Off && view.fsr().available()) {
+        const FsrUpscalerFrameParams params{
+            .jitterOffset = view.prevJitter,
+            .motionVectorScale = {-1.0F, -1.0F},
+            .frameTimeDeltaMs = builder.runtime().dt * 1000.0F,
+            .cameraNear = view.camera().nearPlane,
+            .cameraFar = 1000.0F,
+            .cameraFovVertical = view.camera().fovY,
+            .sharpness = settings.taaSharpen,
+            .reset = !view.havePrevCamera,
+            .requestedMode = settings.upscalerMode,
+            .quality = settings.fsrQuality,
+        };
+        const rg::TextureHandle out =
+            view.fsr().record(builder.graph(), state.hdr, state.depth, state.velocity, state.glassReactive, params);
+        builder.timestamp(7);
+        state.hdr = out;
+        builder.blackboard().setTexture("taa.output", out);
         return;
     }
     const frame::HistoryFrame history =
         state.taaHistoryImported ? state.taaHistory : view.resources().history(builder, frame::view_keys::kTaaHistory);
-    state.velocity = state.gbuffer.velocity;
     view.taa().record(builder.graph(), state.hdr, state.velocity, state.depth, history, state.globals,
                       state.glassVelocity, state.glassReactive);
+    builder.timestamp(7);
     state.hdr = history.write;
     const rg::ImportBindings& imports = builder.imports();
     builder.blackboard().setTexture("taa.history", history.read, imports.at(history.read.id).sampledSlot);

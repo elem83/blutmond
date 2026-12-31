@@ -2,6 +2,7 @@
 #include "types.inl"
 #include "globals.inl"
 #include "csm.inl"
+#include "brixelizer.inl"
 
 #ifdef __SLANG__
 static const uint MAX_FOG_VOLUMES = 64u;
@@ -10,7 +11,7 @@ static const uint VOLUMETRIC_DEFAULT_Y = 90u;
 static const uint VOLUMETRIC_DEFAULT_Z = 64u;
 static const uint VOLUMETRIC_GROUP_X = 8u;
 static const uint VOLUMETRIC_GROUP_Y = 8u;
-static const uint VOLUMETRIC_GROUP_Z = 1u;
+static const uint VOLUMETRIC_GROUP_Z = 4u;
 static const uint FOG_VOLUME_BOX = 0u;
 static const uint FOG_VOLUME_SPHERE = 1u;
 static const uint FOG_VOLUME_CYLINDER = 2u;
@@ -24,7 +25,7 @@ constexpr uint VOLUMETRIC_DEFAULT_Y = 90U;
 constexpr uint VOLUMETRIC_DEFAULT_Z = 64U;
 constexpr uint VOLUMETRIC_GROUP_X = 8U;
 constexpr uint VOLUMETRIC_GROUP_Y = 8U;
-constexpr uint VOLUMETRIC_GROUP_Z = 1U;
+constexpr uint VOLUMETRIC_GROUP_Z = 4U;
 constexpr uint FOG_VOLUME_BOX = 0U;
 constexpr uint FOG_VOLUME_SPHERE = 1U;
 constexpr uint FOG_VOLUME_CYLINDER = 2U;
@@ -82,6 +83,13 @@ struct VolumetricInjectPush {
     uint scatter_hist_slot;
     uint sampler_slot;
     uint depth_slot;
+    uint brix_context_info_slot;
+    uint brix_brick_aabbs_slot;
+    uint brix_sdf_atlas_slot;
+    uint brix_sdf_sampler_slot;
+    uint brix_cascade_count;
+    uint brix_pad0;
+    BrixCascadeSlots brix_cascades[4];
 };
 
 struct VolumetricIntegratePush {
@@ -121,7 +129,7 @@ static_assert(offsetof(VolumetricData, volumes) == 64);
 static_assert(offsetof(VolumetricData, csm) == 80);
 static_assert(offsetof(VolumetricData, jitter) == 96);
 
-static_assert(sizeof(VolumetricInjectPush) == 32 && alignof(VolumetricInjectPush) == 4);
+static_assert(sizeof(VolumetricInjectPush) == 88 && alignof(VolumetricInjectPush) == 4);
 static_assert(sizeof(VolumetricIntegratePush) == 32 && alignof(VolumetricIntegratePush) == 4);
 static_assert(sizeof(VolumetricApplyPush) == 32 && alignof(VolumetricApplyPush) == 4);
 #endif

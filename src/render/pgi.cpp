@@ -1,5 +1,6 @@
 #include "render/pgi.hpp"
 
+#include "render/brixelizer.hpp"
 #include "frame/frame.hpp"
 #include "frame/resources.hpp"
 #include "frame/scene_keys.hpp"
@@ -79,8 +80,10 @@ Pgi::Pgi(const Context& ctx, Bindless& bindless, UploadContext& /*upload*/, gfx:
         registerHeapBuffer(bindless_, BufferHeapKind::PgiData, data_[i], dataSlots_[i]);
     }
 
-    const ShaderModule traceModule = loadShader(ctx, "pgi_trace");
-    tracePipeline_ = createComputePipeline(ctx, bindless, traceModule, "pgiTrace", false);
+    if (ctx.features.rayQuery) {
+        const ShaderModule traceModule = loadShader(ctx, "pgi_trace");
+        tracePipeline_ = createComputePipeline(ctx, bindless, traceModule, "pgiTrace", false);
+    }
     const ShaderModule updateModule = loadShader(ctx, "pgi_update");
     updatePipeline_ = createComputePipeline(ctx, bindless, updateModule, "pgiUpdate", false);
     const ShaderModule debugModule = loadShader(ctx, "pgi_debug");
@@ -282,17 +285,35 @@ void Pgi::record(rg::RenderGraph& graph, const PgiRgInputs& in, DeviceRef<Global
 
     {
         rg::PassUsageVisitor usages;
-        usages.buffer(in.tlas, rg::UsageMode::Read, kCompute, gfx::Access::AccelerationStructureRead);
+        const bool useBrix = in.brixelizer != nullptr && in.brixelizer->available();
+        if (!useBrix && in.tlas.id != 0U && in.tlas.id != 0xFFFFFFFFU) {
+            usages.buffer(in.tlas, rg::UsageMode::Read, kCompute, gfx::Access::AccelerationStructureRead);
+        }
         usages.buffer(in.targets.probes, rg::UsageMode::Read, kCompute, kRead);
         usages.buffer(in.targets.trace, rg::UsageMode::Write, kCompute, kWrite);
         usages.texture(in.targets.irradiance, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
                        gfx::ImageState::ShaderReadOnly, kColorAll);
         usages.texture(in.targets.visibility, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
                        gfx::ImageState::ShaderReadOnly, kColorAll);
-        graph.addPass("pgi_trace", std::move(usages),
-                      [dispatch, pipe = artistEffect_ != nullptr ? traceCustom_ : tracePipeline_](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
-                          dispatch(cmd, ctx, pipe);
-                      });
+        if (useBrix) {
+            graph.addPass("pgi_trace", std::move(usages),
+                          [this, brix = in.brixelizer, globals](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                              DeviceRef<GlobalData> g = globals;
+                              if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
+                                  g = rt->pgi.globals;
+                              }
+                              const BrixPgiTracePush push = brix->tracePush(g);
+                              cmd.bindBindless(gfx::BindPoint::Compute);
+                              cmd.bindPipeline(brix->tracePipeline());
+                              cmd.pushConstants({reinterpret_cast<const std::byte*>(&push), sizeof(push)});
+                              cmd.dispatch(probeSlots_, 1, 1);
+                          });
+        } else {
+            graph.addPass("pgi_trace", std::move(usages),
+                          [dispatch, pipe = artistEffect_ != nullptr ? traceCustom_ : tracePipeline_](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                              dispatch(cmd, ctx, pipe);
+                          });
+        }
     }
     {
         rg::PassUsageVisitor usages;

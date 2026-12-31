@@ -46,8 +46,9 @@ auto createWindow(const RenderSettings& settings) -> vkw::Window {
     }
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-    vkw::Window window{glfwCreateWindow(static_cast<int>(kDefaultWidth), static_cast<int>(kDefaultHeight), "blutmond",
-                                        nullptr, nullptr)};
+    const int width = settings.size ? static_cast<int>((*settings.size)[0]) : static_cast<int>(kDefaultWidth);
+    const int height = settings.size ? static_cast<int>((*settings.size)[1]) : static_cast<int>(kDefaultHeight);
+    vkw::Window window{glfwCreateWindow(width, height, "blutmond", nullptr, nullptr)};
     if (!window) {
         std::println(stderr, "Window creation failed");
         std::exit(1);

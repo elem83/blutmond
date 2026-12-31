@@ -249,7 +249,61 @@ file(GLOB BLUTMOND_RENDERER_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR
 add_library(blutmond_renderer STATIC ${BLUTMOND_RENDERER_SOURCES})
 blutmond_warnings(blutmond_renderer)
 blutmond_pch(blutmond_renderer)
-target_link_libraries(blutmond_renderer PUBLIC blutmond_rendergraph blutmond_core)
+target_link_libraries(blutmond_renderer PUBLIC blutmond_rendergraph blutmond_core ${CMAKE_DL_LIBS})
+set(BLUTMOND_FFX_DIR "" CACHE PATH "")
+if(NOT BLUTMOND_FFX_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../ffx-linux/Kits/FidelityFX/api/include/ffx_api.h")
+    set(BLUTMOND_FFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ffx-linux" CACHE PATH "" FORCE)
+endif()
+if(BLUTMOND_FFX_DIR)
+    target_include_directories(blutmond_renderer SYSTEM PRIVATE
+        ${BLUTMOND_FFX_DIR}/Kits/FidelityFX/api/include
+        ${BLUTMOND_FFX_DIR}/Kits/FidelityFX/upscalers/include)
+    target_compile_definitions(blutmond_renderer PRIVATE BLUTMOND_HAS_FFX_API=1)
+endif()
+
+set(FFX_BRIX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffx_brixelizer")
+set(FFX_BRIX_BLOBS_DIR "${CMAKE_BINARY_DIR}/ffx_brixelizer_blobs")
+set(FFX_BRIX_STAMP "${FFX_BRIX_BLOBS_DIR}/.stamp")
+if(EXISTS "${FFX_BRIX_DIR}/src/components/brixelizer/ffx_brixelizer.cpp")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_custom_command(
+        OUTPUT "${FFX_BRIX_STAMP}"
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_ffx_brixelizer_blobs.py"
+                --ffx-root "${FFX_BRIX_DIR}"
+                --out-dir "${FFX_BRIX_BLOBS_DIR}"
+                --slangc "${SLANGC}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${FFX_BRIX_STAMP}"
+        VERBATIM)
+    add_custom_target(ffx_brixelizer_blobs DEPENDS "${FFX_BRIX_STAMP}")
+    add_library(ffx_brixelizer STATIC
+        "${FFX_BRIX_DIR}/src/shared/ffx_assert.cpp"
+        "${FFX_BRIX_DIR}/src/shared/ffx_message.cpp"
+        "${FFX_BRIX_DIR}/src/shared/ffx_breadcrumbs_list.cpp"
+        "${FFX_BRIX_DIR}/src/shared/ffx_object_management.cpp"
+        "${FFX_BRIX_DIR}/src/backends/shared/ffx_shader_blobs.cpp"
+        "${FFX_BRIX_DIR}/src/backends/shared/blob_accessors/ffx_brixelizer_shaderblobs.cpp"
+        "${FFX_BRIX_DIR}/src/backends/vk/ffx_vk.cpp"
+        "${FFX_BRIX_DIR}/src/components/brixelizer/ffx_brixelizer.cpp"
+        "${FFX_BRIX_DIR}/src/components/brixelizer/ffx_brixelizer_raw.cpp")
+    add_dependencies(ffx_brixelizer ffx_brixelizer_blobs)
+    set_target_properties(ffx_brixelizer PROPERTIES CXX_STANDARD 17)
+    target_compile_definitions(ffx_brixelizer PUBLIC FFX_BRIXELIZER=1 PRIVATE FFX_CPU=1 FFX_GCC=1)
+    if(UNIX)
+        target_compile_options(ffx_brixelizer PRIVATE -w -Wno-c++11-narrowing "SHELL:-include ${FFX_BRIX_DIR}/ffx_linux_compat.h")
+    else()
+        target_compile_options(ffx_brixelizer PRIVATE -w)
+    endif()
+    target_include_directories(ffx_brixelizer SYSTEM PUBLIC
+        "${FFX_BRIX_DIR}/include"
+        PRIVATE
+        "${FFX_BRIX_DIR}/src/components"
+        "${FFX_BRIX_DIR}/src/shared"
+        "${FFX_BRIX_DIR}/src/backends/shared"
+        "${FFX_BRIX_BLOBS_DIR}")
+    target_link_libraries(ffx_brixelizer PUBLIC Vulkan::Headers PRIVATE volk::volk)
+    target_link_libraries(blutmond_renderer PUBLIC ffx_brixelizer)
+    target_compile_definitions(blutmond_renderer PRIVATE BLUTMOND_HAS_BRIXELIZER=1)
+endif()
 
 add_library(blutmond_runtime INTERFACE)
 target_link_libraries(blutmond_runtime INTERFACE blutmond_scene blutmond_renderer)

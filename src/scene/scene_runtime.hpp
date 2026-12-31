@@ -117,6 +117,9 @@ class SceneRuntime {
     auto pgi() -> Pgi* {
         return pgi_.get();
     }
+    auto brixelizer() -> Brixelizer* {
+        return brixelizer_.get();
+    }
     auto shadow() -> ShadowSun* {
         return shadow_.get();
     }
@@ -455,6 +458,7 @@ class SceneRuntime {
     std::unique_ptr<RtScene> rt_;
     std::unique_ptr<LightsPool> lights_;
     std::unique_ptr<Pgi> pgi_;
+    std::unique_ptr<Brixelizer> brixelizer_;
     std::unique_ptr<ShadowSun> shadow_;
     std::unique_ptr<CsmShadow> csm_;
     scene::runtime::SlotTable<scene::runtime::SceneAsset, scene::runtime::AssetHandle> assets_;

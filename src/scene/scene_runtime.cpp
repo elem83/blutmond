@@ -1,4 +1,5 @@
 #include "scene/scene_runtime.hpp"
+#include "render/brixelizer.hpp"
 
 #include "scene/animation.hpp"
 #include "scene/asset_cache.hpp"
@@ -62,11 +63,77 @@ SceneRuntime::~SceneRuntime() = default;
 void SceneRuntime::configureFrame(const RenderSettings& settings, const gfx::Extent2D extent,
                                   const std::function<void(ScreenResources*)>& registerScreen) {
     pgi_.reset();
+    brixelizer_.reset();
     removeShadowResources();
     removeCsmResources();
     shadow_.reset();
     csm_.reset();
+    std::optional<pgi::SceneBounds> worldBounds;
+    if (bounds_) {
+        worldBounds = pgi::SceneBounds{.min = bounds_->min, .max = bounds_->max};
+    }
+    const bool wantBrix = !settings.noGi && (settings.giMode == GiMode::Brixelizer || !hasTlas());
+    if (wantBrix && !declareMode_ && collection_ != nullptr) {
+        const glm::vec3 center = bounds_ ? (bounds_->min + bounds_->max) * 0.5F : glm::vec3{0.0F};
+        brixelizer_ = std::make_unique<Brixelizer>(*ctx_, *bindless_, center, 3U, 0.25F);
+        if (brixelizer_->available()) {
+            std::vector<BrixelizerMeshDesc> brixMeshes;
+            const InstanceSource src = collection_->instanceSource();
+            MeshArena& arena = collection_->meshArena();
+            for (size_t e = 0; e < src.entityGroups.size(); ++e) {
+                const uint32_t group = src.entityGroups[e];
+                if (group >= src.lodCounts.size() || src.lodCounts[group] == 0U) {
+                    continue;
+                }
+                const uint32_t meshIdx = group * MAX_LODS;
+                if (meshIdx >= src.meshes.size()) {
+                    continue;
+                }
+                const GPUMesh& gm = src.meshes[meshIdx];
+                if (gm.primitive_count == 0U || gm.vertex_count == 0U) {
+                    continue;
+                }
+                const auto [posBuf, posOff] = arena.bufferFor(gm.positions, BufferHeapKind::Float3);
+                const auto [idxBuf, idxOff] = arena.bufferFor(gm.primitive_indices, BufferHeapKind::Uint);
+                if (posBuf == nullptr || idxBuf == nullptr) {
+                    continue;
+                }
+                const glm::mat4& w = src.entityWorld[e];
+                const glm::vec3 localCenter = (gm.aabb.min + gm.aabb.max) * 0.5F;
+                const glm::vec3 localExt = (gm.aabb.max - gm.aabb.min) * 0.5F;
+                const glm::vec3 c = glm::vec3{w * glm::vec4{localCenter, 1.0F}};
+                const glm::mat3 absM{glm::abs(w[0]), glm::abs(w[1]), glm::abs(w[2])};
+                const glm::vec3 ext = absM * localExt;
+                brixMeshes.push_back({
+                    .positions = posBuf,
+                    .indices = idxBuf,
+                    .vertexOffsetBytes = static_cast<uint32_t>(posOff),
+                    .vertexStrideBytes = sizeof(glm::vec3),
+                    .vertexCount = gm.vertex_count,
+                    .indexOffsetBytes = static_cast<uint32_t>(idxOff),
+                    .triangleCount = gm.primitive_count,
+                    .index16 = false,
+                    .transform = w,
+                    .aabbMin = c - ext,
+                    .aabbMax = c + ext,
+                });
+            }
+            if (!brixMeshes.empty()) {
+                brixelizer_->setStaticScene(brixMeshes);
+            }
+        }
+    }
     if (!hasTlas()) {
+        if (!settings.noGi && brixelizer_ != nullptr && brixelizer_->available()) {
+            if (declareMode_) {
+                pgi_ = std::make_unique<Pgi>(frame::CreateMode::Declare, extent, settings.pgi, worldBounds);
+            } else {
+                pgi_ = std::make_unique<Pgi>(*ctx_, *bindless_, *upload_, extent, settings.pgi, worldBounds);
+                if (registerScreen) {
+                    registerScreen(pgi_.get());
+                }
+            }
+        }
         if (!settings.noShadows && ctx_->features.csmShadow) {
             const CsmOptions options{.size = settings.csmSize,
                                      .cascades = settings.csmCascades,
@@ -85,10 +152,6 @@ void SceneRuntime::configureFrame(const RenderSettings& settings, const gfx::Ext
             registerSceneResources();
         }
         return;
-    }
-    std::optional<pgi::SceneBounds> worldBounds;
-    if (bounds_) {
-        worldBounds = pgi::SceneBounds{.min = bounds_->min, .max = bounds_->max};
     }
     if (!settings.noGi) {
         if (declareMode_) {

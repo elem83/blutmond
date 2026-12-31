@@ -23,6 +23,8 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
     bool culledFrustum = false;
     bool culledOcclusion = false;
     bool masked = false;
+    bool setBit = false;
+    uint bitKey = 0;
     uint entityIndex = 0;
     uint meshletIndex = 0;
     uint meshIndex = 0;
@@ -85,12 +87,38 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                     }
                 }
                 if ((pc.settings & CULL_SETTING_TEST_PASS1_ODD) != 0 && pc.pass == 1 && (meshletIndex & 1u) == 0) {
-                    visible = false;  // selftest: leave the even meshlets for pass 2
+                    visible = false;
                 }
                 if (visible && pc.pass == 1 && tracked) {
-                    bmAtomicOrUint(pc.first_pass_bits, key >> 5, 1u << (key & 31));
+                    bitKey = key;
+                    setBit = true;
                 }
             }
+        }
+    }
+
+    if (pc.pass == 1) {
+        const uint word = bitKey >> 5;
+        const uint bit = 1u << (bitKey & 31);
+        uint4 bitBallot = WaveActiveBallot(setBit);
+        while (any(bitBallot != uint4(0, 0, 0, 0))) {
+            uint srcLane = 0;
+            if (bitBallot.x != 0) {
+                srcLane = firstbitlow(bitBallot.x);
+            } else if (bitBallot.y != 0) {
+                srcLane = 32u + firstbitlow(bitBallot.y);
+            } else if (bitBallot.z != 0) {
+                srcLane = 64u + firstbitlow(bitBallot.z);
+            } else {
+                srcLane = 96u + firstbitlow(bitBallot.w);
+            }
+            const uint targetWord = WaveReadLaneAt(word, srcLane);
+            const bool sameWord = setBit && (word == targetWord);
+            const uint mask = WaveActiveBitOr(sameWord ? bit : 0u);
+            if (WaveGetLaneIndex() == srcLane) {
+                bmAtomicOrUint(pc.first_pass_bits, targetWord, mask);
+            }
+            bitBallot &= ~WaveActiveBallot(sameWord);
         }
     }
 

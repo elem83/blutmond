@@ -294,7 +294,7 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                    arg == "--gi-debug" || arg == "--gi-probes" || arg == "--ao-quality" || arg == "--ao-radius" ||
                    arg == "--debug-lights" || arg == "--mutate-test" || arg == "--asset-test" ||
                    arg == "--ao-falloff" || arg == "--ao-power" || arg == "--ao-thin" || arg == "--ao-denoise" ||
-                   arg == "--ao-scale" || arg == "--glass-layers" || arg == "--glass-events" || arg == "--flicker" ||
+                   arg == "--ao-scale" || arg == "--gi-mode" || arg == "--upscaler" || arg == "--fsr-quality" || arg == "--glass-layers" || arg == "--glass-events" || arg == "--flicker" ||
                    arg == "--flicker-warmup" || arg == "--flicker-move" || arg == "--flicker-frozen" ||
                    arg == "--flicker-hold" || arg == "--flicker-window" || arg == "--flicker-threshold" ||
                    arg == "--flicker-dark" || arg == "--fixed-exposure" || arg == "--camera-drift" ||
@@ -596,6 +596,38 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                 }
                 if (opts.aoScale != 1 && opts.aoScale != 2) {
                     return std::unexpected(std::format("{}: must be 1 (full resolution) or 2 (half)", arg));
+                }
+            } else if (arg == "--gi-mode") {
+                if (*v == "rt") {
+                    opts.giMode = GiMode::Rt;
+                } else if (*v == "brixelizer") {
+                    opts.giMode = GiMode::Brixelizer;
+                } else {
+                    return std::unexpected(std::format("{}: '{}' is not rt or brixelizer", arg, *v));
+                }
+            } else if (arg == "--upscaler") {
+                if (*v == "off") {
+                    opts.upscalerMode = UpscalerMode::Off;
+                } else if (*v == "fsr4") {
+                    opts.upscalerMode = UpscalerMode::Fsr4;
+                } else if (*v == "fsr3") {
+                    opts.upscalerMode = UpscalerMode::Fsr3;
+                } else {
+                    return std::unexpected(std::format("{}: '{}' is not off, fsr4 or fsr3", arg, *v));
+                }
+            } else if (arg == "--fsr-quality") {
+                if (*v == "nativeaa") {
+                    opts.fsrQuality = FsrQuality::NativeAA;
+                } else if (*v == "quality") {
+                    opts.fsrQuality = FsrQuality::Quality;
+                } else if (*v == "balanced") {
+                    opts.fsrQuality = FsrQuality::Balanced;
+                } else if (*v == "performance") {
+                    opts.fsrQuality = FsrQuality::Performance;
+                } else if (*v == "ultra-performance") {
+                    opts.fsrQuality = FsrQuality::UltraPerformance;
+                } else {
+                    return std::unexpected(std::format("{}: '{}' is not nativeaa, quality, balanced, performance or ultra-performance", arg, *v));
                 }
             } else if (arg == "--flicker") {
                 opts.flickerDir = *v;

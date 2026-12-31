@@ -1,4 +1,5 @@
 #include "render/volumetrics.hpp"
+#include "render/brixelizer.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -7,10 +8,6 @@
 #include "shared/shading.inl"
 
 namespace {
-
-auto volumetricApplyEntry(gfx::Format format) -> const char* {
-    return format == kHdrPreferredFormat ? "volumetricApply" : "volumetricApplyRgba16f";
-}
 
 auto sanitizedGrid(const glm::uvec3& grid) -> glm::uvec3 {
     return {std::max(grid.x, 16U), std::max(grid.y, 16U), std::max(grid.z, 16U)};
@@ -75,7 +72,8 @@ Volumetrics::Volumetrics(const Context& ctx, Bindless& bindless, const volumetri
     const ShaderModule integrateMod = loadShader(ctx, "volumetric_integrate");
     integratePipeline_ = createComputePipeline(ctx, bindless, integrateMod, "volumetricIntegrate", false);
     const ShaderModule applyMod = loadShader(ctx, "volumetric_apply");
-    applyPipeline_ = createComputePipeline(ctx, bindless, applyMod, volumetricApplyEntry(hdrFormat_), false);
+    applyPipeline_ = createComputePipeline(ctx, bindless, applyMod, "volumetricApply", false);
+    applyPipelineF16_ = createComputePipeline(ctx, bindless, applyMod, "volumetricApplyRgba16f", false);
 }
 
 Volumetrics::~Volumetrics() = default;
@@ -102,7 +100,8 @@ auto Volumetrics::integratedDesc() const -> rg::TextureDesc {
 }
 
 auto Volumetrics::prepare(const uint32_t ringSlot, const uint64_t frameIndex, const float nearZ,
-                          const bool useRtShadows, const DeviceRef<CsmData> csm, const volumetric::Settings& settings,
+                          const bool useRtShadows, const bool useHiz, const DeviceRef<CsmData> csm,
+                          const volumetric::Settings& settings,
                           const std::span<const FogVolume> volumes) -> DeviceRef<VolumetricData> {
     const uint32_t slot = ringSlot % kFramesInFlight;
     const uint32_t volCount = static_cast<uint32_t>(std::min(volumes.size(), static_cast<size_t>(MAX_FOG_VOLUMES)));
@@ -123,7 +122,7 @@ auto Volumetrics::prepare(const uint32_t ringSlot, const uint64_t frameIndex, co
     d.history_valid = historyValid_ ? 1U : 0U;
     d.volumes = {.slot = volumeSlots_[slot], .elem = 0};
     d.volume_count = volCount;
-    d.use_rt_shadows = (useRtShadows && hasRayQuery_) ? 1U : 0U;
+    d.use_rt_shadows = ((useRtShadows && hasRayQuery_) ? 1U : 0U) | (useHiz ? 2U : 0U);
     d.csm = csm;
     d.punctual_shadow_rays = settings.punctualShadows ? 1U : 0U;
     d.max_extinction = std::max(settings.maxExtinction, 0.01F);
@@ -163,6 +162,10 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
                   gfx::ImageState::General, kColorAll);
         u.texture(in.depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
                   gfx::ImageState::ShaderReadOnly, kDepthAll);
+        if (in.hiz) {
+            u.texture(*in.hiz, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                      gfx::ImageState::ShaderReadOnly, kColorAll);
+        }
         if (in.lights) {
             u.buffer(*in.lights, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
         }
@@ -180,8 +183,8 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
         }
         graph.addPass(
             "volumetric_inject", std::move(u),
-            [this, globals, data, histParity, writeParity, gx, gy, in](gfx::CommandEncoder& cmd,
-                                                                       const rg::PassContext& ctx) {
+            [this, globals, data, histParity, writeParity, gx, gy, gz, in](gfx::CommandEncoder& cmd,
+                                                                           const rg::PassContext& ctx) {
                 const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>();
                 VolumetricInjectPush p{};
                 p.globals = rt != nullptr ? rt->volumetrics.globals : globals;
@@ -190,10 +193,21 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
                 p.scatter_hist_slot = scatterSampledSlots_[histParity & 1U];
                 p.sampler_slot = samplerSlot_;
                 p.depth_slot = ctx.sampledSlot(in.depth);
+                if (in.brixelizer != nullptr && in.brixelizer->available()) {
+                    const BrixPgiTracePush bp = in.brixelizer->tracePush(p.globals);
+                    p.brix_context_info_slot = bp.context_info_slot;
+                    p.brix_brick_aabbs_slot = bp.brick_aabbs_slot;
+                    p.brix_sdf_atlas_slot = bp.sdf_atlas_slot;
+                    p.brix_sdf_sampler_slot = bp.sdf_sampler_slot;
+                    p.brix_cascade_count = bp.cascade_count;
+                    for (uint32_t i = 0; i < 4U; ++i) {
+                        p.brix_cascades[i] = bp.cascades[i];
+                    }
+                }
                 cmd.bindBindless(gfx::BindPoint::Compute);
                 cmd.bindPipeline(injectPipeline_);
                 cmd.pushConstants({reinterpret_cast<const std::byte*>(&p), sizeof(p)});
-                cmd.dispatch(gx, gy, 1);
+                cmd.dispatch(gx, gy, gz);
             });
     }
 
@@ -232,8 +246,8 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
             "volumetric_apply", std::move(u),
             [this, globals, data, in, renderExtent](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
                 const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>();
-                const gfx::Extent2D ext =
-                    rt != nullptr && rt->volumetrics.extent.width != 0 ? rt->volumetrics.extent : renderExtent;
+                const gfx::Image& hdrImg = ctx.image(in.hdr);
+                const gfx::Extent2D ext = ctx.extent(in.hdr);
                 const uint32_t ax = (ext.width + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
                 const uint32_t ay = (ext.height + SCREEN_GROUP_SIZE - 1U) / SCREEN_GROUP_SIZE;
                 VolumetricApplyPush p{};
@@ -244,7 +258,7 @@ void Volumetrics::record(rg::RenderGraph& graph, const rg::TextureHandle scatter
                 p.hdr_slot = ctx.storageSlot(in.hdr);
                 p.sampler_slot = samplerSlot_;
                 cmd.bindBindless(gfx::BindPoint::Compute);
-                cmd.bindPipeline(applyPipeline_);
+                cmd.bindPipeline(hdrImg.desc.format == kHdrPreferredFormat ? applyPipeline_ : applyPipelineF16_);
                 cmd.pushConstants({reinterpret_cast<const std::byte*>(&p), sizeof(p)});
                 cmd.dispatch(ax, ay, 1);
             });

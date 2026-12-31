@@ -1,5 +1,6 @@
 #include "render/hiz.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <print>
 
@@ -27,6 +28,7 @@ Hiz::Hiz(const Context& ctx, Bindless& bindless, gfx::Extent2D renderExtent)
     registerHeapBuffer(bindless_, BufferHeapKind::Uint, counter_, counterSlot_);
     const ShaderModule module = loadShader(ctx, "gen_hiz");
     pipeline_ = createComputePipeline(ctx, bindless, module, "genHiz", false);
+    tailPipeline_ = createComputePipeline(ctx, bindless, module, "genHizTail", false);
     create(renderExtent);
 }
 
@@ -70,25 +72,16 @@ void Hiz::resize(gfx::Extent2D renderExtent) {
 
 void Hiz::record(rg::RenderGraph& graph, rg::TextureHandle hizHandle, rg::BufferHandle counterHandle,
                  rg::TextureHandle depth, gfx::Extent2D depthExtent, std::string_view label) {
+    (void)counterHandle;
     const std::string name{label};
-    {
-        rg::PassUsageVisitor usages;
-        usages.buffer(counterHandle, rg::UsageMode::Write, gfx::Stage::AllTransfer,
-                      gfx::Access::TransferWrite);
-        graph.addPass(name + "_clear", std::move(usages),
-                      [counterHandle](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
-                          cmd.fillBuffer(ctx.bufferObject(counterHandle), 0, 4, 0);
-                      });
-    }
 
-    // The counter address and the depth slot are resolved from this frame's imported handles.
     GenHizPush push{};
     push.counter = {.slot = counterSlot_, .elem = 0};
     push.depth_slot = 0;
     push.mip_count = mipCount();
     push.hiz_size = size();
     push.src_size = {depthExtent.width, depthExtent.height};
-    const uint2 groups{(size().x + HIZ_TILE - 1U) / HIZ_TILE, (size().y + HIZ_TILE - 1U) / HIZ_TILE};
+    const uint2 groups{(size().x + 15U) / 16U, (size().y + 15U) / 16U};
     push.group_count = groups.x * groups.y;
     for (uint32_t m = 0; m < mipCount() && m < HIZ_MAX_MIPS; ++m) {
         if (m < storageIdx.size()) {
@@ -97,27 +90,44 @@ void Hiz::record(rg::RenderGraph& graph, rg::TextureHandle hizHandle, rg::Buffer
     }
 
     constexpr gfx::Stage kCompute = gfx::Stage::ComputeShader;
-    rg::PassUsageVisitor usages;
-    usages.texture(depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
-                   gfx::ImageState::ShaderReadOnly, kDepthAll);
-    usages.texture(hizHandle, rg::UsageMode::ReadWrite, kCompute,
-                   gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite,
-                   gfx::ImageState::General,
-                   {.aspect = gfx::Aspect::Color,
-                    .baseMipLevel = 0,
-                    .mipLevelCount = mipCount(),
-                    .baseArrayLayer = 0,
-                    .layerCount = 1});
-    usages.buffer(counterHandle, rg::UsageMode::ReadWrite, kCompute,
-                  gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite);
-    graph.addPass(name, std::move(usages),
-                  [this, push, groups, counterHandle, depth](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
-        GenHizPush pc = push;
-        pc.counter = {.slot = counterSlot_, .elem = 0};
-        pc.depth_slot = ctx.sampledSlot(depth);
-        cmd.bindBindless(gfx::BindPoint::Compute);
-        cmd.bindPipeline(pipeline_);
-        cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
-        cmd.dispatch(groups.x, groups.y, 1);
-    });
+    {
+        rg::PassUsageVisitor usages;
+        usages.texture(depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kDepthAll);
+        usages.texture(hizHandle, rg::UsageMode::Write, kCompute, gfx::Access::ShaderStorageWrite,
+                       gfx::ImageState::General,
+                       {.aspect = gfx::Aspect::Color,
+                        .baseMipLevel = 0,
+                        .mipLevelCount = std::min(5U, mipCount()),
+                        .baseArrayLayer = 0,
+                        .layerCount = 1});
+        graph.addPass(name, std::move(usages),
+                      [this, push, groups, depth](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                          GenHizPush pc = push;
+                          pc.depth_slot = ctx.sampledSlot(depth);
+                          cmd.bindBindless(gfx::BindPoint::Compute);
+                          cmd.bindPipeline(pipeline_);
+                          cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
+                          cmd.dispatch(groups.x, groups.y, 1);
+                      });
+    }
+    if (mipCount() > 5U) {
+        rg::PassUsageVisitor usages;
+        usages.texture(hizHandle, rg::UsageMode::ReadWrite, kCompute,
+                       gfx::Access::ShaderStorageRead | gfx::Access::ShaderStorageWrite,
+                       gfx::ImageState::General,
+                       {.aspect = gfx::Aspect::Color,
+                        .baseMipLevel = 4,
+                        .mipLevelCount = mipCount() - 4U,
+                        .baseArrayLayer = 0,
+                        .layerCount = 1});
+        graph.addPass(name + "_tail", std::move(usages),
+                      [this, push](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+                          GenHizPush pc = push;
+                          cmd.bindBindless(gfx::BindPoint::Compute);
+                          cmd.bindPipeline(tailPipeline_);
+                          cmd.pushConstants({reinterpret_cast<const std::byte*>(&pc), sizeof(pc)});
+                          cmd.dispatch(1, 1, 1);
+                      });
+    }
 }

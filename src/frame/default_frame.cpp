@@ -2,6 +2,8 @@
 #include "frame/passes/passes.hpp"
 #include "frame/view_keys.hpp"
 
+#include "render/brixelizer.hpp"
+#include "render/csm_shadow.hpp"
 #include "render/globals.hpp"
 #include "render/shader_system.hpp"
 #include "render/taa_math.hpp"
@@ -47,7 +49,14 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
 
     const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
     const bool taaOn = settings.taa && debugView == DEBUG_VIEW_FINAL;
-    const glm::vec2 jitterPx = taaOn ? taaJitterOffset(frameIndex, settings.taaSamples) : glm::vec2{0.0F};
+    uint32_t jitterPhases = settings.taaSamples;
+    if (settings.upscalerMode != UpscalerMode::Off && view.fsr().available()) {
+        const float dispW = static_cast<float>(view.displayExtent().width);
+        const float renW = static_cast<float>(std::max(1U, extent.width));
+        const float scale = dispW / renW;
+        jitterPhases = std::max(jitterPhases, static_cast<uint32_t>(std::ceil(8.0F * scale * scale)));
+    }
+    const glm::vec2 jitterPx = taaOn ? taaJitterOffset(frameIndex, jitterPhases) : glm::vec2{0.0F};
     const CameraInfo unjitteredInfo = view.camera().info(aspect);
     const CameraInfo cameraInfo =
         taaOn ? view.camera().info(aspect, taaJitterNdc(jitterPx, {extent.width, extent.height})) : unjitteredInfo;
@@ -79,8 +88,10 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
                                               *view.resources().temporalBuffer(frame::view_keys::kExposureState,
                                                                                frame::TemporalRole::Read));
     sun.exposure = frozenExposure ? *frozenExposure : std::exp2(settings.exposureCompEv);
+    const bool useBrix = (settings.giMode == GiMode::Brixelizer || !haveTlas) &&
+                         scene.brixelizer() != nullptr && scene.brixelizer()->available();
     const bool usePgi =
-        !settings.noGi && scene.pgi() != nullptr && haveTlas && debugView == DEBUG_VIEW_FINAL;
+        !settings.noGi && scene.pgi() != nullptr && (haveTlas || useBrix) && debugView == DEBUG_VIEW_FINAL;
     sun.pgi = usePgi ? scene.pgi()->prepare(slot, view.pgiCenter() ? *view.pgiCenter() : cameraInfo.position)
                        : DeviceRef<PgiData>{};
     const LightsFrame lightsFrame = lights->prepare(slot);
@@ -114,11 +125,11 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         }
     };
     if (debugView == DEBUG_VIEW_FINAL) {
-        writeTimestamp(6);
         if (!taaOn) {
+            writeTimestamp(6);
             view.resources().invalidate(frame::view_keys::kTaaHistory);
+            writeTimestamp(7);
         }
-        writeTimestamp(7);
     } else {
         view.resources().invalidate(frame::view_keys::kTaaHistory);
         if (timestampPool) {
@@ -141,7 +152,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     state.useShadowChain = useShadowChain;
     state.useCsm = useCsm;
     state.sunDirection = sunDirection(sun.azimuth, sun.elevation);
-    state.cameraViewProj = cameraInfo.view_proj;
+    state.cameraViewProj = unjitteredInfo.view_proj;
     state.cameraNear = cameraInfo.near_plane;
     if (scene.bounds()) {
         const glm::vec3 mn = scene.bounds()->min;
@@ -181,8 +192,23 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
     runtime.scene.maxMeshletsPerMesh = instances.maxMeshletsPerMesh;
     runtime.scene.cullSettings = settings.cullSettings | (settings.noHiz ? 0U : CULL_SETTING_HIZ);
     if (useCsm && scene.csm() != nullptr) {
+        scene.csm()->updateSchedule(
+            {.globals = globals,
+             .meshInstances = instances.head,
+             .meshInstanceCount = instances.count,
+             .maxMeshletsPerMesh = instances.maxMeshletsPerMesh,
+             .settings = settings.cullSettings,
+             .instanceMaterials = scene.instanceMaterialsRef(),
+             .frameSlot = slot,
+             .cameraViewProj = state.cameraViewProj,
+             .sunDirection = state.sunDirection,
+             .cameraNear = state.cameraNear,
+             .sceneDistance = state.sceneDistance,
+             .sceneMin = state.sceneMin,
+             .sceneMax = state.sceneMax,
+             .hasSceneBounds = state.hasSceneBounds});
         runtime.csm.globals = globals;
-        runtime.csm.data = scene.csm()->prepare(slot, {});
+        runtime.csm.data = scene.csm()->dataRefForSlot(slot);
         runtime.csm.frameSlot = slot;
         state.csmData = runtime.csm.data;
     } else {
@@ -241,10 +267,19 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         if (transparency && view.transparent() != nullptr) {
             passes::transparencyPass(builder, view, scene, settings, state);
         }
-        passes::volumetricsPass(builder, view, scene, settings, state);
-        passes::taaPass(builder, view, scene, settings, state);
+        const bool fsrActive = settings.upscalerMode != UpscalerMode::Off && view.fsr().available();
+        if (!fsrActive) {
+            passes::volumetricsPass(builder, view, scene, settings, state);
+        }
         if (taaOn) {
             runtime.taa.globals = globals;
+            runtime.taa.jitterX = jitterPx.x;
+            runtime.taa.jitterY = jitterPx.y;
+            runtime.taa.reset = !view.havePrevCamera;
+        }
+        passes::taaPass(builder, view, scene, settings, state);
+        if (fsrActive) {
+            passes::volumetricsPass(builder, view, scene, settings, state);
         }
         passes::exposurePass(builder, view, scene, settings, state);
         passes::bloomPass(builder, view, scene, settings, state);

@@ -123,14 +123,20 @@ void transmittancePass(GraphBuilder& builder, View& view, Scene& scene, const Re
 
 void gtaoPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettings& settings, FrameState& state) {
     (void)scene;
-    Gtao* gtao = view.gtao();
-    if (gtao == nullptr || settings.noAo) {
+    if (settings.noAo) {
         for (const uint32_t i : {12U, 13U, 14U, 15U}) {
             builder.timestamp(i);
         }
         return;
     }
     rg::RenderGraph& graph = builder.graph();
+    Gtao* gtao = view.gtao();
+    if (gtao == nullptr) {
+        for (const uint32_t i : {12U, 13U, 14U, 15U}) {
+            builder.timestamp(i);
+        }
+        return;
+    }
     // GTAO runs in the tail before shading: its working images are frame-graph transients.
     const rg::TextureHandle gtaoDepth = graph.createTexture(gtao->depthDesc(), "tail.gtao_depth");
     std::array<rg::TextureHandle, 2> gtaoTerms{};

@@ -33,7 +33,7 @@ void bloomDown(uint3 tid : SV_DispatchThreadID)
         return;
     }
     const float2 t = 1.0 / float2(pc.src_size);
-    const float2 uv = (float2(px) * 2.0 + 1.0) * t;  // the edge between source texels 2x and 2x + 1 (see the header)
+    const float2 uv = (float2(px) + 0.5) / float2(pc.dst_size);
     // Same order as kBloomDownTapOffsets: a b c / d e f / g h i, then j k l m.
     const float3 a = fetch(uv + t * float2(-2.0, 2.0));
     const float3 b = fetch(uv + t * float2(0.0, 2.0));

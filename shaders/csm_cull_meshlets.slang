@@ -68,7 +68,8 @@ void cullMeshlets(uint3 tid : SV_DispatchThreadID)
                         s.radius *= 2.0;
                     }
                 }
-                visible = sphereInCsmFrustum(bmLoadCsmData(pc.csm).cascades[pc.cascade], s);
+                const CsmCascade cas = bmLoadCsmData(pc.csm).cascades[pc.cascade];
+                visible = sphereInCsmFrustum(cas, s) && (s.radius * 2.0 >= cas.texel_world * 0.5);
             }
         }
     }

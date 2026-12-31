@@ -128,7 +128,11 @@ void tonemap(uint3 tid : SV_DispatchThreadID)
 {
     GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy;
-    if (any(px >= g.render_size)) {
+    uint outW = 0u;
+    uint outH = 0u;
+    ldrImg[pc.ldr_slot].GetDimensions(outW, outH);
+    const uint2 outSize = uint2(outW, outH);
+    if (any(px >= outSize)) {
         return;
     }
     const float4 hdrSample = tex[pc.hdr_slot].Load(int3(int2(px), 0));
@@ -145,13 +149,13 @@ void tonemap(uint3 tid : SV_DispatchThreadID)
     float3 bloomRgb = float3(0.0, 0.0, 0.0);
     float bloomK = 0.0;
     if (pc.bloom_slot != 0u && pc.bloom_strength > 0.0) {
-        const float2 uv = (float2(px) + 0.5) * 0.5 / float2((g.render_size + 1u) / 2u);
+        const float2 uv = (float2(px) + 0.5) / float2(outSize);
         bloomRgb = tex[pc.bloom_slot].SampleLevel(smp[pc.bloom_sampler_slot], uv, 0.0).rgb;
         bloomK = saturate(pc.bloom_strength);
     }
     float3 exposed = lerp(hdrSample.rgb, bloomRgb, bloomK) * exposure;
     if (g.taa_sharpen > 0.0) {
-        exposed = casSharpen(px, exposed, g.taa_sharpen, exposure, g.render_size, bloomRgb, bloomK);
+        exposed = casSharpen(px, exposed, g.taa_sharpen, exposure, outSize, bloomRgb, bloomK);
     }
     const float3 display = srgbEncode(agxTonemap(exposed));
     if (g.taa_debug == TAA_DEBUG_REJECTION) {

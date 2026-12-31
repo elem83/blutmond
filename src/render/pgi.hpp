@@ -47,10 +47,13 @@ struct PgiRgTargets {
 };
 
 // The rg tail inputs: the imported TLAS and half resolution GBuffer images (head outputs).
+class Brixelizer;
+
 struct PgiRgInputs {
     rg::BufferHandle tlas{};
     rg::TextureHandle gbufDepth{};
     rg::TextureHandle gbufNormal{};
+    Brixelizer* brixelizer = nullptr;
     PgiRgTargets targets;
 };
 

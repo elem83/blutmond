@@ -13,6 +13,7 @@
 #include "render/cull.hpp"
 #include "render/debug_view.hpp"
 #include "render/exposure.hpp"
+#include "render/fsr_upscaler.hpp"
 #include "render/gbuffer.hpp"
 #include "render/globals.hpp"
 #include "render/gtao.hpp"
@@ -44,8 +45,8 @@ class ShaderSystem;
 class View {
    public:
     View(const Context& ctx, Bindless& bindless, UploadContext& upload, const RenderSettings& settings,
-         gfx::Extent2D extent);
-    View(frame::CreateMode mode, const RenderSettings& settings, gfx::Extent2D extent);
+         gfx::Extent2D extent, gfx::Extent2D displayExtent = {});
+    View(frame::CreateMode mode, const RenderSettings& settings, gfx::Extent2D extent, gfx::Extent2D displayExtent = {});
     ~View();
     View(const View&) = delete;
     auto operator=(const View&) -> View& = delete;
@@ -99,7 +100,10 @@ class View {
         return ldrState_;
     }
     auto extent() const -> gfx::Extent2D {
-        return ldr_ ? ldr_->extent() : extent_;
+        return extent_;
+    }
+    auto displayExtent() const -> gfx::Extent2D {
+        return displayExtent_.width > 0 ? displayExtent_ : extent_;
     }
     auto pgiCenter() const -> const std::optional<glm::vec3>& {
         return pgiCenter_;
@@ -147,6 +151,12 @@ class View {
     }
     auto taa() -> Taa& {
         return taa_;
+    }
+    auto fsr() -> FsrUpscaler& {
+        return fsr_;
+    }
+    auto fsr() const -> const FsrUpscaler& {
+        return fsr_;
     }
     auto exposure() -> Exposure& {
         return exposure_;
@@ -235,6 +245,7 @@ class View {
     uint32_t id_ = 0;
     std::optional<ScreenImage> ldr_;
     gfx::Extent2D extent_{};
+    gfx::Extent2D displayExtent_{};
     ResourceState ldrState_;
     DebugViewSettings debugView_;
     SunSettings sun_;
@@ -254,6 +265,7 @@ class View {
     Gbuffer gbuffer_;
     Shading shading_;
     Taa taa_;
+    FsrUpscaler fsr_;
     Exposure exposure_;
     Bloom bloom_;
     Tonemap tonemap_;

@@ -200,15 +200,11 @@ void CsmShadow::clearVertexShader() {
     vertexEffect_ = nullptr;
 }
 
-void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in) {
-    if (ctx_ == nullptr || bindless_ == nullptr) {
+void CsmShadow::updateSchedule(const CsmRgInputs& in) {
+    if (ctx_ == nullptr) {
         return;
     }
     const uint32_t count = std::min(in.meshInstanceCount, MAX_ENTITIES);
-    const uint32_t meshGroups = (count + CULL_MESHES_GROUP_SIZE - 1U) / CULL_MESHES_GROUP_SIZE;
-    if (meshGroups == 0) {
-        return;
-    }
     const uint32_t cascadeCount = std::max(1U, cascadeCount_);
     const glm::vec3 sun = glm::length(in.sunDirection) > 1.0e-6F ? glm::normalize(in.sunDirection) : glm::vec3{0.0F, 1.0F, 0.0F};
     CameraInfo camera{};
@@ -238,9 +234,69 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
     fitted.data.cascade_count = cascadeCount;
     setDepthSlots(fitted.data);
 
+    const bool sunDirty = glm::length(sun - cachedSun_) > 1.0e-4F;
+    const bool sceneDirty = count != cachedInstanceCount_;
+    if (sunDirty || sceneDirty) {
+        cascadeValid_.fill(false);
+        cachedSun_ = sun;
+        cachedInstanceCount_ = count;
+    }
+
+    auto matricesMatch = [](const glm::mat4& a, const glm::mat4& b) -> bool {
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) {
+                if (std::abs(a[c][r] - b[c][r]) > 1.0e-4F) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    dirty_.fill(false);
+    bool allValid = true;
+    for (uint32_t c = 0; c < cascadeCount; ++c) {
+        if (!cascadeValid_[c]) {
+            dirty_[c] = true;
+            allValid = false;
+        }
+    }
+    if (allValid) {
+        if (!matricesMatch(fitted.data.cascades[0].view_proj, cachedCascades_[0].view_proj)) {
+            dirty_[0] = true;
+        }
+        if (cascadeCount > 1U) {
+            const uint32_t rr = 1U + ((roundRobinCursor_ - 1U) % (cascadeCount - 1U));
+            if (!matricesMatch(fitted.data.cascades[rr].view_proj, cachedCascades_[rr].view_proj)) {
+                dirty_[rr] = true;
+                roundRobinCursor_ = 1U + (rr % (cascadeCount - 1U));
+            }
+        }
+    }
+    for (uint32_t c = 0; c < cascadeCount; ++c) {
+        if (dirty_[c]) {
+            cachedCascades_[c] = fitted.data.cascades[c];
+            cascadeValid_[c] = true;
+        } else if (cascadeValid_[c]) {
+            fitted.data.cascades[c] = cachedCascades_[c];
+        }
+    }
+
     Buffer& hostBuffer = data_[in.frameSlot % kFramesInFlight];
     std::memcpy(hostBuffer.mapped, &fitted.data, sizeof(CsmData));
     flushBuffer(*ctx_, hostBuffer, 0, sizeof(CsmData));
+}
+
+void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in) {
+    if (ctx_ == nullptr || bindless_ == nullptr) {
+        return;
+    }
+    const uint32_t count = std::min(in.meshInstanceCount, MAX_ENTITIES);
+    const uint32_t meshGroups = (count + CULL_MESHES_GROUP_SIZE - 1U) / CULL_MESHES_GROUP_SIZE;
+    if (meshGroups == 0) {
+        return;
+    }
+    const uint32_t cascadeCount = std::max(1U, cascadeCount_);
     const DeviceRef<CsmData> csmAddr = dataRefForSlot(in.frameSlot);
     const DeviceRef<WorkExpansionHead> workAddr = {.slot = workHeadSlot_, .elem = 0};
     const DeviceRef<MeshletInstancesHead> meshletsAddr = {.slot = meshletHeadSlot_, .elem = 0};
@@ -252,7 +308,10 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
             usages.buffer(targets.work, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
             usages.buffer(targets.meshlets, rg::UsageMode::Write, kTransfer, gfx::Access::TransferWrite);
             graph.addPass("csm_init_" + std::to_string(cascade), std::move(usages),
-                          [this, workAddr, meshletsAddr](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+                          [this, cascade](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+                              if (!dirty_[cascade]) {
+                                  return;
+                              }
                               transferResetBarrier(cmd);
                               const WorkExpansionHead work{
                                   .thread_count = 0, .arg_count = 0, .dispatchX = 0, .dispatchY = 1, .dispatchZ = 1, .pad = 0, .args = {.slot = workUint2Slot_, .elem = static_cast<uint32_t>(CullPasses::kWorkHeadBytes / sizeof(uint2))}, .owners = {.slot = workUintSlot_, .elem = static_cast<uint32_t>((CullPasses::kWorkHeadBytes + gfx::DeviceSize{MAX_ENTITIES} * sizeof(uint2)) / sizeof(uint32_t))}};
@@ -283,13 +342,16 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.data, rg::UsageMode::Read, kCompute, kRead);
             graph.addPass("csm_cull_meshes_" + std::to_string(cascade), std::move(usages),
-                          [this, push, meshGroups, csmAddr](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                          [this, cascade, push, meshGroups, csmAddr](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                              if (!dirty_[cascade]) {
+                                  return;
+                              }
                               CsmCullMeshesPush pc = push;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                                   pc.globals = {rt->scene.globals};
                                   pc.mesh_instances = {rt->scene.meshInstances};
                                   pc.settings = rt->scene.cullSettings & ~CULL_SETTING_HIZ;
-                                  pc.csm = csmAddr;
+                                  pc.csm = rt->csm.data ? rt->csm.data : csmAddr;
                               }
                               pushCompute(cmd, *bindless_, cullMeshes_, pc);
                               cmd.dispatch(meshGroups, 1, 1);
@@ -313,14 +375,17 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.data, rg::UsageMode::Read, kCompute, kRead);
             graph.addPass("csm_cull_meshlets_" + std::to_string(cascade), std::move(usages),
-                          [this, push, csmAddr](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                          [this, cascade, push, csmAddr](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                              if (!dirty_[cascade]) {
+                                  return;
+                              }
                               CsmCullMeshletsPush pc = push;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                                   pc.globals = {rt->scene.globals};
                                   pc.mesh_instances = {rt->scene.meshInstances};
                                   pc.instance_materials = {rt->scene.instanceMaterials};
                                   pc.settings = rt->scene.cullSettings & ~CULL_SETTING_HIZ;
-                                  pc.csm = csmAddr;
+                                  pc.csm = rt->csm.data ? rt->csm.data : csmAddr;
                               }
                               bindCompute(cmd, *bindless_);
                               cmd.bindPipeline(cullMeshlets_);
@@ -338,7 +403,10 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
             usages.buffer(targets.meshlets, rg::UsageMode::ReadWrite, kCompute, kReadWrite);
             usages.buffer(targets.commands, rg::UsageMode::Write, kCompute, kWrite);
             graph.addPass("csm_write_commands_" + std::to_string(cascade), std::move(usages),
-                          [this, push](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                          [this, cascade, push](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                              if (!dirty_[cascade]) {
+                                  return;
+                              }
                               WriteCommandsPush pc = push;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr &&
                                   rt->scene.drawCapacity != 0) {
@@ -365,6 +433,9 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
             const DeviceRef<GlobalData> globalsFallback = in.globals;
             graph.addPass("csm_depth_" + std::to_string(cascade), std::move(usages),
                           [this, depthHandle, cascade, size, csmAddr, globalsFallback](gfx::CommandEncoder& cmd, const rg::PassContext& ctx) {
+                              if (!dirty_[cascade]) {
+                                  return;
+                              }
                               const gfx::ImageView depthView = ctx.view(depthHandle);
                               const gfx::RenderingDesc rendering{
                                   .area = {.offset = {.x = 0, .y = 0}, .extent = {.width = size, .height = size}},
@@ -386,8 +457,12 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                               cmd.setScissor(scissor);
                               cmd.bindBindless(gfx::BindPoint::Graphics);
                               DeviceRef<GlobalData> globalsAddr = globalsFallback;
+                              DeviceRef<CsmData> activeCsmAddr = csmAddr;
                               if (const frame::FrameRuntime* rt = ctx.frame<frame::FrameRuntime>(); rt != nullptr) {
                                   globalsAddr = rt->scene.globals;
+                                  if (rt->csm.data) {
+                                      activeCsmAddr = rt->csm.data;
+                                  }
                               }
                               for (const uint32_t list : {MESHLET_LIST_OPAQUE, MESHLET_LIST_MASKED}) {
                                   const bool custom = vertexEffect_ != nullptr;
@@ -400,7 +475,7 @@ void CsmShadow::record(rg::RenderGraph& graph, const CsmRgTargets& targets, cons
                                   cmd.bindPipeline(pipeline);
                                   CsmDrawPush push{.globals = {globalsAddr},
                                                    .head = {.slot = meshletHeadSlot_, .elem = 0},
-                                                   .csm = csmAddr,
+                                                   .csm = activeCsmAddr,
                                                    .list = list,
                                                    .cascade = cascade,
                                                    .pass = 1,

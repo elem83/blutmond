@@ -28,6 +28,9 @@ struct ToggleSpec {
 };
 
 enum class QualityTier : uint8_t { Raster = 0, Ssr = 1, RtReflection = 2, FullRt = 3 };
+enum class GiMode : uint8_t { Rt = 0, Brixelizer = 1 };
+enum class UpscalerMode : uint8_t { Off = 0, Fsr4 = 1, Fsr3 = 2 };
+enum class FsrQuality : uint8_t { NativeAA = 0, Quality = 1, Balanced = 2, Performance = 3, UltraPerformance = 4 };
 
 struct RenderSettings {
     std::string frameId;                 // --frame <id>: explicit builder override; empty = scene sidecar / "default"
@@ -122,6 +125,7 @@ struct RenderSettings {
     }
     // Probe GI.
     bool noGi = false;  // --no-gi (alias --no-pgi): no probes at all, the analytic ambient is used (no PGI passes run)
+    GiMode giMode = GiMode::Rt;
     uint32_t debugLights = 0;  // --debug-lights N: [0, MAX_LIGHTS] synthesized lights instead of the imported ones
     uint32_t mutateTest = 0;
     bool giOnly = false;   // --gi-only: only the indirect diffuse light (probe GI x albedo) is shown
@@ -144,6 +148,8 @@ struct RenderSettings {
     float aoThin = kGtaoDefaultThinOccluder;     // --ao-thin T: thin occluder compensation, [0, 0.7]
     uint32_t aoDenoise = kGtaoDefaultDenoise;    // --ao-denoise N: passes of the edge aware spatial denoiser, [0, 3]
     uint32_t aoScale = kGtaoDefaultScale;        // --ao-scale N: working resolution divisor, 1 (full) or 2 (half)
+    UpscalerMode upscalerMode = UpscalerMode::Fsr4;
+    FsrQuality fsrQuality = FsrQuality::Quality;
     bool taa = true;  // jitter + resolve, on by default (glass aliasing is the visible reason); --no-taa opts out
     uint32_t taaSamples = 8;  // --taa-samples N: length of the Halton(2, 3) jitter sequence, [1, 64] (1 = no jitter)
     float taaSharpen =

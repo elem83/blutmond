@@ -49,6 +49,20 @@ class MeshArena {
         return 0;
     }
 
+    template <typename T>
+    auto bufferFor(const DeviceRef<T>& ref, const BufferHeapKind kind) const -> std::pair<const Buffer*, uint64_t> {
+        if (ref.slot == 0xFFFFFFFFU) {
+            return {nullptr, 0};
+        }
+        const uint32_t index = static_cast<uint32_t>(kind);
+        for (size_t chunk = 0; chunk < chunkSlots_.size(); ++chunk) {
+            if (chunkSlots_[chunk][index] == ref.slot) {
+                return {&chunks_[chunk], pads_[chunk] + static_cast<uint64_t>(ref.elem) * sizeof(T)};
+            }
+        }
+        return {nullptr, 0};
+    }
+
    private:
     void ensureChunk(uint32_t chunk);
 

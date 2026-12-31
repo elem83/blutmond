@@ -61,6 +61,7 @@ class Hiz final : public ScreenResources {
     const Context* ctx_;
     Bindless* bindless_;
     Pipeline pipeline_;
+    Pipeline tailPipeline_;
     std::vector<gfx::ImageView> mipViews_;
     uint32_t sampledSlot_ = 0;
     Buffer counter_;

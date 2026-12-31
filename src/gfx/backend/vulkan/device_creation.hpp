@@ -19,8 +19,12 @@ struct DeviceCaps {
     bool hasAccelerationStructureExt = false;
     bool hasDeferredHostOperationsExt = false;
     bool imageAtomicExt = false;
+    bool hasComputeDerivativesExt = false;
+    bool hasCooperativeMatrixExt = false;
+    bool hasFloat8Ext = false;
     bool meshSupported = false;
     bool rayTracingSupported = false;
+    bool fsr4Supported = false;
 };
 
 struct EnabledDevice {

@@ -3,6 +3,7 @@
 #include "frame/scene_keys.hpp"
 #include "frame/view_keys.hpp"
 
+#include "render/brixelizer.hpp"
 #include "render/gbuffer.hpp"
 #include "render/lights.hpp"
 #include "render/pgi.hpp"
@@ -56,7 +57,8 @@ void cullPasses(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
                                   .hiz = state.hiz,
                                   .hizMips = view.hiz().mipCount(),
                                   .capacity = view.drawCapacity()},
-                                 state.globals, clearPreviousDepth, state.showHiz);
+                                 state.globals, clearPreviousDepth, state.showHiz,
+                                 [&](uint32_t stage) { builder.timestamp(28 + stage); });
     builder.timestamp(19);
 }
 
@@ -124,10 +126,24 @@ void pgiPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettin
     const rg::BufferHandle probes = resources.buffer(builder, frame::scene_keys::kPgiProbes);
     const rg::BufferHandle trace = resources.buffer(builder, frame::scene_keys::kPgiTrace);
     builder.timestamp(4);
+    Brixelizer* brix = (settings.giMode == GiMode::Brixelizer || !state.shadeInputs.tlas.has_value())
+                           ? scene.brixelizer()
+                           : nullptr;
+    if (brix != nullptr && brix->available()) {
+        const glm::vec3 center = view.pgiCenter() ? *view.pgiCenter() : view.camera().position;
+        const uint32_t fi = static_cast<uint32_t>(builder.runtime().frameIndex);
+        rg::PassUsageVisitor u;
+        graph.addPass("brixelizer_update", std::move(u),
+                      [brix, fi, center](gfx::CommandEncoder& cmd, const rg::PassContext&) {
+                          brix->update(cmd, fi, center);
+                      },
+                      {.sideEffect = true});
+    }
     pgi.record(graph,
-               {.tlas = *state.shadeInputs.tlas,
+               {.tlas = state.shadeInputs.tlas.value_or(rg::BufferHandle{}),
                 .gbufDepth = state.gbuffer.depthHalf,
                 .gbufNormal = state.gbuffer.normalRoughHalf,
+                .brixelizer = brix,
                 .targets = {.irradiance = irradiance,
                             .visibility = visibility,
                             .giHalf = giHalf,

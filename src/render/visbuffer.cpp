@@ -285,13 +285,21 @@ void Visbuffer::record(rg::RenderGraph& graph, const VisRgResources& res, const 
 
 void Visbuffer::recordFrame(rg::RenderGraph& graph, CullPasses& cull, Hiz& hiz, const VisRgResources& res,
                             const CullRgInputs& inputs, DeviceRef<GlobalData> globals, bool clearPreviousDepth,
-                            bool finalHiz) {
+                            bool finalHiz, const std::function<void(uint32_t)>& stageStamp) {
+    const auto stamp = [&](uint32_t idx) {
+        if (stageStamp) {
+            stageStamp(idx);
+        }
+    };
     const bool twoPass = (inputs.settings & CULL_SETTING_HIZ) != 0;
     if (!twoPass) {
         CullRgInputs pass1 = inputs;
         pass1.settings &= ~CULL_SETTING_HIZ;
+        stamp(0);
         cull.record(graph, res.cull, pass1, 1);
+        stamp(1);
         record(graph, res, cull, globals, 1, {}, 0);
+        stamp(2);
     } else {
         const gfx::Extent2D size = extent();
         if (clearPreviousDepth) {
@@ -311,11 +319,17 @@ void Visbuffer::recordFrame(rg::RenderGraph& graph, CullPasses& cull, Hiz& hiz, 
                           });
         }
         hiz.record(graph, *res.hiz, res.hizCounter, res.previousDepth, size, "hiz_previous_depth");
+        stamp(0);
         cull.record(graph, res.cull, inputs, 1);
+        stamp(1);
         record(graph, res, cull, globals, 1, res.hiz, inputs.hizMips);
+        stamp(2);
         hiz.record(graph, *res.hiz, res.hizCounter, res.currentDepth, size, "hiz_pass1_depth");
+        stamp(3);
         cull.record(graph, res.cull, inputs, 2);
+        stamp(4);
         record(graph, res, cull, globals, 2, res.hiz, inputs.hizMips);
+        stamp(5);
     }
     if (finalHiz) {
         hiz.record(graph, *res.hiz, res.hizCounter, res.currentDepth, extent(), "hiz_final_depth");

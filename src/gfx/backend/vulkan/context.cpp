@@ -63,13 +63,21 @@ struct FeatureChain {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT imageAtomic{
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT};
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR computeDerivatives{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperativeMatrix{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+    VkPhysicalDeviceShaderFloat8FeaturesEXT float8{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
+#endif
 
     FeatureChain() = default;
     FeatureChain(const FeatureChain&) = delete;
     auto operator=(const FeatureChain&) -> FeatureChain& = delete;
 
-    // Only chain structs whose extension is available: querying others is invalid usage.
-    void link(bool haveMesh, bool haveRayQuery, bool haveAs, bool haveImageAtomic) {
+    void link(bool haveMesh, bool haveRayQuery, bool haveAs, bool haveImageAtomic, bool haveComputeDerivatives = false,
+              bool haveCooperativeMatrix = false, bool haveFloat8 = false) {
         void** tail = &f2.pNext;
         auto append = [&tail](auto& s) {
             *tail = &s;
@@ -90,6 +98,19 @@ struct FeatureChain {
         if (haveImageAtomic) {
             append(imageAtomic);
         }
+        if (haveComputeDerivatives) {
+            append(computeDerivatives);
+        }
+        if (haveCooperativeMatrix) {
+            append(cooperativeMatrix);
+        }
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        if (haveFloat8) {
+            append(float8);
+        }
+#else
+        (void)haveFloat8;
+#endif
     }
 
     auto toSet() const -> Caps {
@@ -125,6 +146,23 @@ struct FeatureChain {
         s.descriptorBindingAccelerationStructureUpdateAfterBind =
             as.descriptorBindingAccelerationStructureUpdateAfterBind != VK_FALSE;
         s.shaderImageInt64Atomics = imageAtomic.shaderImageInt64Atomics != VK_FALSE;
+        s.shaderFloat16 = v12.shaderFloat16 != VK_FALSE;
+        s.shaderInt8 = v12.shaderInt8 != VK_FALSE;
+        s.shaderInt16 = f2.features.shaderInt16 != VK_FALSE;
+        s.storageBuffer16BitAccess = v11.storageBuffer16BitAccess != VK_FALSE;
+        s.vulkanMemoryModel = v12.vulkanMemoryModel != VK_FALSE;
+        s.vulkanMemoryModelDeviceScope = v12.vulkanMemoryModelDeviceScope != VK_FALSE;
+        s.variablePointers = v11.variablePointers != VK_FALSE;
+        s.variablePointersStorageBuffer = v11.variablePointersStorageBuffer != VK_FALSE;
+        s.shaderStorageImageWriteWithoutFormat = f2.features.shaderStorageImageWriteWithoutFormat != VK_FALSE;
+        s.shaderStorageImageExtendedFormats = f2.features.shaderStorageImageExtendedFormats != VK_FALSE;
+        s.shaderIntegerDotProduct = v13.shaderIntegerDotProduct != VK_FALSE;
+        s.computeDerivativeGroupLinear = computeDerivatives.computeDerivativeGroupLinear != VK_FALSE;
+        s.cooperativeMatrix = cooperativeMatrix.cooperativeMatrix != VK_FALSE;
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        s.shaderFloat8 = float8.shaderFloat8 != VK_FALSE;
+        s.shaderFloat8CooperativeMatrix = float8.shaderFloat8CooperativeMatrix != VK_FALSE;
+#endif
         return s;
     }
 
@@ -160,6 +198,23 @@ struct FeatureChain {
         as.descriptorBindingAccelerationStructureUpdateAfterBind =
             b(s.descriptorBindingAccelerationStructureUpdateAfterBind);
         imageAtomic.shaderImageInt64Atomics = b(s.shaderImageInt64Atomics);
+        v12.shaderFloat16 = b(s.shaderFloat16);
+        v12.shaderInt8 = b(s.shaderInt8);
+        f2.features.shaderInt16 = b(s.shaderInt16);
+        v11.storageBuffer16BitAccess = b(s.storageBuffer16BitAccess);
+        v12.vulkanMemoryModel = b(s.vulkanMemoryModel);
+        v12.vulkanMemoryModelDeviceScope = b(s.vulkanMemoryModelDeviceScope);
+        v11.variablePointers = b(s.variablePointers);
+        v11.variablePointersStorageBuffer = b(s.variablePointersStorageBuffer);
+        f2.features.shaderStorageImageWriteWithoutFormat = b(s.shaderStorageImageWriteWithoutFormat);
+        f2.features.shaderStorageImageExtendedFormats = b(s.shaderStorageImageExtendedFormats);
+        v13.shaderIntegerDotProduct = b(s.shaderIntegerDotProduct);
+        computeDerivatives.computeDerivativeGroupLinear = b(s.computeDerivativeGroupLinear);
+        cooperativeMatrix.cooperativeMatrix = b(s.cooperativeMatrix);
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        float8.shaderFloat8 = b(s.shaderFloat8);
+        float8.shaderFloat8CooperativeMatrix = b(s.shaderFloat8CooperativeMatrix);
+#endif
     }
 };
 
@@ -209,9 +264,15 @@ auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain, bool disableRayT
     caps.hasAccelerationStructureExt = hasName(exts, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
     caps.hasDeferredHostOperationsExt = hasName(exts, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     caps.imageAtomicExt = hasName(exts, kOptionalImageAtomicExt);
+    caps.hasComputeDerivativesExt = hasName(exts, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    caps.hasCooperativeMatrixExt = hasName(exts, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+    caps.hasFloat8Ext = hasName(exts, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+#endif
 
     FeatureChain chain;
-    chain.link(caps.hasMeshExt, caps.hasRayQueryExt, caps.hasAccelerationStructureExt, caps.imageAtomicExt);
+    chain.link(caps.hasMeshExt, caps.hasRayQueryExt, caps.hasAccelerationStructureExt, caps.imageAtomicExt,
+               caps.hasComputeDerivativesExt, caps.hasCooperativeMatrixExt, caps.hasFloat8Ext);
     vkGetPhysicalDeviceFeatures2(phys, &chain.f2);
     caps.features = chain.toSet();
 
@@ -230,6 +291,14 @@ auto queryDeviceCaps(VkPhysicalDevice phys, bool needSwapchain, bool disableRayT
                                caps.hasDeferredHostOperationsExt && caps.features.rayQuery &&
                                caps.features.accelerationStructure &&
                                caps.features.descriptorBindingAccelerationStructureUpdateAfterBind;
+    const bool hasFsr4Base = caps.features.shaderFloat16 && caps.features.shaderInt8 &&
+                             caps.features.shaderIntegerDotProduct &&
+                             caps.features.shaderStorageImageWriteWithoutFormat &&
+                             caps.features.shaderStorageImageExtendedFormats &&
+                             caps.features.computeDerivativeGroupLinear &&
+                             wave32Available(caps.features);
+    caps.fsr4Supported = hasFsr4Base;
+    caps.features.fsr4Supported = hasFsr4Base;
     if (disableRayTracing) {
         caps.rayTracingSupported = false;
         caps.features.rayQuery = false;
@@ -251,9 +320,21 @@ auto createDeviceFromCaps(VkPhysicalDevice phys, uint32_t queueFamily, const Dev
     if (caps.imageAtomicExt) {
         deviceExtensions.push_back(kOptionalImageAtomicExt);
     }
+    if (caps.hasComputeDerivativesExt) {
+        deviceExtensions.push_back(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    }
+    if (caps.hasCooperativeMatrixExt) {
+        deviceExtensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+    }
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+    if (caps.hasFloat8Ext) {
+        deviceExtensions.push_back(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+    }
+#endif
 
     FeatureChain enabled;
-    enabled.link(caps.meshSupported, caps.rayTracingSupported, caps.rayTracingSupported, caps.imageAtomicExt);
+    enabled.link(caps.meshSupported, caps.rayTracingSupported, caps.rayTracingSupported, caps.imageAtomicExt,
+                 caps.hasComputeDerivativesExt, caps.hasCooperativeMatrixExt, caps.hasFloat8Ext);
     enabled.fromSet(caps.features);
     Caps features = caps.features;
     if (!caps.meshSupported) {

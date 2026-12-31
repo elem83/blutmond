@@ -144,7 +144,7 @@ class Renderer {
     bool overlayVisible_ = true;
     float smoothedFrameMs_ = 0.0F;
 
-    static constexpr uint32_t kTimestampsPerFrame = 28;
+    static constexpr uint32_t kTimestampsPerFrame = 34;
     gfx::TimestampPool timestampPool_;
     std::array<bool, kFramesInFlight> timestampsPending_{};
     double gpuFrameMs_ = 0.0;
@@ -157,6 +157,7 @@ class Renderer {
     double gpuBloomMs_ = 0.0;
     double gpuGbufferMs_ = 0.0;
     double gpuGenGbufferMs_ = 0.0;
+    std::array<double, 6> gpuSceneMs_{};
     double gpuExposureMs_ = 0.0;
     double gpuTailMs_ = 0.0;
     uint32_t gpuSamples_ = 0;

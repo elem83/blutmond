@@ -11,6 +11,7 @@
 #include "vkwrapper.hpp"
 
 #include <array>
+#include <functional>
 
 inline constexpr gfx::Format kVisbufferFormat = gfx::Format::R32Uint;
 inline constexpr gfx::Format kVisDepthFormat = gfx::Format::D32Sfloat;
@@ -61,7 +62,7 @@ class Visbuffer final : public ScreenResources {
 
     void recordFrame(rg::RenderGraph& graph, CullPasses& cull, Hiz& hiz, const VisRgResources& res,
                      const CullRgInputs& inputs, DeviceRef<GlobalData> globals, bool clearPreviousDepth,
-                     bool finalHiz = false);
+                     bool finalHiz = false, const std::function<void(uint32_t)>& stageStamp = {});
 
     // Artist vertex shader (shader_system): alternative mesh/raster pipelines compiled from the
     // generated draw_visbuffer module. The effect supplies the push-constant parameter values.

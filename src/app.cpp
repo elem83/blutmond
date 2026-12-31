@@ -74,6 +74,8 @@ App::App(RenderSettings settings)
       device_(settings_, adopt_),
       scene_(device_.context(), device_.bindless(), device_.upload()),
       view_(device_.context(), device_.bindless(), device_.upload(), settings_,
+            fsrRenderExtent(settings_.panelTest ? kPanelInitial : device_.extent(), settings_.upscalerMode,
+                            settings_.fsrQuality),
             settings_.panelTest ? kPanelInitial : device_.extent()),
       viewResources_(settings_.panelTest ? std::optional<blutmond::ViewResources>{std::in_place, view_} : std::nullopt),
       renderer_(settings_.panelTest ? panelEnv(device_, *viewResources_) : blutmond::envFor(device_), view_,

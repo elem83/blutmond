@@ -118,8 +118,10 @@ uint fsMasked(FragIn i) : SV_Target0
 struct MeshVertex {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
+#ifdef BM_CUSTOM_ALPHA_HOOK
     float3 worldPos : TEXCOORD1;
     float3 worldNormal : TEXCOORD2;
+#endif
 };
 
 struct MeshPrim {
@@ -130,8 +132,10 @@ struct MeshPrim {
 struct FragIn {
     float4 position : SV_Position;
     float2 uv : TEXCOORD0;
+#ifdef BM_CUSTOM_ALPHA_HOOK
     float3 worldPos : TEXCOORD1;
     float3 worldNormal : TEXCOORD2;
+#endif
     uint triangleId : SV_PrimitiveID;
 };
 
@@ -182,7 +186,11 @@ void meshMain(uint lane : SV_GroupIndex,
         bmVertexHook(world, localPos, normal, uv, mi.material_index, mi.entity_index, g);
         const float4 clip = mul(g.camera.view_proj, float4(world, 1.0));
         sClip[v] = clip;
+#ifdef BM_CUSTOM_ALPHA_HOOK
         verts[v] = MeshVertex(clip, uv, world, normal);
+#else
+        verts[v] = MeshVertex(clip, uv);
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
 

@@ -40,6 +40,22 @@ struct Caps {
     bool accelerationStructure = false;
     bool descriptorBindingAccelerationStructureUpdateAfterBind = false;
     bool shaderImageInt64Atomics = false;
+    bool shaderFloat16 = false;
+    bool shaderInt8 = false;
+    bool shaderInt16 = false;
+    bool storageBuffer16BitAccess = false;
+    bool vulkanMemoryModel = false;
+    bool vulkanMemoryModelDeviceScope = false;
+    bool variablePointers = false;
+    bool variablePointersStorageBuffer = false;
+    bool shaderStorageImageWriteWithoutFormat = false;
+    bool shaderStorageImageExtendedFormats = false;
+    bool shaderIntegerDotProduct = false;
+    bool computeDerivativeGroupLinear = false;
+    bool cooperativeMatrix = false;
+    bool shaderFloat8 = false;
+    bool shaderFloat8CooperativeMatrix = false;
+    bool fsr4Supported = false;
 };
 
 }

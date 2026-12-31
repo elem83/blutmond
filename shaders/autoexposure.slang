@@ -33,10 +33,16 @@ void genHistogram(uint3 tid : SV_DispatchThreadID, uint localIndex : SV_GroupInd
     GlobalData g = bmLoadGlobals(pc.globals);
     const uint2 px = tid.xy * 2u;
     if (all(px < g.render_size) && visTex[pc.visbuffer_slot].Load(int3(int2(px), 0)) != INVALID_TRIANGLE_ID) {
-        const float3 hdr = tex[pc.hdr_slot].Load(int3(int2(px), 0)).rgb;
+        uint hdrW = 0u;
+        uint hdrH = 0u;
+        tex[pc.hdr_slot].GetDimensions(hdrW, hdrH);
+        const float2 uv = (float2(px) + 1.0) / float2(g.render_size);
+        const uint2 hdrPx = (hdrW == g.render_size.x && hdrH == g.render_size.y)
+                                ? px
+                                : min(uint2(uv * float2(hdrW, hdrH)), uint2(hdrW - 1u, hdrH - 1u));
+        const float3 hdr = tex[pc.hdr_slot].Load(int3(int2(hdrPx), 0)).rgb;
         const uint bin = luminanceToBin(dot(hdr, PERCEIVED_LUMINANCE), EXPOSURE_MIN_EV, EXPOSURE_MAX_EV);
         if (bin != 0u) {
-            const float2 uv = (float2(px) + 1.0) / float2(g.render_size);
             InterlockedAdd(sHist[bin], exposureCentreWeight(uv.x, uv.y));
         }
     }

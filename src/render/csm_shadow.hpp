@@ -67,6 +67,7 @@ class CsmShadow final : public ScreenResources {
 
     void record(rg::RenderGraph& graph, const CsmRgTargets& targets, const CsmRgInputs& in);
     auto prepare(uint32_t frameSlot, const CsmFitParams& ignored) -> DeviceRef<CsmData>;
+    void updateSchedule(const CsmRgInputs& in);
 
     auto dataBuffer() const -> const Buffer& {
         return data_[0];
@@ -116,6 +117,12 @@ class CsmShadow final : public ScreenResources {
 
     std::array<Image, CSM_MAX_CASCADES> depth_{};
     std::array<uint32_t, CSM_MAX_CASCADES> depthSlots_{};
+    std::array<CsmCascade, CSM_MAX_CASCADES> cachedCascades_{};
+    std::array<bool, CSM_MAX_CASCADES> cascadeValid_{};
+    std::array<bool, CSM_MAX_CASCADES> dirty_{};
+    glm::vec3 cachedSun_{0.0F};
+    uint32_t cachedInstanceCount_ = 0;
+    uint32_t roundRobinCursor_ = 1;
     Sampler sampler_;
     uint32_t samplerSlot_ = 0;
 

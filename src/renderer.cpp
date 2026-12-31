@@ -462,6 +462,12 @@ void Renderer::collectGpuTimers(const uint32_t slot, const uint64_t frameIndex) 
     gpuBloomMs_ += static_cast<double>(t[17] - t[16]) * msPerTick;
     gpuGenGbufferMs_ += static_cast<double>(t[25] - t[24]) * msPerTick;
     gpuGbufferMs_ += (static_cast<double>(t[19] - t[18]) + static_cast<double>(t[25] - t[24])) * msPerTick;
+    gpuSceneMs_[0] += static_cast<double>(t[28] - t[18]) * msPerTick;
+    gpuSceneMs_[1] += static_cast<double>(t[29] - t[28]) * msPerTick;
+    gpuSceneMs_[2] += static_cast<double>(t[30] - t[29]) * msPerTick;
+    gpuSceneMs_[3] += static_cast<double>(t[31] - t[30]) * msPerTick;
+    gpuSceneMs_[4] += static_cast<double>(t[32] - t[31]) * msPerTick;
+    gpuSceneMs_[5] += static_cast<double>(t[33] - t[32]) * msPerTick;
     gpuExposureMs_ += static_cast<double>(t[21] - t[20]) * msPerTick;
     gpuTailMs_ += static_cast<double>(t[23] - t[22]) * msPerTick;
     ++gpuSamples_;
@@ -484,6 +490,10 @@ void Renderer::printGpuTimers() const {
         "draw + hiz]), exposure {:.3f} ms, tail (tonemap + overlay + blit + present) {:.3f} ms",
         gpuGbufferMs_ / n, gpuGenGbufferMs_ / n, (gpuGbufferMs_ - gpuGenGbufferMs_) / n, gpuExposureMs_ / n,
         gpuTailMs_ / n);
+    std::println(
+        "gpu-timing: scene breakdown: hiz_prev {:.3f}, cull1 {:.3f}, vis1 {:.3f}, hiz_p1 {:.3f}, cull2 {:.3f}, vis2 {:.3f}",
+        gpuSceneMs_[0] / n, gpuSceneMs_[1] / n, gpuSceneMs_[2] / n, gpuSceneMs_[3] / n, gpuSceneMs_[4] / n,
+        gpuSceneMs_[5] / n);
     if (scene_->csm() != nullptr) {
         std::println("gpu-timing: shadow chain (csm) {:.3f} ms ({} cascade(s), size {})",
                      (gpuShadowMs_[0] + gpuShadowMs_[1] + gpuShadowMs_[2]) / n, scene_->csm()->cascadeCount(),
@@ -677,13 +687,15 @@ void Renderer::updateOverlay(const float smoothedFrameMs) {
         std::string text = std::format("{:.0f} fps | {:.2f} ms", fpsFromMs(smoothedFrameMs_), smoothedFrameMs_);
         if (timestampPool_ && gpuSamples_ > 0) {
             const double n = static_cast<double>(gpuSamples_);
-            text += std::format("\ngpu {:.2f} ms | shade_opaque {:.2f} ms | reflection {:.2f} ms", gpuFrameMs_ / n,
-                                gpuShadeMs_ / n, gpuReflectionMs_ / n);
+            text += std::format("\ngpu {:.2f} ms | gbuffer {:.2f} ms | shade {:.2f} ms | refl {:.2f} ms",
+                                gpuFrameMs_ / n, gpuGbufferMs_ / n, gpuShadeMs_ / n, gpuReflectionMs_ / n);
             if (scene_->pgi() != nullptr) {
                 text += std::format("\npgi {:.2f} ms", gpuPgiMs_ / n);
             }
             if (settings.taa) {
-                text += std::format("\ntaa resolve {:.2f} ms", gpuTaaMs_ / n);
+                const bool useFsr = settings.upscalerMode != UpscalerMode::Off && view_->fsr().available();
+                text += std::format("\n{} {:.2f} ms", useFsr ? view_->fsr().providerName() : "taa resolve",
+                                    gpuTaaMs_ / n);
             }
             if (scene_->shadow() != nullptr) {
                 text += std::format("\nshadow chain {:.2f} ms (trace {:.2f}, temporal/blur {:.2f})",

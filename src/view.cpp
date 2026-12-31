@@ -24,14 +24,15 @@ auto nextViewId() -> uint32_t {
 }  // namespace
 
 View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const RenderSettings& settings,
-           const gfx::Extent2D extent)
+           const gfx::Extent2D extent, const gfx::Extent2D displayExtent)
     : id_(nextViewId()),
       ldr_(std::in_place, ctx,
            ImageDesc{.format = kLdrFormat,
                      .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc |
                               gfx::ImageUsage::Sampled | gfx::ImageUsage::Storage},
-           extent),
+           displayExtent.width > 0 ? displayExtent : extent),
       extent_(extent),
+      displayExtent_(displayExtent.width > 0 ? displayExtent : extent),
       visbuffer_(ctx, bindless, extent),
       hiz_(ctx, bindless, extent),
       cull_(ctx, bindless),
@@ -39,6 +40,8 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
       gbuffer_(ctx, bindless, extent),
       shading_(ctx, bindless, extent, settings.transparentShadows),
       taa_(ctx, bindless, extent),
+      fsr_(ctx, bindless, extent, displayExtent.width > 0 ? displayExtent : extent, settings.upscalerMode,
+           settings.fsrQuality),
       exposure_(ctx, bindless, upload),
       bloom_(ctx, bindless, extent),
       tonemap_(ctx, bindless, *ldr_),
@@ -79,14 +82,16 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
     frozenExposure_ = settings.fixedExposure;
 }
 
-View::View(frame::CreateMode mode, const RenderSettings& settings, const gfx::Extent2D extent)
+View::View(frame::CreateMode mode, const RenderSettings& settings, const gfx::Extent2D extent,
+           const gfx::Extent2D displayExtent)
     : id_(nextViewId()),
       ldr_(std::in_place,
            ImageDesc{.format = kLdrFormat,
                      .usage = gfx::ImageUsage::ColorAttachment | gfx::ImageUsage::TransferSrc |
                               gfx::ImageUsage::Sampled | gfx::ImageUsage::Storage},
-           extent),
+           displayExtent.width > 0 ? displayExtent : extent),
       extent_(extent),
+      displayExtent_(displayExtent.width > 0 ? displayExtent : extent),
       visbuffer_(mode, extent),
       hiz_(mode, extent),
       cull_(mode),
@@ -94,6 +99,7 @@ View::View(frame::CreateMode mode, const RenderSettings& settings, const gfx::Ex
       gbuffer_(mode, extent),
       shading_(mode, extent),
       taa_(mode, extent),
+      fsr_(mode, extent, displayExtent.width > 0 ? displayExtent : extent),
       exposure_(mode),
       bloom_(mode, extent),
       tonemap_(mode, extent),
@@ -135,6 +141,7 @@ auto View::shaders() const -> const ShaderSystem& {
 
 void View::afterResize() {
     ldrState_ = {};
+    fsr_.resize(extent());
     resetHistory();
     registerPersistentResources();
     for (auto& [name, target] : histories_) {
