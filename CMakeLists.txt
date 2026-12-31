@@ -251,10 +251,10 @@ blutmond_warnings(blutmond_renderer)
 blutmond_pch(blutmond_renderer)
 target_link_libraries(blutmond_renderer PUBLIC blutmond_rendergraph blutmond_core ${CMAKE_DL_LIBS})
 set(BLUTMOND_FFX_DIR "" CACHE PATH "")
-if(NOT BLUTMOND_FFX_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../ffx-linux/Kits/FidelityFX/api/include/ffx_api.h")
-    set(BLUTMOND_FFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ffx-linux" CACHE PATH "" FORCE)
+if(NOT BLUTMOND_FFX_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffx-linux/Kits/FidelityFX/api/include/ffx_api.h")
+    set(BLUTMOND_FFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffx-linux" CACHE PATH "" FORCE)
 endif()
-if(BLUTMOND_FFX_DIR)
+if(BLUTMOND_FFX_DIR AND EXISTS "${BLUTMOND_FFX_DIR}/Kits/FidelityFX/api/include/ffx_api.h")
     target_include_directories(blutmond_renderer SYSTEM PRIVATE
         ${BLUTMOND_FFX_DIR}/Kits/FidelityFX/api/include
         ${BLUTMOND_FFX_DIR}/Kits/FidelityFX/upscalers/include)

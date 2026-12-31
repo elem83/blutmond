@@ -90,11 +90,14 @@ auto candidateLibraryPaths() -> std::vector<std::filesystem::path> {
 #if defined(_WIN32)
     constexpr const char* kName = "amd_fidelityfx_upscaler_vk.dll";
     paths.emplace_back(kName);
+    paths.emplace_back("third_party/ffx-linux/Kits/FidelityFX/signedbin/" + std::string{kName});
     paths.emplace_back("../ffx-linux/Kits/FidelityFX/signedbin/" + std::string{kName});
 #else
     constexpr const char* kName = "amd_fidelityfx_upscaler_vk.so";
     paths.emplace_back(kName);
     paths.emplace_back(std::filesystem::current_path() / kName);
+    paths.emplace_back(std::filesystem::current_path() / "third_party/ffx-linux/build" / kName);
+    paths.emplace_back(std::filesystem::current_path() / "build" / kName);
     paths.emplace_back("../ffx-linux/build/" + std::string{kName});
     if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
         const std::filesystem::path h{home};
