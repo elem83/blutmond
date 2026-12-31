@@ -72,7 +72,7 @@ void transmittanceTrace(uint3 tid : SV_DispatchThreadID)
         const TriangleGeometry geo = visgeo_triangle_data(id, g, pc.head, float2(px) + 0.5, false);
         const float3 L = g.sun_direction;
         const uint rays = max(pc.rays, 1u);
-        const float rotation = shadowSpatialRotation(px);
+        const float rotation = shadowSpatialRotationStbn(g.stbn_slot, px, 0u);
         float3 sum = float3(0.0);
         for (uint k = 0u; k < rays; ++k) {
             const float3 dir = sunDiskDirection(L, g.sun_tan_radius, vogelDiskSample(k, rays, rotation));

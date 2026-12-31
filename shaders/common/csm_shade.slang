@@ -1,5 +1,6 @@
 #pragma once
 #include "bindless.slang"
+#include "blue_noise.slang"
 #include "shadow_math.slang"
 #include "../../src/shared/csm.inl"
 
@@ -58,11 +59,12 @@ float csmVisibility(BMRef c, GlobalData g, uint2 px, float3 P, float3 Ng)
     const float texelWorld = max(cd.cascades[cascade].texel_world, 1.0e-6);
     const float sizeTexels = cd.size != 0u ? float(cd.size) : 2048.0;
     const float blockSearchTexels = 8.0;
+    const float rotation = stbnSample(g.stbn_slot, px, g.taa_enabled != 0u ? g.frame_index : 0u) * 6.2831853;
     float blockerSum = 0.0;
     float blockerCount = 0.0;
     [unroll]
     for (uint i = 0u; i < 16u; ++i) {
-        const float2 offset = vogelDiskSample(i, 16u, 0.0) * blockSearchTexels / sizeTexels;
+        const float2 offset = vogelDiskSample(i, 16u, rotation) * blockSearchTexels / sizeTexels;
         const float stored = csmSampleDepth(c, cascade, uvB + offset);
         if (stored > depthB) {
             const float2 buv = uvB + offset;
@@ -83,7 +85,7 @@ float csmVisibility(BMRef c, GlobalData g, uint2 px, float3 P, float3 Ng)
     float lit = 0.0;
     [unroll]
     for (uint i = 0u; i < 16u; ++i) {
-        const float2 offset = vogelDiskSample(i, 16u, 0.0) * penumbraTexels / sizeTexels;
+        const float2 offset = vogelDiskSample(i, 16u, rotation) * penumbraTexels / sizeTexels;
         lit += csmCompare(c, cascade, uvB + offset, depthB);
     }
     return saturate(lit / 16.0);

@@ -107,6 +107,7 @@ void buildFrame(GraphBuilder& builder, View& view, Scene& scene, const RenderSet
         sun.rtInstances = {};
         sun.rtInstanceCount = 0;
     }
+    sun.stbnSlot = view.stbnSlot();
     const DeviceRef<GlobalData> globals = view.globals().upload(
         slot,
         makeGlobalData(pointers, cameraInfo, view.havePrevCamera ? view.prevCameraInfo : cameraInfo,

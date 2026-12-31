@@ -20,6 +20,7 @@
 #include "render/hiz.hpp"
 #include "render/reflection.hpp"
 #include "render/shading.hpp"
+#include "render/stbn.hpp"
 #include "render/taa.hpp"
 #include "render/tonemap.hpp"
 #include "render/transmittance.hpp"
@@ -195,6 +196,9 @@ class View {
     auto volumetrics() -> Volumetrics* {
         return volumetrics_ ? &*volumetrics_ : nullptr;
     }
+    auto stbnSlot() const -> uint32_t {
+        return stbn_ ? stbn_->slot() : 0U;
+    }
     auto fallbacks() -> frame::FrameFallbacks& {
         return fallbacks_;
     }
@@ -275,6 +279,7 @@ class View {
     std::optional<Transparent> transparent_;
     std::optional<Transmittance> transmittance_;
     std::optional<Volumetrics> volumetrics_;
+    std::optional<Stbn> stbn_;
     frame::FrameFallbacks fallbacks_;
     Buffer emptyInstances_;
     uint32_t emptyInstancesHeadSlot_ = 0xFFFFFFFFU;

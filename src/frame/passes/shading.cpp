@@ -16,6 +16,7 @@ void shadingPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSe
     const rg::TextureHandle hdr = state.hdr;
     FrameBlackboard& bb = builder.blackboard();
     state.shadeInputs.visbuffer = state.visbuffer;
+    state.shadeInputs.depth = state.depth;
     state.shadeInputs.meshlets = state.meshlets;
     state.shadeInputs.meshletHead = view.cull().meshletInstancesHead();
     state.shadeInputs.lights = bb.buffer("lights");
@@ -48,7 +49,7 @@ void taaPass(GraphBuilder& builder, View& view, Scene& scene, const RenderSettin
     builder.timestamp(6);
     if (settings.upscalerMode != UpscalerMode::Off && view.fsr().available()) {
         const FsrUpscalerFrameParams params{
-            .jitterOffset = view.prevJitter,
+            .jitterOffset = {builder.runtime().taa.jitterX, builder.runtime().taa.jitterY},
             .motionVectorScale = {-1.0F, -1.0F},
             .frameTimeDeltaMs = builder.runtime().dt * 1000.0F,
             .cameraNear = view.camera().nearPlane,

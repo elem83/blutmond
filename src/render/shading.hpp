@@ -56,6 +56,7 @@ struct ShadingRgInputs {
     uint32_t transmittanceLayers = 2;
     std::optional<rg::TextureHandle> depthHalf;
     std::optional<rg::TextureHandle> normalHalf;
+    std::optional<rg::TextureHandle> depth;
     std::optional<rg::BufferHandle> lights;
     std::array<rg::TextureHandle, 4> csmDepth{};
     std::optional<rg::BufferHandle> csmData;

@@ -41,7 +41,8 @@ struct ShadePush {
     uint artist_params_slot;
     uint artist_params_offset;
     uint artist_sampler_slot;
-    uint artist_params_pad[11];
+    uint depth_slot;
+    uint artist_params_pad[10];
 };
 
 struct TonemapPush {

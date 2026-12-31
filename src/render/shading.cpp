@@ -121,6 +121,10 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, Device
     if (in.csmData) {
         usages.buffer(*in.csmData, rg::UsageMode::Read, kCompute, gfx::Access::ShaderStorageRead);
     }
+    if (in.depth) {
+        usages.texture(*in.depth, rg::UsageMode::Read, kCompute, gfx::Access::ShaderSampledRead,
+                       gfx::ImageState::ShaderReadOnly, kDepthAll);
+    }
     for (const rg::TextureHandle depth : in.csmDepth) {
         if (depth.id != rg::kInvalidHandle) {
             sampled(depth);
@@ -153,6 +157,7 @@ void Shading::record(rg::RenderGraph& graph, rg::TextureHandle hdrHandle, Device
             push.transmittance_layers = in.transmittanceLayers;
             push.gbuf_depth_slot = in.depthHalf ? ctx.sampledSlot(*in.depthHalf) : 0U;
             push.gbuf_normal_slot = in.normalHalf ? ctx.sampledSlot(*in.normalHalf) : 0U;
+            push.depth_slot = in.depth ? ctx.sampledSlot(*in.depth) : 0U;
             DeviceRef<CsmData> csmAddress = in.csmAddress;
             if (runtime != nullptr && runtime->csm.data) {
                 csmAddress = runtime->csm.data;

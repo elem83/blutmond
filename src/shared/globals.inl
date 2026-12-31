@@ -119,7 +119,7 @@ struct GlobalData {
     uint lights_pad[3];  // reserve: no layout rule can disagree about the fields above
     BM_REF(RtInstance) rt_instances;
     uint rt_instance_count;
-    uint rt_pad;
+    uint stbn_slot;
     float time;        // seconds since the view started rendering (artist shaders: TIME)
     float delta_time;  // last frame's delta in seconds (artist shaders: DELTA_TIME)
 };

@@ -1,4 +1,5 @@
 #pragma once
+#include "blue_noise.slang"
 
 static const uint SHADOW_MAX_RAYS = 8u;
 static const uint SHADOW_SEQUENCE_FRAMES = 64u;
@@ -19,6 +20,17 @@ float2 r2Sample(uint index)
 float interleavedGradientNoise(float2 pixel)
 {
     return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
+float2 shadowRayRandomsStbn(uint stbnSlot, uint2 px, uint frame, uint rayIndex, uint rayCount)
+{
+    const float2 shift = stbnSample2(stbnSlot, px, frame);
+    return frac(r2Sample((frame % SHADOW_SEQUENCE_FRAMES) * rayCount + rayIndex) + shift);
+}
+
+float shadowSpatialRotationStbn(uint stbnSlot, uint2 px, uint frame)
+{
+    return 6.2831853 * stbnSample(stbnSlot, px, frame);
 }
 
 float2 shadowRayRandoms(uint2 px, uint frame, uint rayIndex, uint rayCount)

@@ -1,6 +1,7 @@
 #include "common/buffer_heap.slang"
 #include "common/globals.slang"
 #include "common/bindless.slang"
+#include "common/blue_noise.slang"
 #include "common/brdf.slang"
 #include "common/gtao.slang"
 #include "common/visbuffer_decode.slang"
@@ -146,7 +147,7 @@ void reflectionTrace(uint3 tid : SV_DispatchThreadID)
     const uint seed = reflectionHash(px.x, px.y, g.frame_index);
     float3 r = n;
     if (rough <= pc.roughness_cut) {
-        const float2 u = reflectionUintToFloat2(seed);
+        const float2 u = stbnSample2(g.stbn_slot, px, g.frame_index);
         r = reflectionSampleGGX(n, v, rough, u);
         if (dot(n, r) <= 0.0) {
             r = n;

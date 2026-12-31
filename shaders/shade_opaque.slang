@@ -9,6 +9,7 @@
 #include "common/gbuffer_math.slang"
 #include "common/shadow_math.slang"
 #include "common/csm_shade.slang"
+#include "common/contact_shadows.slang"
 #include "common/shadow_geometry.slang"
 #include "common/gtao.slang"
 #include "common/lights.slang"
@@ -291,10 +292,13 @@ float3 shadePixel(uint2 px, bool useTransmittance)
         }
         if (g.enable_shadows != 0u && leakGuard > 0.0 && any(radiance > 0.0 || sunCoat > 0.0)) {
             if (!bmIsNull(pc.csm)) {
-                const float vis = csmVisibility(pc.csm, g, px, geo.worldPos, geo.geometricNormal);
+                float vis = csmVisibility(pc.csm, g, px, geo.worldPos, geo.geometricNormal);
                 const uint shadowDebug = (g.shadow_flags >> SHADOW_FLAG_DEBUG_SHIFT) & 0xFu;
                 if (shadowDebug != 0u) {
                     return float3(vis, vis, vis);
+                }
+                if (vis > 0.01 && pc.depth_slot != 0u) {
+                    vis *= screenSpaceContactShadow(g, pc.depth_slot, px, geo.worldPos, geo.geometricNormal, L);
                 }
                 radiance *= vis;
                 sunCoat *= vis;
@@ -304,7 +308,10 @@ float3 shadePixel(uint2 px, bool useTransmittance)
                 if (shadowDebug != 0u) {
                     return shadowDebugColor(g, px, shadowDebug, geo.geometricNormal, viewZ);
                 }
-                const float vis = shadowVisibility(g, px, geo.geometricNormal, viewZ);
+                float vis = shadowVisibility(g, px, geo.geometricNormal, viewZ);
+                if (vis > 0.01 && pc.depth_slot != 0u) {
+                    vis *= screenSpaceContactShadow(g, pc.depth_slot, px, geo.worldPos, geo.geometricNormal, L);
+                }
                 if (useTransmittance && pc.transmittance_slot != 0u) {
                     // Glass tints the sun instead of blocking it.
                     const float3 transmittance = sunTransmittance(g, px);
@@ -394,7 +401,6 @@ float3 shadePixel(uint2 px, bool useTransmittance)
                 }
             }
         }
-        // The pooled point / spot lights of the pixel's mask cell.
         radiance += evalPunctual(g, geo.worldPos, geo.geometricNormal, N, V, s.albedo, s.roughness, s.metalness, Nc,
                                  s.clearcoat_roughness, coatW, useTransmittance);
         color = radiance + (coatW > 0.0 ? s.emissive * clearcoatBaseScale(coatW) : s.emissive);

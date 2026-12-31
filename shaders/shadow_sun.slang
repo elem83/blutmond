@@ -67,7 +67,7 @@ void shadowTraceSpatial(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
         }
     }
     const uint rays = clamp(g.shadow_rays, 1u, SHADOW_MAX_RAYS);
-    const float rotation = shadowSpatialRotation(px);
+    const float rotation = shadowSpatialRotationStbn(g.stbn_slot, px, 0u);
     if (groupIndex == 0u) {
         sVoteBlocked = 0u;
         sVoteLit = 0u;
@@ -155,7 +155,7 @@ void shadowTrace(uint3 tid : SV_DispatchThreadID)
                     if (all(q >= int2(0, 0)) && all(q <= hiPx)) {
                         const float4 h = tex[pc.history_slot].Load(int3(q, 0));
                         const float expectedPrevZ = -mul(g.camera_prev.view, float4(worldPos, 1.0)).z;
-                        const uint pixelHash = uint(interleavedGradientNoise(float2(px)) * 256.0);
+                        const uint pixelHash = uint(stbnSample(g.stbn_slot, px, 0u) * 256.0);
                         if (shadowHistoryDepthMatches(h.z, expectedPrevZ) && shadowStableHistory(h.x, h.y, h.w) &&
                             shadowSkipTrace(g.frame_index, pixelHash)) {
                             rawImg[pc.out_slot][px] = float2(-1.0, 0.0);
@@ -168,7 +168,7 @@ void shadowTrace(uint3 tid : SV_DispatchThreadID)
             float blocked = 0.0;
             float distSum = 0.0;
             for (uint k = 0u; k < rays; ++k) {
-                const float2 u = shadowRayRandoms(px, g.frame_index, k, rays);
+                const float2 u = shadowRayRandomsStbn(g.stbn_slot, px, g.frame_index, k, rays);
                 const float3 dir = sunConeDirection(L, g.sun_tan_radius, u.x, u.y);
                 if (dot(dir, Ng) <= 0.0) {
                     continue;

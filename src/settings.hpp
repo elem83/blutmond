@@ -159,6 +159,7 @@ struct RenderSettings {
     bool noBloom = false;                         // --no-bloom: no bloom passes, the tonemap reads the HDR image only
     float bloomStrength = kBloomDefaultStrength;  // --bloom-strength S: composite weight of the bloom, [0, 1] (0 = the
     bool noVolumetrics = false;
+    bool volumetricGridExplicit = false;
     volumetric::Settings volumetric;
     std::string flickerDir;        // --flicker <dir>: run the measurement, write heat maps / summary into <dir>
     uint32_t flickerWarmup = 240;  // --flicker-warmup N: static frames at the start pose first (probes converge)

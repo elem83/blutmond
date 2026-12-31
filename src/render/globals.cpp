@@ -57,6 +57,7 @@ auto makeGlobalData(const GPUScenePointers& scene, const CameraInfo& camera, con
     g.light_count = sun.lightCount;
     g.rt_instances = sun.rtInstances;
     g.rt_instance_count = sun.rtInstanceCount;
+    g.stbn_slot = sun.stbnSlot;
     g.render_size = renderSize;
     g.frame_index = frameIndex;
     g.time = time;

@@ -830,6 +830,7 @@ auto parseRenderSettings(std::span<const char* const> args) -> std::expected<Ren
                     return std::unexpected(std::format("{}: dimensions must be in [16, 512]", arg));
                 }
                 opts.volumetric.grid = {gx, gy, gz};
+                opts.volumetricGridExplicit = true;
             } else if (arg == "--size") {
                 const size_t x = v->find('x');
                 std::array<uint32_t, 2> wh{};

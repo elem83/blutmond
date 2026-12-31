@@ -73,8 +73,14 @@ View::View(const Context& ctx, Bindless& bindless, UploadContext& upload, const 
         transmittance_.emplace(ctx, bindless);
     }
     if (!settings.noVolumetrics) {
-        volumetrics_.emplace(ctx, bindless, settings.volumetric, shading_.hdrDesc().format);
+        volumetric::Settings volSettings = settings.volumetric;
+        if (!settings.volumetricGridExplicit && (settings.noRt || !ctx.features.rayQuery)) {
+            volSettings.grid = {VOLUMETRIC_NON_RT_DEFAULT_X, VOLUMETRIC_NON_RT_DEFAULT_Y,
+                                VOLUMETRIC_NON_RT_DEFAULT_Z};
+        }
+        volumetrics_.emplace(ctx, bindless, volSettings, shading_.hdrDesc().format);
     }
+    stbn_.emplace(ctx, bindless, upload);
     shaders_ = std::make_unique<ShaderSystem>(ctx, bindless, visbuffer_, shading_);
     registerPersistentResources();
     debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
@@ -118,7 +124,12 @@ View::View(frame::CreateMode mode, const RenderSettings& settings, const gfx::Ex
         transmittance_.emplace(mode);
     }
     if (!settings.noVolumetrics) {
-        volumetrics_.emplace(mode, settings.volumetric, shading_.hdrDesc().format);
+        volumetric::Settings volSettings = settings.volumetric;
+        if (!settings.volumetricGridExplicit && settings.noRt) {
+            volSettings.grid = {VOLUMETRIC_NON_RT_DEFAULT_X, VOLUMETRIC_NON_RT_DEFAULT_Y,
+                                VOLUMETRIC_NON_RT_DEFAULT_Z};
+        }
+        volumetrics_.emplace(mode, volSettings, shading_.hdrDesc().format);
     }
     debugView_.view = static_cast<uint32_t>(std::max(0, settings.debugView));
     debugView_.hizMip = settings.hizMip;

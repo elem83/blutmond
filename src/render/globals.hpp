@@ -63,6 +63,7 @@ struct SunSettings {
     uint32_t lightCount = 0;
     DeviceRef<RtInstance> rtInstances{};
     uint32_t rtInstanceCount = 0;
+    uint32_t stbnSlot = 0;
 };
 
 struct TaaFrame {
