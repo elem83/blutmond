@@ -41,6 +41,7 @@ class FsrUpscaler final : public ScreenResources {
 
     [[nodiscard]] auto available() const -> bool;
     [[nodiscard]] auto activeMode() const -> UpscalerMode;
+    [[nodiscard]] auto activeQuality() const -> FsrQuality { return activeQuality_; }
     [[nodiscard]] auto providerName() const -> const std::string&;
     [[nodiscard]] auto renderExtent() const -> gfx::Extent2D { return renderExtent_; }
     [[nodiscard]] auto displayExtent() const -> gfx::Extent2D { return displayExtent_; }

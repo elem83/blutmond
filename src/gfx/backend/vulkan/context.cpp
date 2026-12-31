@@ -649,12 +649,12 @@ auto createOwnedContext(const ContextConfig& config, GLFWwindow* windowOrNull) -
     if (!caps.rayTracingSupported) {
         if (config.disableRayTracing) {
             std::println(stderr,
-                         "warning: --no-rt: ray tracing disabled by request: probe GI and glass refraction "
-                         "RT reflections fall back to raster / SSR");
+                         "warning: --no-rt: ray tracing disabled by request: probe GI uses Brixelizer SDF, "
+                         "shadows use CSM, and reflections / glass refraction fall back to raster / SSR");
         } else {
             std::println(stderr,
-                         "warning: ray tracing unavailable on this device: probe GI and glass refraction "
-                         "reflections fall back to raster / SSR");
+                         "warning: ray tracing unavailable on this device: probe GI uses Brixelizer SDF, "
+                         "shadows use CSM, and reflections / glass refraction fall back to raster / SSR");
         }
     }
     if (!caps.meshSupported) {
@@ -849,12 +849,12 @@ auto adoptContext(const ContextConfig& config) -> Context {
     if (!caps.rayTracingSupported) {
         if (config.disableRayTracing) {
             std::println(stderr,
-                         "warning: --no-rt: ray tracing disabled by request: probe GI and glass refraction "
-                         "RT reflections fall back to raster / SSR");
+                         "warning: --no-rt: ray tracing disabled by request: probe GI uses Brixelizer SDF, "
+                         "shadows use CSM, and reflections / glass refraction fall back to raster / SSR");
         } else {
             std::println(stderr,
-                         "warning: ray tracing unavailable on this device: probe GI and glass refraction "
-                         "reflections fall back to raster / SSR");
+                         "warning: ray tracing unavailable on this device: probe GI uses Brixelizer SDF, "
+                         "shadows use CSM, and reflections / glass refraction fall back to raster / SSR");
         }
     }
     if (!caps.meshSupported) {

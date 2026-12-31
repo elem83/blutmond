@@ -141,7 +141,33 @@ auto View::shaders() const -> const ShaderSystem& {
 
 void View::afterResize() {
     ldrState_ = {};
-    fsr_.resize(extent());
+    const gfx::Extent2D disp = ldr_
+                                   ? gfx::Extent2D{.width = ldr_->image().desc.extent.width,
+                                                   .height = ldr_->image().desc.extent.height}
+                                   : extent_;
+    const bool fsrOn = fsr_.available() && fsr_.activeMode() != UpscalerMode::Off;
+    const gfx::Extent2D ren = fsrOn ? fsrRenderExtent(disp, fsr_.activeMode(), fsr_.activeQuality()) : disp;
+    const bool renDiffers = ren.width != disp.width || ren.height != disp.height;
+    displayExtent_ = disp;
+    extent_ = ren;
+    if (fsr_.renderExtent().width != ren.width || fsr_.renderExtent().height != ren.height ||
+        fsr_.displayExtent().width != disp.width || fsr_.displayExtent().height != disp.height) {
+        fsr_.setExtents(ren, disp);
+    }
+    if (renDiffers) {
+        visbuffer_.resize(ren);
+        hiz_.resize(ren);
+        gbuffer_.resize(ren);
+        shading_.resize(ren);
+        taa_.resize(ren);
+        bloom_.resize(ren);
+        if (gtao_) {
+            gtao_->resize(ren);
+        }
+        if (reflection_) {
+            reflection_->resize(ren);
+        }
+    }
     resetHistory();
     registerPersistentResources();
     for (auto& [name, target] : histories_) {

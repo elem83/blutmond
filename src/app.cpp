@@ -117,6 +117,12 @@ App::App(RenderSettings settings)
         }
     } else {
         blutmond::registerView(device_, renderer_, view_);
+        if (settings_.upscalerMode != UpscalerMode::Off && !view_.fsr().available()) {
+            const gfx::Extent2D disp = device_.extent();
+            if (view_.extent().width != disp.width || view_.extent().height != disp.height) {
+                view_.afterResize();
+            }
+        }
         if (!device_.hasSwapchain()) {
             const gfx::Extent2D extent = device_.extent();
             adoptedTarget_ = createImage(

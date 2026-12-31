@@ -52,18 +52,17 @@ float csmVisibility(BMRef c, GlobalData g, uint2 px, float3 P, float3 Ng)
     const float3 ndcB = lpb.xyz / lpb.w;
     const float2 uvB = float2(ndcB.x * 0.5 + 0.5, ndcB.y * 0.5 + 0.5);
     const float depthB = ndcB.z;
-    const float rotation = shadowSpatialRotation(px);
     if ((cd.flags & CSM_FLAG_HARD) != 0u) {
         return csmCompare(c, cascade, uvB, depthB);
     }
     const float texelWorld = max(cd.cascades[cascade].texel_world, 1.0e-6);
     const float sizeTexels = cd.size != 0u ? float(cd.size) : 2048.0;
-    const float blockSearchTexels = 12.0;
+    const float blockSearchTexels = 8.0;
     float blockerSum = 0.0;
     float blockerCount = 0.0;
     [unroll]
     for (uint i = 0u; i < 16u; ++i) {
-        const float2 offset = vogelDiskSample(i, 16u, rotation) * blockSearchTexels / sizeTexels;
+        const float2 offset = vogelDiskSample(i, 16u, 0.0) * blockSearchTexels / sizeTexels;
         const float stored = csmSampleDepth(c, cascade, uvB + offset);
         if (stored > depthB) {
             const float2 buv = uvB + offset;
@@ -79,12 +78,12 @@ float csmVisibility(BMRef c, GlobalData g, uint2 px, float3 P, float3 Ng)
     }
     const float avgBlocker = blockerSum / blockerCount;
     const float sunTan = g.sun_tan_radius > 0.0 ? g.sun_tan_radius : 0.0174551;
-    const float penumbraWorld = clamp(avgBlocker * sunTan, texelWorld * 0.5, texelWorld * 24.0);
+    const float penumbraWorld = clamp(avgBlocker * sunTan, texelWorld * 0.5, texelWorld * 6.0);
     const float penumbraTexels = penumbraWorld / texelWorld;
     float lit = 0.0;
     [unroll]
     for (uint i = 0u; i < 16u; ++i) {
-        const float2 offset = vogelDiskSample(i, 16u, rotation + interleavedGradientNoise(float2(px))) * penumbraTexels / sizeTexels;
+        const float2 offset = vogelDiskSample(i, 16u, 0.0) * penumbraTexels / sizeTexels;
         lit += csmCompare(c, cascade, uvB + offset, depthB);
     }
     return saturate(lit / 16.0);

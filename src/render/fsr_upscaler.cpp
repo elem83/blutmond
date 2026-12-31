@@ -244,13 +244,13 @@ auto FsrUpscaler::createContext(gfx::Extent2D renderExtent, gfx::Extent2D displa
 
     uint64_t chosenId = 0;
     UpscalerMode chosenMode = UpscalerMode::Off;
-    if (mode == UpscalerMode::Fsr4 && fsr4VersionId_ != 0) {
+    if (mode == UpscalerMode::Fsr4 && ctx_->features.fsr4Supported && fsr4VersionId_ != 0) {
         chosenId = fsr4VersionId_;
         chosenMode = UpscalerMode::Fsr4;
     } else if (fsr3VersionId_ != 0) {
         chosenId = fsr3VersionId_;
         chosenMode = UpscalerMode::Fsr3;
-    } else if (fsr4VersionId_ != 0) {
+    } else if (ctx_->features.fsr4Supported && fsr4VersionId_ != 0) {
         chosenId = fsr4VersionId_;
         chosenMode = UpscalerMode::Fsr4;
     } else {
@@ -338,9 +338,11 @@ void FsrUpscaler::setExtents(gfx::Extent2D renderExtent, gfx::Extent2D displayEx
     }
 }
 
-void FsrUpscaler::resize(gfx::Extent2D extent) {
-    const gfx::Extent2D disp = displayExtent_.width > 0 ? displayExtent_ : extent;
-    setExtents(extent, disp);
+void FsrUpscaler::resize(gfx::Extent2D displayExtent) {
+    const gfx::Extent2D ren = activeMode_ != UpscalerMode::Off
+                                  ? fsrRenderExtent(displayExtent, activeMode_, activeQuality_)
+                                  : displayExtent;
+    setExtents(ren, displayExtent);
 }
 
 auto FsrUpscaler::available() const -> bool {

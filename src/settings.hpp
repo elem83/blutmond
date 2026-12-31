@@ -148,7 +148,7 @@ struct RenderSettings {
     float aoThin = kGtaoDefaultThinOccluder;     // --ao-thin T: thin occluder compensation, [0, 0.7]
     uint32_t aoDenoise = kGtaoDefaultDenoise;    // --ao-denoise N: passes of the edge aware spatial denoiser, [0, 3]
     uint32_t aoScale = kGtaoDefaultScale;        // --ao-scale N: working resolution divisor, 1 (full) or 2 (half)
-    UpscalerMode upscalerMode = UpscalerMode::Fsr4;
+    UpscalerMode upscalerMode = UpscalerMode::Off;
     FsrQuality fsrQuality = FsrQuality::Quality;
     bool taa = true;  // jitter + resolve, on by default (glass aliasing is the visible reason); --no-taa opts out
     uint32_t taaSamples = 8;  // --taa-samples N: length of the Halton(2, 3) jitter sequence, [1, 64] (1 = no jitter)
